@@ -1,18 +1,22 @@
-// 메인 화면 (사이드바 + 가운데 패널 + 하단 URL 입력창)
+// 메인 화면 (왼쪽 열: 홈 상자 + 사이드바 / 오른쪽: 가운데 패널)
 // 1. view 값으로 가운데 패널 내용을 바꿈: 분석하기 / 분석 기록 / 점수 읽는 법
-// 2. 분석 흐름: 파일 선택·URL 입력 → API 호출 → result 저장 → 결과 카드 표시 + 기록에 추가
-// 3. 결과 카드는 상단 칩(전체/점수/근거/검증)으로 걸러볼 수 있음
-// 4. 접근 키 오류(401)가 나면 오류 알림 아래에 키 입력칸을 바로 띄움 (모바일에서도 입력 가능)
-// 5. 업로드 카드 아래 '학습 데이터 활용 동의' 체크박스 → 파일·URL 분석 요청에 같이 보냄 (기본: 동의 안 함)
+// 2. 분석 흐름: 단계형 카드(AnalyzeSteps)에서 방식·출처를 고르고 파일·URL 입력 → API 호출 → result 저장 → 결과 카드 표시 + 기록에 추가
+// 3. 결과 카드는 상단 칩(전체/점수/근거/검증)으로 걸러볼 수 있고, 카드 위에 출처별 해석 도움말 한 줄을 보여줌
+// 4. 오류가 나면 [다시 시도] 로 같은 파일·URL·출처로 다시 요청. 401 이면 키 입력칸을 띄우고 저장하면 자동으로 다시 시도
+// 5. 홈 상자(좁은 화면은 본문 맨 위 로고)·'새 이미지 분석' 을 누르면 처음 1단계로 돌아감. 요청 번호(runId)로 늦게 온 응답이 화면을 덮어쓰지 않게 함
 "use client";
 
-import { Check, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { Info, RotateCcw, TriangleAlert, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AuthError, analyzeImage, analyzeUrl, assetUrl } from "@/lib/api";
 import { history, type HistoryItem } from "@/lib/history";
+import { findSource, type SourceType } from "@/lib/sources";
 import type { AnalysisResult } from "@/lib/types";
+import { useHealth } from "@/lib/useHealth";
 import { AccessKeyBox } from "./AccessKeyBox";
+import { AnalyzeSteps } from "./AnalyzeSteps";
+import { MobileBar } from "./HomeButton";
 import { GuideView } from "./GuideView";
 import { HistoryView } from "./HistoryView";
 import { BreakdownCard } from "./result/BreakdownCard";
@@ -21,10 +25,8 @@ import { FeedbackCard } from "./result/FeedbackCard";
 import { MetricsCard } from "./result/MetricsCard";
 import { RecompressCard } from "./result/RecompressCard";
 import { ScoreCard } from "./result/ScoreCard";
-import { Logo, Sidebar, type View } from "./Sidebar";
-import { Card, CardFooter, Chip, NewBadge } from "./ui";
-import { UploadStage } from "./UploadStage";
-import { UrlBar } from "./UrlBar";
+import { Sidebar, type View } from "./Sidebar";
+import { Chip } from "./ui";
 
 type Filter = "all" | "score" | "evidence" | "verify";
 const FILTERS: { id: Filter; label: string }[] = [
@@ -43,6 +45,15 @@ const HEAD: Record<View, { title: string; desc: string }> = {
   guide: { title: "점수 읽는 법", desc: "점수와 등급, 각 분석 방법이 무엇을 보는지 설명합니다." },
 };
 
+// 분석 요청 한 건 (다시 시도할 때 그대로 다시 씀)
+type Job = { kind: "file"; file: File; source: SourceType } | { kind: "url"; url: string; source: SourceType };
+
+// 업로드한 파일의 미리보기 주소 (원본 File 을 그대로 가리키는 blob: 주소, 리사이즈·재인코딩 없음)
+type FilePreview = { file: File; url: string };
+
+// 카드가 사라지는 애니메이션(약 0.3~0.5초) 동안 남아 있는 미리보기 이미지가 깨지지 않게 revoke 를 늦추는 시간
+const REVOKE_DELAY_MS = 1500;
+
 export function Home() {
   const [view, setViewState] = useState<View>("analyze");
   // 메뉴 바꿀 때 맨 위로 스크롤
@@ -52,78 +63,126 @@ export function Home() {
   };
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [source, setSource] = useState("");
+  const [sourceType, setSourceType] = useState<SourceType | undefined>(undefined);
   const [preview, setPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needKey, setNeedKey] = useState(false);
+  const [retryable, setRetryable] = useState(false); // 요청이 실패한 오류일 때만 [다시 시도] (형식·용량 오류는 제외)
   const [consent, setConsent] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
+  const [stepsKey, setStepsKey] = useState(0);
   const items = useSyncExternalStore(history.subscribe, history.getSnapshot, history.getServerSnapshot);
+  const { offline } = useHealth();
 
-  // 공통 분석 실행
-  const run = async (job: () => Promise<AnalysisResult>, label: string) => {
-    setView("analyze");
+  const [blob, setBlob] = useState<FilePreview | null>(null);
+  const runId = useRef(0); // 지금 화면이 기다리는 요청 번호
+  const lastJob = useRef<Job | null>(null); // [다시 시도] 용
+
+  // 파일 미리보기(blob: 주소)를 정리하는 코드
+  // 1. 미리보기가 새 주소로 바뀌었거나(blob 값 변경) Home 이 사라질 때만 예전 주소를 revoke → 쓰는 도중에 해제하지 않음
+  // 2. 바뀐 직후에도 사라지는 카드 애니메이션이 잠깐 예전 이미지를 보여주므로 REVOKE_DELAY_MS 뒤에 해제
+  //    → 콘솔에 blob:... ERR_FILE_NOT_FOUND 가 뜨지 않고, 메모리도 쌓이지 않음
+  useEffect(() => {
+    const url = blob?.url;
+    if (!url) return;
+    return () => {
+      setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
+    };
+  }, [blob]);
+
+  // 화면에 보여줄 미리보기: 업로드 중이면 blob 주소, 결과·기록이면 서버 이미지 주소
+  const shownPreview = blob?.url ?? preview;
+
+  // 분석을 실행하는 코드
+  // 1. 요청 번호를 올리고 이번 요청을 lastJob 에 기억 → [다시 시도] 가 같은 파일·URL·출처로 다시 보낼 수 있음
+  // 2. 파일은 받은 File 그대로 analyzeImage 에 넘김. 출처(source)는 화면·기록용이라 요청에 넣지 않음
+  // 3. 다시 시도처럼 같은 File 이면 미리보기 주소를 그대로 씀 → 이미지가 깜빡이거나 깨지지 않음
+  // 4. 응답이 오면 기록에는 항상 저장 → 그 사이 홈으로 갔으면(번호가 달라졌으면) 화면은 건드리지 않음
+  const start = async (job: Job) => {
+    const id = ++runId.current;
+    lastJob.current = job;
+    const label = job.kind === "file" ? job.file.name : job.url.replace(/^https?:\/\//, "");
     setLoading(true);
     setError(null);
     setNeedKey(false);
     setResult(null);
     setFilter("all");
+    setPreview(null);
+    if (job.kind === "file") {
+      if (blob?.file !== job.file) setBlob({ file: job.file, url: URL.createObjectURL(job.file) });
+    } else setBlob(null);
     try {
-      const r = await job();
+      const r = await (job.kind === "file" ? analyzeImage(job.file, consent) : analyzeUrl(job.url, consent));
+      history.add(r, label, job.source);
+      if (id !== runId.current) return;
       setResult(r);
       setSource(label);
+      setSourceType(job.source);
+      setBlob(null);
       setPreview(assetUrl(r.visual_artifacts.original_url));
-      history.add(r, label);
     } catch (e) {
+      if (id !== runId.current) return;
       setError((e as Error).message);
       setNeedKey(e instanceof AuthError);
+      setRetryable(true);
     } finally {
-      setLoading(false);
+      if (id === runId.current) setLoading(false);
     }
   };
 
-  const onFile = (file: File) => {
-    if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview);
-    setPreview(URL.createObjectURL(file));
-    run(() => analyzeImage(file, consent), file.name);
+  // 실패한 요청을 같은 조건으로 다시 보내는 코드
+  // 1. lastJob 에 기억해 둔 파일·URL·출처를 그대로 씀 → 사용자가 다시 고를 필요 없음
+  const retry = () => {
+    if (lastJob.current) start(lastJob.current);
   };
 
-  const onUrl = (url: string) => {
-    setPreview(null);
-    run(() => analyzeUrl(url, consent), url.replace(/^https?:\/\//, ""));
-  };
-
-  const reset = () => {
+  // 홈 버튼(제목 바)·'새 이미지 분석' 을 눌렀을 때 처음 화면으로 돌아가는 코드
+  // 1. 요청 번호(runId)를 올림 → 진행 중이던 분석 결과가 늦게 와도 화면에 안 뜸 (기록에는 저장됨)
+  // 2. 결과·오류·접근 키 입력칸·필터·미리보기를 비움 (blob 주소는 위 useEffect 가 카드가 사라진 뒤 정리)
+  // 3. stepsKey 를 올려 단계형 카드를 새로 그림 → '분석하기' 1단계에서 새 이미지를 바로 올릴 수 있음
+  // 4. 분석하기 화면으로 바꾸고 맨 위로 스크롤
+  const goHome = () => {
+    runId.current++;
+    setBlob(null);
     setResult(null);
     setPreview(null);
     setError(null);
+    setNeedKey(false);
+    setFilter("all");
+    setLoading(false);
+    setSourceType(undefined);
+    setStepsKey((k) => k + 1);
+    setView("analyze");
   };
 
+  // 기록에서 결과를 다시 여는 코드
+  // 1. 요청 번호를 올림 → 진행 중이던 분석이 늦게 와도 지금 연 기록을 덮어쓰지 않음
+  // 2. 저장된 출처(source_type)도 같이 복원 (예전 기록엔 없을 수 있음)
   const openHistory = (h: HistoryItem) => {
+    runId.current++;
+    setBlob(null);
+    setLoading(false);
+    setError(null);
+    setNeedKey(false);
     setResult(h.result);
     setSource(h.source);
+    setSourceType(h.source_type);
     setPreview(assetUrl(h.result.visual_artifacts.original_url));
     setFilter("all");
     setView("analyze");
   };
 
   const show = (f: Filter) => filter === "all" || filter === f;
+  const hint = result ? findSource(sourceType)?.hint : undefined;
 
   return (
-    <div className="flex min-h-screen gap-4 p-4 pb-24">
-      <Sidebar view={view} onChange={setView} historyCount={items.length} />
+    <div className="flex min-h-screen gap-4 p-4">
+      <Sidebar view={view} onChange={setView} onHome={goHome} historyCount={items.length} />
 
       <main className="w-full min-w-0 flex-1 rounded-panel bg-panel p-5 md:p-6">
-        {/* 모바일 로고 (사이드바가 숨겨지는 좁은 화면용) */}
-        <div className="mb-6 flex items-center gap-2 lg:hidden">
-          <Logo size={26} />
-          <span className="text-[15px] font-semibold">진위판별</span>
-          <div className="ml-auto flex gap-1">
-            {(["analyze", "history", "guide"] as View[]).map((v) => (
-              <Chip key={v} group="mobile-nav" label={{ analyze: "분석", history: "기록", guide: "안내" }[v]} active={view === v} onClick={() => setView(v)} />
-            ))}
-          </div>
-        </div>
+        {/* 좁은 화면용 로고 + 메뉴 칩 (고정하지 않음, 스크롤하면 같이 올라감) */}
+        <MobileBar view={view} onView={setView} onHome={goHome} />
 
         <AnimatePresence mode="wait">
           <motion.div key={view} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.25 }}>
@@ -142,15 +201,15 @@ export function Home() {
                   ))}
                   {(result || error) && (
                     <button
-                      onClick={reset}
-                      className="ml-auto flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-white px-3 text-[13px] font-medium text-black"
+                      onClick={goHome}
+                      className="ml-auto flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-white px-3 text-[13px] font-medium text-black outline-none focus-visible:ring-2 focus-visible:ring-white/40"
                     >
                       <RotateCcw size={13} /> 새 이미지 분석
                     </button>
                   )}
                 </div>
 
-                {/* 오류 알림 */}
+                {/* 오류 알림 + 다시 시도 */}
                 <AnimatePresence>
                   {error && (
                     <motion.div
@@ -162,44 +221,67 @@ export function Home() {
                       <div className="mt-4 flex items-center gap-2.5 rounded-stage bg-danger/10 px-4 py-3 text-[13px] text-danger">
                         <TriangleAlert size={15} className="shrink-0" />
                         <span className="flex-1">{error}</span>
+                        {retryable && !needKey && (
+                          <button
+                            onClick={retry}
+                            disabled={offline}
+                            className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-danger/15 px-3 text-[12px] font-medium outline-none transition-colors hover:bg-danger/25 focus-visible:ring-2 focus-visible:ring-white/40 disabled:opacity-40"
+                          >
+                            <RotateCcw size={12} /> 다시 시도
+                          </button>
+                        )}
                         <button onClick={() => setError(null)} aria-label="닫기">
                           <X size={14} />
                         </button>
                       </div>
                       {needKey && (
                         <div className="mt-2 max-w-sm">
-                          <AccessKeyBox
-                            highlight
-                            onSaved={() => {
-                              setError(null);
-                              setNeedKey(false);
-                            }}
-                          />
+                          <AccessKeyBox highlight onSaved={retry} />
+                          <p className="mt-1.5 px-1 text-[11px] text-faint">키를 저장하면 같은 이미지로 자동으로 다시 분석합니다</p>
                         </div>
                       )}
                     </motion.div>
                   )}
                 </AnimatePresence>
 
+                {/* 출처별 해석 도움말 */}
+                <AnimatePresence>
+                  {hint && (
+                    <motion.p
+                      key={`hint-${result?.analysis_id}`}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      className="mt-4 flex items-start gap-2.5 rounded-stage bg-inset px-4 py-3 text-[13px] text-muted"
+                    >
+                      <Info size={15} className="mt-px shrink-0" />
+                      <span>
+                        <span className="font-medium text-text">{findSource(sourceType)?.short}</span> · {hint}
+                      </span>
+                    </motion.p>
+                  )}
+                </AnimatePresence>
+
                 <ul className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
                   <AnimatePresence mode="popLayout">
                     {!result && (
-                      <Card key="upload" wide>
-                        <UploadStage
-                          previewUrl={preview}
-                          loading={loading}
-                          onFile={onFile}
-                          onError={setError}
-                        />
-                        <CardFooter
-                          title="이미지 업로드"
-                          sub="원본 화질 그대로 분석합니다 · 아래에 동의한 경우에만 학습 데이터로 보관합니다"
-                          right={<NewBadge />}
-                        />
-                        <ConsentCheck checked={consent} onChange={setConsent} />
-                      </Card>
+                      <AnalyzeSteps
+                        key={`steps-${stepsKey}`}
+                        loading={loading}
+                        preview={shownPreview}
+                        offline={offline}
+                        keyAsked={needKey}
+                        consent={consent}
+                        onConsent={setConsent}
+                        onFile={(file, s) => start({ kind: "file", file, source: s })}
+                        onUrl={(url, s) => start({ kind: "url", url, source: s })}
+                        onError={(msg) => {
+                          setError(msg);
+                          setRetryable(false);
+                        }}
+                      />
                     )}
-                    {result && show("score") && <ScoreCard key={`score-${result.analysis_id}`} result={result} source={source} />}
+                    {result && show("score") && <ScoreCard key={`score-${result.analysis_id}`} result={result} source={source} sourceType={sourceType} />}
                     {result && show("evidence") && <EvidenceCard key={`ev-${result.analysis_id}`} result={result} />}
                     {result && show("evidence") && <BreakdownCard key={`bd-${result.analysis_id}`} result={result} />}
                     {result && show("evidence") && <MetricsCard key={`mt-${result.analysis_id}`} result={result} />}
@@ -212,33 +294,6 @@ export function Home() {
           </motion.div>
         </AnimatePresence>
       </main>
-
-      <UrlBar loading={loading} onSubmit={onUrl} />
     </div>
-  );
-}
-
-// 학습 데이터 활용 동의 체크박스 (선택 사항)
-// 1. 체크하면 이번 업로드·URL 분석 이미지를 AI 학습 데이터로 보관해도 된다는 뜻
-// 2. 체크하지 않아도 분석은 똑같이 됨
-// TODO: 회의에서 동의 문구·보관 기간이 정해지면 문구 교체
-function ConsentCheck({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <label className="mx-1 mb-1 flex cursor-pointer items-start gap-2.5 rounded-card bg-inset px-3 py-2.5 text-[12px] text-muted transition-colors hover:text-text">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
-      <span
-        aria-hidden
-        className={`mt-px flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-white/40 ${
-          checked ? "border-white bg-white text-black" : "border-white/25"
-        }`}
-      >
-        {checked && <Check size={11} strokeWidth={3} />}
-      </span>
-      <span>
-        <span className="font-medium text-text">(선택) 이 이미지를 AI 학습 데이터로 활용하는 데 동의합니다.</span>
-        <br />
-        분석 정확도 개선에만 쓰이며, 얼굴 등 개인정보가 담긴 사진은 체크하지 마세요.
-      </span>
-    </label>
   );
 }

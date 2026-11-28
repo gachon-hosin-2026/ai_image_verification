@@ -2,19 +2,22 @@
 // 1. 점수만큼 원이 채워지고 숫자가 0 → 점수로 올라감
 // 2. 색은 등급 색 (초록=실사, 빨강=AI)
 // 3. 조작 범위(전체 AI / 부분 편집 / 실사)를 아래 알약으로 표시
+// 4. 아래쪽 설명에 파일 이름·URL 과 사진 출처(고른 경우)를 같이 표시
 "use client";
 
 import { Check, Copy, Zap } from "lucide-react";
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import { useEffect, useState } from "react";
 import { GRADE_INFO, SCOPE_INFO } from "@/lib/grade";
+import { findSource, type SourceType } from "@/lib/sources";
 import type { AnalysisResult } from "@/lib/types";
 import { ActionButton, Card, CardFooter, Pill, Stage } from "../ui";
 
 const R = 92;
 const C = 2 * Math.PI * R;
 
-export function ScoreCard({ result, source }: { result: AnalysisResult; source: string }) {
+export function ScoreCard({ result, source, sourceType }: { result: AnalysisResult; source: string; sourceType?: SourceType }) {
+  const origin = findSource(sourceType);
   const grade = GRADE_INFO[result.grade];
   const scope = SCOPE_INFO[result.manipulation_scope];
   const value = useMotionValue(0);
@@ -69,7 +72,7 @@ export function ScoreCard({ result, source }: { result: AnalysisResult; source: 
       </Stage>
       <CardFooter
         title="진위 점수"
-        sub={`높을수록 실제 촬영에 가까움 · ${source}`}
+        sub={`높을수록 실제 촬영에 가까움 · ${source}${origin ? ` · ${origin.short}` : ""}`}
         right={
           <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-faint">
             {result.cached && <Zap size={11} className="text-caution" />}

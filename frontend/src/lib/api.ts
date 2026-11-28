@@ -48,6 +48,8 @@ export function getHealth() {
 }
 
 // trainConsent: 학습 데이터 활용 동의 여부 (업로드 화면 체크박스)
+// file 은 사용자가 올린 원본 그대로 보냄 (리사이즈·재인코딩 금지: 백엔드가 원본 픽셀을 분석해야 함)
+// TODO: 백엔드에 source_type 필드가 생기면 analyzeImage·analyzeUrl 에 같이 보내기 (지금은 화면에서만 씀, lib/sources.ts)
 export function analyzeImage(file: File, trainConsent = false) {
   const form = new FormData();
   form.append("file", file);
