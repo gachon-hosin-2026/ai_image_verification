@@ -56,26 +56,33 @@ export function CardFooter({ title, sub, right }: { title: string; sub?: string;
   );
 }
 
+// 키보드(Tab)로 이동했을 때만 보이는 포커스 테두리 (ConsentCheck 체크박스와 같은 모양)
+const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-white/40";
+
 // 카드 맨 아래 작은 버튼
+// 1. className 으로 높이·배치만 덧붙일 수 있음 (예: 분석하기 단계 선택 버튼) → 색·모양은 그대로 유지
 export function ActionButton({
   children,
   onClick,
   disabled,
   active,
+  className = "",
 }: {
   children: ReactNode;
   onClick?: () => void;
   disabled?: boolean;
   active?: boolean;
+  className?: string;
 }) {
   return (
     <motion.button
+      type="button"
       whileTap={{ scale: 0.96 }}
       onClick={onClick}
       disabled={disabled}
-      className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-card text-xs font-medium transition-colors ${
+      className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-card text-xs font-medium transition-colors ${FOCUS} ${
         active ? "bg-white text-black" : "bg-inset text-muted hover:bg-white/[0.07] hover:text-text disabled:opacity-40"
-      }`}
+      } ${className}`}
     >
       {children}
     </motion.button>
@@ -83,12 +90,27 @@ export function ActionButton({
 }
 
 // 알약 모양 필터 칩. 선택된 칩의 배경이 미끄러지듯 이동함(layoutId)
-export function Chip({ label, active, onClick, group }: { label: string; active: boolean; onClick: () => void; group: string }) {
+// 1. disabled 면 흐리게 보이고 누를 수 없음 (예: 아직 가지 않은 단계)
+export function Chip({
+  label,
+  active,
+  onClick,
+  group,
+  disabled,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  group: string;
+  disabled?: boolean;
+}) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`relative flex h-7 shrink-0 items-center rounded-full px-3 text-[13px] transition-colors ${
-        active ? "text-text" : "bg-chip text-muted hover:text-text"
+      disabled={disabled}
+      className={`relative flex h-7 shrink-0 items-center rounded-full px-3 text-[13px] transition-colors disabled:opacity-40 ${FOCUS} ${
+        active ? "text-text" : "bg-chip text-muted enabled:hover:text-text"
       }`}
     >
       {active && (

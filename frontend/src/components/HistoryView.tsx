@@ -1,6 +1,7 @@
 // 분석 기록 화면 (이 브라우저에서 분석한 결과 목록)
 // 1. 카드를 누르면 그 결과를 다시 열어봄 (서버에 다시 요청하지 않음)
 // 2. 등급 칩으로 걸러보기 가능
+// 3. 카드 아래에 분석 시각과 사진 출처(있을 때만)를 표시
 "use client";
 
 import { AnimatePresence } from "motion/react";
@@ -8,6 +9,7 @@ import { useState } from "react";
 import { assetUrl } from "@/lib/api";
 import { GRADE_INFO } from "@/lib/grade";
 import type { HistoryItem } from "@/lib/history";
+import { findSource } from "@/lib/sources";
 import type { Grade } from "@/lib/types";
 import { ActionButton, Card, CardFooter, Chip, Stage } from "./ui";
 
@@ -18,6 +20,14 @@ const FILTERS: { id: "ALL" | Grade; label: string }[] = [
   { id: "WARNING_AI_SUSPECTED", label: "AI 의심" },
   { id: "DANGER_HIGHLY_LIKELY_AI", label: "AI 유력" },
 ];
+
+// 기록 카드 아래 작은 글씨 ("2026. 11. 28. 오후 3:00 · 카카오톡")
+// 1. 예전 기록처럼 출처가 없으면 시각만 보여줌 → 예전 저장 데이터도 깨지지 않음
+function historySub(h: HistoryItem): string {
+  const when = new Date(h.at).toLocaleString("ko-KR");
+  const src = findSource(h.source_type);
+  return src ? `${when} · ${src.short}` : when;
+}
 
 export function HistoryView({ items, onOpen, onClear }: { items: HistoryItem[]; onOpen: (h: HistoryItem) => void; onClear: () => void }) {
   const [filter, setFilter] = useState<"ALL" | Grade>("ALL");
@@ -58,7 +68,7 @@ export function HistoryView({ items, onOpen, onClear }: { items: HistoryItem[]; 
                       <span className="font-sans text-[12px]">{g.label}</span>
                     </span>
                   </Stage>
-                  <CardFooter title={h.source} sub={new Date(h.at).toLocaleString("ko-KR")} />
+                  <CardFooter title={h.source} sub={historySub(h)} />
                   <div className="flex gap-1.5">
                     <ActionButton onClick={() => onOpen(h)}>결과 다시 보기</ActionButton>
                   </div>
