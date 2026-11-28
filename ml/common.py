@@ -1,0 +1,108 @@
+# ml 스크립트들이 같이 쓰는 함수
+# 1. 라벨 규칙, 세트 이름, manifest(이미지 목록 CSV) 읽기/쓰기, 설정 파일 읽기, 시드 고정
+# 2. 모든 스크립트가 여기 값을 쓰기 때문에, 라벨이나 세트 규칙은 이 파일에서만 바꿈
+from __future__ import annotations
+
+import csv
+import hashlib
+import random
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import yaml
+
+ML_DIR = Path(__file__).resolve().parent
+
+# 라벨 (backend stage4 와 같은 규칙: 클래스 1 = 실사)
+LABEL_REAL = 1
+LABEL_AI = 0
+
+# 세트 이름
+SPLIT_TRAIN = "A"   # 헤드 학습
+SPLIT_META = "B"    # 메타 분류기·확률 보정·등급 경계
+SPLIT_TEST = "C"    # 최종 테스트 (학습 금지)
+SPLIT_UNSEEN = "D"  # 학습에 안 쓴 생성기
+
+MANIFEST_FIELDS = ["path", "label", "source", "generator", "group_id", "split", "variant"]
+
+
+# group_id 로 세트를 정함
+# 1. 해시 값으로 나누기 때문에 다시 실행해도 같은 결과
+# 2. 같은 group_id(같은 원본에서 나온 변형들)는 항상 같은 세트
+def assign_split(group_id: str, ratios: tuple[float, float, float] = (0.6, 0.2, 0.2), seed: int = 42) -> str:
+    h = hashlib.sha256(f"{seed}:{group_id}".encode()).hexdigest()
+    x = int(h[:8], 16) / 0xFFFFFFFF
+    if x < ratios[0]:
+        return SPLIT_TRAIN
+    if x < ratios[0] + ratios[1]:
+        return SPLIT_META
+    return SPLIT_TEST
+
+
+def read_manifest(path: str | Path) -> list[dict[str, str]]:
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def write_manifest(rows: list[dict[str, Any]], path: str | Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=MANIFEST_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+# manifest 의 상대 경로를 실제 경로로 (ml/ 기준)
+def resolve(p: str | Path) -> Path:
+    p = Path(p)
+    return p if p.is_absolute() else ML_DIR / p
+
+
+def rel(p: Path) -> str:
+    try:
+        return p.resolve().relative_to(ML_DIR).as_posix()
+    except ValueError:
+        return p.as_posix()
+
+
+def load_config(path: str | Path) -> dict[str, Any]:
+    with open(resolve(path), encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    cfg.setdefault("name", Path(path).stem)
+    return cfg
+
+
+def set_seed(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    try:
+        import torch
+
+        torch.manual_seed(seed)
+    except ImportError:
+        pass
+
+
+def artifacts_dir(cfg: dict[str, Any]) -> Path:
+    d = ML_DIR / "artifacts" / cfg["name"]
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+# 피처 캐시 위치: 백본·입력 방식이 같으면 다른 실험도 같은 파일을 재사용
+def feature_cache_path(cfg: dict[str, Any]) -> Path:
+    key = f"{cfg.get('backbone_lib', 'timm')}-{cfg['backbone']}__{cfg.get('input_mode', 'resize')}{cfg.get('image_size', 224)}"
+    key = key.replace("/", "_").replace(":", "_")
+    d = ML_DIR / "artifacts" / "features"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{key}.npz"
+
+
+# 피처 캐시 읽기 → {이미지 경로: 피처 벡터}
+def load_feature_cache(path: Path) -> dict[str, np.ndarray]:
+    if not path.exists():
+        return {}
+    z = np.load(path, allow_pickle=False)
+    return dict(zip(z["paths"].tolist(), z["feats"]))
