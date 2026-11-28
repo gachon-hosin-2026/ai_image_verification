@@ -1,0 +1,107 @@
+# ml — AI 학습·평가 코드
+
+서비스(backend)에서 쓰는 **모델을 만드는 곳**입니다.
+데이터 준비 → 피처 추출 → 헤드 학습·평가 → ONNX 내보내기를 번호 순서대로 실행합니다.
+서비스 코드는 `backend/`, 모델을 만드는 코드는 `ml/` 로 나눕니다.
+
+> ⚠️ 이 폴더는 CODEOWNERS 대상입니다. PR 은 다른 팀원 1명 승인이 있어야 병합됩니다.
+
+## 폴더 구조
+
+```
+ml/
+├── README.md
+├── requirements.txt        # 학습용 패키지 (backend 와 별도)
+├── common.py               # 공통 함수 (설정, 시드, 라벨, manifest, 피처 캐시)
+├── backbones.py            # 백본 불러오기 + 입력 전처리 (timm / open_clip)
+├── configs/                # 실험 설정 (실험 1개 = 파일 1개)
+│   └── exp000_baseline.yaml
+├── scripts/                # 번호 순서대로 실행
+│   ├── 01_build_manifest.py    # 이미지 목록 + 세트 분리 (A/B/C/D)
+│   ├── 02_normalize.py         # 형식·크기 통일, 메타데이터 제거
+│   ├── 03_augment.py           # 카톡·캡처·재압축·업스케일 변형 생성
+│   ├── 04_extract_features.py  # 백본 피처 한 번만 뽑아 저장 (CPU 가능)
+│   ├── 05_train_head.py        # 헤드 학습 + 평가 + results.csv 기록
+│   └── 06_export_onnx.py       # 백본+헤드 → backend 용 detector.onnx
+├── data/                   # ⚠️ 이미지는 Git 에 올리지 않음
+│   ├── README.md           #   데이터 받는 곳·폴더 배치
+│   └── manifests/          #   세트별 파일 목록 CSV (이것만 커밋)
+└── experiments/
+    ├── results.csv         # 모든 실험 결과 누적 (커밋)
+    └── reports/            # 실험별 짧은 메모 (커밋)
+```
+
+## 처음 한 번만
+
+```bash
+cd ml
+python -m venv .venv
+# Windows: .venv\Scripts\activate      macOS: source .venv/bin/activate
+pip install -r requirements.txt
+```
+GPU 가 없어도 됩니다. 백본은 동결하고 피처를 한 번만 뽑기 때문에 CPU 로도 돌아갑니다.
+
+## 실행 순서
+
+데이터 배치는 [data/README.md](data/README.md) 참고. 아래는 `ml/` 폴더에서 실행합니다.
+
+```bash
+# 1. 이미지 목록 만들고 세트 나누기
+python scripts/01_build_manifest.py \
+  --real data/raw/real \
+  --ai data/raw/ai/sd14:sd14 --ai data/raw/ai/midjourney:midjourney \
+  --unseen data/raw/unseen/dalle3:dalle3 \
+  --out data/manifests/base.csv
+
+# 2. 형식·크기 통일 (PNG, 메타데이터 제거)
+python scripts/02_normalize.py --manifest data/manifests/base.csv --out-dir data/processed/normalized
+
+# 3. 유통 경로 변형 만들기
+python scripts/03_augment.py --manifest data/manifests/normalized.csv --out-dir data/processed/augmented
+
+# 4~5. 실험 설정 파일 하나로 피처 추출 → 헤드 학습·평가
+python scripts/04_extract_features.py --config configs/exp000_baseline.yaml
+python scripts/05_train_head.py --config configs/exp000_baseline.yaml
+
+# 6. 서비스용 ONNX 내보내기 (가장 좋은 실험 하나만)
+python scripts/06_export_onnx.py --config configs/exp000_baseline.yaml
+#   → artifacts/exp000_baseline/detector.onnx 를 backend/models/ 에 복사
+```
+
+## 세트 규칙 (데이터 누수 방지)
+
+| 세트 | 비율 | 용도 |
+|---|---|---|
+| A | 60% | 헤드 학습 |
+| B | 20% | 메타 분류기 학습, 확률 보정, 등급 경계 결정 |
+| C | 20% | 최종 테스트. **학습에 절대 사용 금지** |
+| D | 별도 | 학습에 안 쓴 생성기 (`--unseen`) → 일반화 성능 |
+
+- 같은 원본에서 나온 변형(카톡·캡처 등)은 `group_id` 가 같고, **항상 같은 세트**에 들어갑니다.
+- 세트 분리는 `group_id` 해시로 정해져서, 다시 실행해도 같은 결과가 나옵니다.
+- 라벨: `label = 1` 실사, `label = 0` AI 생성 (backend 의 "클래스 1 = 실사" 와 같음)
+
+## 실험 규칙
+
+1. **실험 1개 = Issue 1개 + 설정 파일 1개** (`configs/expNNN_이름.yaml`)
+2. **한 번에 하나만 바꾸기** (백본, 증강, 입력 방식 등)
+3. 결과는 `05_train_head.py` 가 `experiments/results.csv` 에 자동으로 한 줄 추가 → 그 파일을 커밋
+4. 해석은 `experiments/reports/expNNN.md` 에 3~5줄 (템플릿: `reports/TEMPLATE.md`)
+5. 정확도가 비정상적으로 높으면(95% 이상) **먼저 누수·지름길 학습을 의심**
+6. 보고서·발표에는 **직접 돌린 수치만** 사용
+
+## backend 와 맞춰야 하는 것
+
+| 항목 | 현재 backend | 이 폴더 |
+|---|---|---|
+| 모델 입력 | 224×224 리사이즈, ImageNet 정규화 (`stage0_preprocess.py`) | 설정 `input_mode: resize` 가 같은 방식 |
+| 모델 출력 | 실사 확률 0~1 | `06_export_onnx.py` 가 실사 확률 1개를 출력 |
+| 파일 이름 | `backend/models/detector.onnx` | 같은 이름으로 내보냄 |
+
+`input_mode: center_crop` (리사이즈 없이 가운데 224 자르기)이 더 좋게 나오면,
+backend 전처리도 같이 바꿔야 하므로 **같은 PR 에서** `stage0_preprocess.py` 를 고치세요.
+
+## Git 에 올리지 않는 것
+
+이미지(`data/raw`, `data/processed`), 피처(`artifacts/`), 모델 파일(`*.pt`, `*.onnx`, `*.joblib`), 가상환경.
+데이터·모델 공유는 Google Drive 또는 Hugging Face Hub(비공개)로 합니다.
