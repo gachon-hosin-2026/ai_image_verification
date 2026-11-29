@@ -35,7 +35,11 @@ class Metrics(BaseModel):
     ela_mean: float
     ela_std: float
     ela_top5_concentration: float
-    meta_status_code: int  # 0 = EXIF 없음(중립). 절대 감점하지 않음
+    # meta_status_code: Stage 1 메타데이터 판정 (-1 / 0 / +1)
+    # 1. -1 = 기계 칸(EXIF Software·XMP CreatorTool·PNG 생성 도구 키)의 AI 도구 흔적, 또는 C2PA·IPTC AI 생성 표시
+    # 2.  0 = 중립 (메타데이터 없음·SNS 재전송·편집 흔적·파싱 오류·설명의 AI 도구 언급·C2PA 서명 실패·읽기 실패·원격 정보) → 절대 감점하지 않음
+    # 3. +1 = 카메라 촬영 정보(EXIF) 또는 C2PA 카메라 촬영 서명
+    meta_status_code: int
 
 
 class BreakdownItem(BaseModel):
