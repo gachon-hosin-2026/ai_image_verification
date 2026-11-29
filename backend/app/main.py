@@ -29,7 +29,7 @@ from app.core.security import (
 )
 from app.db.database import init_db
 from app.pipeline import stage3_model, stage4_ensemble
-from app.pipeline.orchestrator import LoadedModels, ensure_sample_artifacts
+from app.pipeline.orchestrator import STAGE_READY, LoadedModels, ensure_sample_artifacts
 from app.schemas.analysis import HealthResponse
 
 logger = logging.getLogger("uvicorn.error")
@@ -151,10 +151,12 @@ app.mount("/static/results", StaticFiles(directory=RESULTS_DIR), name="results")
 app.include_router(analyze_router, dependencies=[Depends(require_access_key)])
 
 
+# 서버 상태 확인 (/, /health)
+# 1. 상태·모드(mock/production)·버전 + 단계별 준비 여부(stages) → 프론트가 준비 안 된 단계를 "기능 구현 안됨" 으로 표시
 @app.get("/", response_model=HealthResponse, tags=["health"])
 @app.get("/health", response_model=HealthResponse, tags=["health"])
 async def health() -> HealthResponse:
-    return HealthResponse(status="ok", mode=settings.mode, version=settings.APP_VERSION)
+    return HealthResponse(status="ok", mode=settings.mode, version=settings.APP_VERSION, stages=dict(STAGE_READY))
 
 
 # ── 키로 보호된 /docs (ACCESS_KEY 가 있을 때만 사용) ─────────

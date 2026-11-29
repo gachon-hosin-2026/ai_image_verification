@@ -1,5 +1,6 @@
 # 분석 전체 흐름을 순서대로 실행하는 코드 (Stage 0 → 5)
-# 1. USE_MOCK_PIPELINE=true 면 Mock 결과(고정 JSON + 가짜 히트맵)를 만듦. 그래서 AI 없이도 프론트엔드 개발 가능
+# 1. USE_MOCK_PIPELINE=true 면 Mock 결과를 만듦: 점수·딥러닝·Grad-CAM 은 가짜, 이미 구현된 EXIF·ELA(Stage 1·2)는 진짜로 계산
+#    그래서 AI 모델 없이도 프론트엔드 개발과 구현된 단계 확인이 가능
 # 2. false 면 Stage 1~5 를 차례로 호출해 실제 점수를 계산함
 # 3. CPU 를 많이 쓰므로 API 쪽에서 run_in_threadpool 로 호출함. 그래서 분석 중에도 서버가 멈추지 않음
 from __future__ import annotations
@@ -25,6 +26,21 @@ from app.schemas.analysis import (
 
 STATIC_PREFIX = "/static/results"
 DISPLAY_MAX_SIDE = 1024  # 화면 표시용 이미지 최대 크기 (분석에는 사용 안 함)
+
+# 분석 단계별 준비 여부 (한 곳에서 관리)
+# 1. /health 의 stages 로 나감 → 프론트가 False 인 단계의 줄·수치·Grad-CAM 탭을 "기능 구현 안됨" 으로 가림
+# 2. dl(딥러닝)은 AI 모델 연결 전이라 False / fft 는 stage2_forensics.FFT_READY 를 따름 / ela·exif 는 구현 완료
+# 3. 단계가 완성되면 여기(또는 FFT_READY)만 True 로 바꾸면 됨
+STAGE_READY: dict[str, bool] = {
+    "dl": False,
+    "fft": stage2_forensics.FFT_READY,
+    "ela": True,
+    "exif": True,
+}
+
+# 준비 안 된 딥러닝 줄 문구 (Mock 내역서)
+# 1. 딥러닝 줄은 0점 + 이 문구 → 가짜 점수가 진짜 근거처럼 보이지 않음
+DETAIL_DL_NOT_READY = "기능 구현 안됨 (AI 모델 연결 전)"
 
 
 # Production 모드인데 모델이 안 불러와졌을 때 쓰는 오류 (→ 503)
@@ -121,19 +137,14 @@ def _run_production(pre: PreprocessResult, analysis_id: str, models: LoadedModel
 
 
 # Mock 경로에서 쓰는 고정값 (명세서 예시 JSON 과 동일)
+# 1. 지금은 dl_human_prob 만 이 값(또는 hash 점수)을 씀 → 나머지 수치는 _run_mock 에서 진짜 Stage 1·2 값으로 덮어씀
 _SAMPLE_METRICS = Metrics(
     dl_human_prob=0.31, fft_hf_ratio=0.142, fft_slope=-1.85,
     ela_mean=4.2, ela_std=18.4, ela_top5_concentration=0.22, meta_status_code=0,
 )
 
-_MOCK_DETAILS = {
-    Grade.SAFE_LIKELY_REAL: ("자연스러운 촬영 텍스처 패턴", "자연 영상 수준의 고주파 분포", "압축 잔차 분포 정상"),
-    Grade.CAUTION_EDITED_OR_RECOMPRESSED: ("일부 영역 텍스처 불일치", "재압축으로 인한 고주파 손실 가능성", "국소 영역 잔차 편중"),
-    Grade.WARNING_AI_SUSPECTED: ("생성형 AI 특유의 텍스처 및 경계 왜곡 감지", "고주파 대역 비정상 감쇠 패턴 확인", "전역 픽셀 잔차 분산 이상"),
-    Grade.DANGER_HIGHLY_LIKELY_AI: ("생성형 AI 특유의 패턴이 강하게 감지됨", "고주파 스펙트럼이 생성 모델 특성과 일치", "전역적으로 균일한 비정상 잔차"),
-}
-_EXIF_NEUTRAL_DETAIL = "정보 없음 (SNS 재압축 가능성으로 중립 처리)"
-
+# Mock 등급 → 조작 범위
+# 1. Stage 5 구현 전이라 등급으로 범위를 정함 → 점수와 범위가 서로 어긋나지 않음
 _GRADE_TO_SCOPE = {
     Grade.SAFE_LIKELY_REAL: ManipulationScope.LIKELY_AUTHENTIC,
     Grade.CAUTION_EDITED_OR_RECOMPRESSED: ManipulationScope.LOCAL_EDIT_SUSPECTED,
@@ -143,26 +154,34 @@ _GRADE_TO_SCOPE = {
 
 
 # Mock 결과 만들기
-# 1. fixed 모드 = 항상 38점 / hash 모드 = 이미지마다 다른 점수(같은 이미지는 같은 점수)
-# 2. 100점에서 깎인 점수를 42:14:6 비율로 나눔. 그래서 delta 합계가 항상 (점수 - 100) 과 맞음
-# 3. 가짜 Grad-CAM·ELA 이미지("MOCK" 표시)를 저장
+# 1. 점수·등급·범위는 가짜: fixed 모드 = 항상 38점 / hash 모드 = 이미지마다 다른 점수(같은 이미지는 같은 점수)
+# 2. 구현된 단계는 진짜로 계산: Stage 1(EXIF·C2PA)·Stage 2(FFT·ELA) → 내역서 줄·수치·ELA 이미지가 실제 결과
+#    → FFT 는 구현 전이면 0점·"구현 전" 문구가 그대로 나오고, 구현되면 자동으로 실제 값이 들어감
+# 3. 딥러닝 줄은 0점 + "기능 구현 안됨", dl_human_prob·Grad-CAM 은 가짜 그대로 ("MOCK" 표시, 화면에서 가림)
+# 4. ⚠️ 가짜 점수와 진짜 단계 점수가 섞여서 내역서 합계가 (점수 − 100) 과 맞지 않음 → 화면에 "임시 점수" 로 표시
+# 5. Production 경로(_run_production)는 이 함수와 상관없음
 def _run_mock(pre: PreprocessResult, analysis_id: str, settings: Settings, paths: ArtifactPaths) -> AnalysisResponse:
     if settings.MOCK_SCORE_MODE == "hash":
         score = int(pre.phash, 16) % 101  # 같은 이미지는 항상 같은 점수
-        metrics = _SAMPLE_METRICS.model_copy(update={"dl_human_prob": round(score / 100, 2)})
+        dl_human_prob = round(score / 100, 2)
     else:
         score = 38  # 명세서 예시값
-        metrics = _SAMPLE_METRICS
-
+        dl_human_prob = _SAMPLE_METRICS.dl_human_prob
     grade = stage4_ensemble.score_to_grade(score)
-    total = 100 - score
-    dl = -round(total * 42 / 62)
-    fft = -round(total * 14 / 62)
-    ela = -total - dl - fft
-    dl_d, fft_d, ela_d = _MOCK_DETAILS[grade]
 
+    meta = stage1_metadata.analyze_metadata(pre.raw_bytes, pre.exif_bytes, pre.mime)                    # 원본 경로
+    forensics = stage2_forensics.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, paths.ela)  # 진짜 ELA 이미지 저장
     _write_mock_gradcam(pre.original_rgb, paths.gradcam)
-    _write_mock_ela(pre.original_rgb, paths.ela)
+
+    metrics = _SAMPLE_METRICS.model_copy(update={
+        "dl_human_prob": dl_human_prob,
+        "fft_hf_ratio": forensics.fft_hf_ratio,
+        "fft_slope": forensics.fft_slope,
+        "ela_mean": forensics.ela_mean,
+        "ela_std": forensics.ela_std,
+        "ela_top5_concentration": forensics.ela_top5_concentration,
+        "meta_status_code": meta.status_code,
+    })
 
     return AnalysisResponse(
         analysis_id=analysis_id,
@@ -173,10 +192,10 @@ def _run_mock(pre: PreprocessResult, analysis_id: str, settings: Settings, paths
         latency_ms=0,
         metrics=metrics,
         breakdown=[
-            BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=dl, detail=dl_d),
-            BreakdownItem(factor="FFT 고주파 스펙트럼", delta=fft, detail=fft_d),
-            BreakdownItem(factor="ELA 압축 잔차", delta=ela, detail=ela_d),
-            BreakdownItem(factor="EXIF 메타데이터", delta=0, detail=_EXIF_NEUTRAL_DETAIL),
+            BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=0, detail=DETAIL_DL_NOT_READY),
+            BreakdownItem(factor="FFT 고주파 스펙트럼", delta=forensics.fft_delta, detail=forensics.fft_detail),
+            BreakdownItem(factor="ELA 압축 잔차", delta=forensics.ela_delta, detail=forensics.ela_detail),
+            BreakdownItem(factor="EXIF 메타데이터", delta=meta.score_delta, detail=meta.detail),
         ],
         visual_artifacts=paths.urls(),
     )
@@ -216,6 +235,7 @@ def _write_mock_gradcam(rgb: np.ndarray, out: Path) -> None:
 
 
 # 가짜 ELA: 윤곽선을 강조한 흑백 이미지 (실제 ELA 아님)
+# 1. 지금은 명세서 예시 JSON 의 sample_ela.png 만들 때만 씀 → Mock 분석은 진짜 ELA(Stage 2)를 저장함
 def _write_mock_ela(rgb: np.ndarray, out: Path) -> None:
     gray = cv2.cvtColor(_display_bgr(rgb), cv2.COLOR_BGR2GRAY)
     edges = cv2.convertScaleAbs(cv2.Laplacian(gray, cv2.CV_16S, ksize=3), alpha=3.0)

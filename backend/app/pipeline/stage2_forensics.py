@@ -20,6 +20,11 @@ from PIL import Image
 
 logger = logging.getLogger(__name__)
 
+# FFT 준비 여부 (화면 표시용)
+# 1. False 면 화면이 FFT 줄·수치를 "기능 구현 안됨" 으로 가림 → orchestrator.STAGE_READY 와 /health 의 stages 로 전달됨
+# 2. ⚠️ FFT 구현이 끝나면 True 로 바꿀 것 (김도현 님, 이슈 #12) → 바꾸기만 하면 화면 표시가 자동으로 바뀜
+FFT_READY = False
+
 # ELA 재압축 설정
 # 1. 원본을 JPEG 품질 90, 크로마 서브샘플링 없음(4:4:4)으로 메모리에서 다시 저장 → 색 정보 손실이 잔차에 섞이지 않음
 # 2. 이 값이 바뀌면 ela_mean·ela_std 분포가 달라짐 → Stage 4 메타 분류기를 다시 학습해야 함
