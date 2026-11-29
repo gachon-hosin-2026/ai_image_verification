@@ -3,7 +3,8 @@
 // 2. 색은 등급 색 (초록=실사, 빨강=AI)
 // 3. 조작 범위(전체 AI / 부분 편집 / 실사)를 아래 알약으로 표시
 // 4. 아래쪽 설명에 파일 이름·URL 과 사진 출처(고른 경우)를 같이 표시
-// 5. Mock 모드면 "임시 점수 (AI 모델 연결 전)" 알약을 붙임 → 가짜 점수를 실제 판정으로 오해하지 않게
+// 5. Mock 모드면 "임시 점수 (AI 모델 연결 전)" 알약을 붙이고, 점수 링은 회색, 등급·조작 범위 배지는 회색 + "(임시)" 로 흐리게 표시
+//    → 실사 사진에 가짜 "AI 생성 의심" 이 진짜 판정처럼 보이지 않게 (실제 모드는 등급 색 그대로)
 "use client";
 
 import { Check, Copy, Zap } from "lucide-react";
@@ -28,6 +29,7 @@ export function ScoreCard({ result, source, sourceType }: { result: AnalysisResu
   const dash = useTransform(value, (v) => C - (C * v) / 100);
   const [copied, setCopied] = useState(false);
   const mock = isMock(useHealth().health);
+  const badgeColor = mock ? "var(--color-faint)" : grade.color; // Mock 이면 점수 링·등급 배지를 회색으로 흐리게
 
   useEffect(() => {
     value.set(0);
@@ -53,11 +55,11 @@ export function ScoreCard({ result, source, sourceType }: { result: AnalysisResu
                 cy="110"
                 r={R}
                 fill="none"
-                stroke={grade.color}
+                stroke={badgeColor}
                 strokeWidth="14"
                 strokeLinecap="round"
                 strokeDasharray={C}
-                style={{ strokeDashoffset: dash, filter: `drop-shadow(0 0 12px ${grade.color})` }}
+                style={{ strokeDashoffset: dash, filter: `drop-shadow(0 0 12px ${badgeColor})` }}
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
@@ -66,11 +68,15 @@ export function ScoreCard({ result, source, sourceType }: { result: AnalysisResu
             </div>
           </div>
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.9 }} className="mt-5 flex flex-wrap justify-center gap-2">
-            <Pill color={grade.color}>
-              <span className="size-2 rounded-full" style={{ background: grade.color }} />
+            <Pill color={badgeColor}>
+              <span className="size-2 rounded-full" style={{ background: badgeColor }} />
               {grade.label} · {grade.short}
+              {mock && " (임시)"}
             </Pill>
-            <Pill>{scope.label}</Pill>
+            <Pill color={mock ? "var(--color-faint)" : undefined}>
+              {scope.label}
+              {mock && " (임시)"}
+            </Pill>
             {mock && <Pill color="var(--color-muted)">임시 점수 (AI 모델 연결 전)</Pill>}
           </motion.div>
         </div>

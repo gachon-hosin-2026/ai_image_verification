@@ -359,3 +359,16 @@ def test_animated_webp(kwargs, kind):
 # 18. mime "image/jpg" 도 jpeg 로 인정
 def test_mime_jpg_alias():
     assert s2._source_kind(b"", "image/jpg") == KIND_JPEG
+
+
+# 19. ELA 이미지 표시: 고정 배율(잔차 × 20, 255 에서 멈춤) → 사진마다 다르게 늘리지 않음
+#     (표시용이라 ela_mean 등 수치는 이 배율과 상관없음 → 수치 테스트는 그대로)
+def test_ela_image_fixed_gain(tmp_path):
+    values = np.array([0, 1, 5, 12, 13, 200], dtype=np.uint8)
+    diff = np.repeat(values[None, :, None], 3, axis=2).copy()  # (1, 6, 3)
+    out = tmp_path / "ela.png"
+    assert s2._save_ela_image(diff, out)
+    with Image.open(out) as img:
+        saved = np.asarray(img.convert("RGB"))[0, :, 0]
+    expected = np.minimum(values.astype(int) * s2.ELA_DISPLAY_GAIN, 255)
+    assert saved.tolist() == expected.tolist()  # [0, 20, 100, 240, 255, 255]

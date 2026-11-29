@@ -21,6 +21,20 @@ const ROWS: { key: keyof AnalysisResult["metrics"]; label: string; group: string
   { key: "meta_status_code", label: "메타데이터 상태", group: "EXIF", stage: "exif", digits: 0, desc: "-1 AI 흔적 · 0 중립 · +1 카메라 정보" },
 ];
 
+// 메타데이터 상태 숫자 → 부호 붙인 글자 ("+1" / "0" / "-1")
+// 1. +1 에도 부호를 붙임 → 카메라 정보(가점)라는 게 바로 보임
+function metaSign(code: number): string {
+  return code > 0 ? `+${code}` : `${code}`;
+}
+
+// 메타데이터 상태 숫자 → 뜻 ("카메라 정보" / "중립" / "AI 흔적")
+// 1. 백엔드 Stage 1 의 meta_status_code 규칙(-1 / 0 / +1)과 같음 → 숫자만 보고 헷갈리지 않게
+function metaMeaning(code: number): string {
+  if (code > 0) return "카메라 정보";
+  if (code < 0) return "AI 흔적";
+  return "중립";
+}
+
 export function MetricsCard({ result }: { result: AnalysisResult }) {
   const { health } = useHealth();
   const m = result.metrics;
@@ -35,7 +49,12 @@ export function MetricsCard({ result }: { result: AnalysisResult }) {
               <div key={r.key} className={`rounded-stage bg-inset p-3.5 ${isDl ? "col-span-2" : ""}`}>
                 <p className="text-[11px] text-faint">{r.group}</p>
                 <p className="mt-0.5 text-[12px] text-muted">{r.label}</p>
-                {ready ? (
+                {ready && r.key === "meta_status_code" ? (
+                  <p className="mt-2 leading-none">
+                    <span className="font-mono text-[22px] tracking-tight">{metaSign(m.meta_status_code)}</span>
+                    <span className="ml-1.5 text-[13px] text-muted">{metaMeaning(m.meta_status_code)}</span>
+                  </p>
+                ) : ready ? (
                   <p className="mt-2 font-mono text-[22px] leading-none tracking-tight">
                     {isDl ? `${Math.round(m.dl_human_prob * 100)}%` : m[r.key].toFixed(r.digits)}
                   </p>

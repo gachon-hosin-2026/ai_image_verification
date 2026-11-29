@@ -41,9 +41,11 @@ ELA_ACTIVE_SIGMA = 2.5
 ELA_MIN_SIGNAL_FRACTION = 0.001
 
 # ELA 이미지 표시 설정
-# 1. 컬러 잔차의 상위 99.5% 값을 255 로 늘림(넘는 값은 255) → 어두운 잔차도 화면 슬라이더에서 보임
-# 2. 표시용이라 수치(ela_mean 등)에는 영향 없음
-ELA_AMPLIFY_PERCENTILE = 99.5
+# 1. 컬러 잔차를 고정 배율 20 으로 밝게 함 (잔차 × 20, 255 를 넘으면 255) → 잔차 13 이상이면 흰색
+# 2. 사진마다 맞춰 늘리던 방식(상위 99.5% 를 255 로)은 잔차가 거의 없는 깨끗한 사진도 잡음이 하얗게 보였음
+#    → 고정 배율이면 깨끗한 사진은 어둡고 잔차가 큰 곳만 밝음 + 사진끼리 밝기를 그대로 비교할 수 있음
+# 3. 표시용이라 수치(ela_mean 등)·판정에는 영향 없음
+ELA_DISPLAY_GAIN = 20
 
 # ELA 계산 가능 크기
 # 1. 짧은 변 < 32px 이면 JPEG 8×8 블록이 너무 적어 잔차가 의미 없음 → "계산 불가" (중립)
@@ -432,18 +434,14 @@ def _decode_jpeg(data: bytes | memoryview) -> np.ndarray:
 
 
 # ELA 이미지 저장 (화면 슬라이더용)
-# 1. 컬러 잔차 히스토그램으로 상위 99.5% 값 p 를 구함(0 이면 1) → p 이상은 255, 나머지는 비례로 늘림
+# 1. 잔차 × ELA_DISPLAY_GAIN(20), 255 를 넘으면 255 → 모든 사진에 같은 배율이라 밝기를 서로 비교할 수 있음
 # 2. 증폭은 cv2.LUT(값 바꾸기 표: 0~255 각 값을 표의 값으로 바꿈)로 diff 를 제자리에서 바꿈
 #    → 큰 배열을 하나 더 만들지 않음 (그래서 호출 뒤 diff 는 쓰면 안 됨)
 # 3. Pillow 로 RGB PNG 저장(compress_level=1, 큰 이미지 저장 시간 단축) → 크기는 원본과 같음, BGR 순서 실수 없음
 # 4. 저장 실패는 경고 로그만 → 수치 계산은 계속됨
 def _save_ela_image(diff: np.ndarray, path: Path) -> bool:
     try:
-        hist = _hist256(diff)
-        p = _hist_percentile(hist, ELA_AMPLIFY_PERCENTILE)
-        if p <= 0:
-            p = 1
-        lut = np.clip(np.arange(256, dtype=np.float64) * (255.0 / p), 0, 255).astype(np.uint8)
+        lut = np.clip(np.arange(256, dtype=np.int64) * ELA_DISPLAY_GAIN, 0, 255).astype(np.uint8)
         cv2.LUT(diff, lut, dst=diff)
         Image.fromarray(diff).save(path, format="PNG", compress_level=1)
         return True
@@ -580,16 +578,6 @@ def _hist256(arr: np.ndarray) -> np.ndarray:
     for start in range(0, flat.size, _HIST_CHUNK):
         hist += np.bincount(flat[start:start + _HIST_CHUNK], minlength=256)
     return hist
-
-
-# 히스토그램에서 백분위 값 (0~255 정수)
-# 1. 누적 개수가 전체의 q% 이상이 되는 첫 값
-def _hist_percentile(hist: np.ndarray, q: float) -> int:
-    total = int(hist.sum())
-    if total == 0:
-        return 0
-    target = math.ceil(total * q / 100.0)
-    return int(np.searchsorted(np.cumsum(hist), max(target, 1)))
 
 
 # NaN·Inf → 0.0
