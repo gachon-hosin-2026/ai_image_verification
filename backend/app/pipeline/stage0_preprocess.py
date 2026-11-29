@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urljoin
@@ -16,9 +17,13 @@ from urllib.parse import urljoin
 import httpx
 import imagehash
 import numpy as np
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.security import SecurityError, require_allowed_image, too_large_message, validate_public_url
+
+# 경고 로그 (EXIF 회전 실패 등)
+# 1. 회전에 실패해도 분석은 계속하고 원인만 서버 로그에 남김 → 깨진 EXIF 사진 하나로 분석이 멈추지 않음
+logger = logging.getLogger(__name__)
 
 MODEL_INPUT_SIZE = (224, 224)
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
@@ -53,7 +58,11 @@ class PreprocessResult:
 # 이미지 바이트 → PreprocessResult
 # 1. 헤더 검사 후 PIL 로 디코딩. 깨진 파일·너무 큰 해상도는 400
 # 2. 헤더 형식과 실제 디코딩 형식이 다르면 400 (위장 파일 차단)
-# 3. EXIF 회전도 적용하지 않음. 그래서 포렌식용 픽셀이 원본 그대로 유지됨
+# 3. exif_bytes 는 회전 전 원본 정보에서 꺼냄 → Stage 1 이 원본 EXIF 를 그대로 봄
+# 4. EXIF Orientation(사진 방향) 대로 돌린 뒤 RGB 로 바꿈 → original_rgb·model_tensor·phash·width/height 는 모두 회전 후 기준
+#    → 브라우저도 원본을 EXIF 대로 돌려 보여주므로 화면의 원본과 ELA·Grad-CAM 방향이 같음
+#    → 회전은 픽셀 값을 바꾸지 않고 위치만 옮김 → 원본 보존 원칙(리사이즈·재압축 금지)과 충돌 없음
+# 5. raw_bytes(원본 저장·SHA-256)는 그대로 → 원본 파일은 한 바이트도 바뀌지 않음
 def preprocess_bytes(raw: bytes, source_url: str | None = None) -> PreprocessResult:
     mime = require_allowed_image(raw)
 
@@ -68,7 +77,8 @@ def preprocess_bytes(raw: bytes, source_url: str | None = None) -> PreprocessRes
     if _PIL_FORMAT_TO_MIME.get(img.format or "") != mime:
         raise SecurityError("파일 헤더와 실제 이미지 형식이 일치하지 않습니다.")
 
-    exif_bytes = img.info.get("exif")
+    exif_bytes = img.info.get("exif")  # 회전 전 원본 EXIF
+    img = _apply_exif_rotation(img)    # 같은 이름에 다시 담음 → 회전 전 이미지는 바로 메모리에서 풀림
     rgb_img = img.convert("RGB")
     original_rgb = np.asarray(rgb_img, dtype=np.uint8).copy()
     height, width = original_rgb.shape[:2]
@@ -86,6 +96,18 @@ def preprocess_bytes(raw: bytes, source_url: str | None = None) -> PreprocessRes
         exif_bytes=exif_bytes,
         source_url=source_url,
     )
+
+
+# EXIF Orientation(사진 방향) 대로 픽셀 돌리기
+# 1. ImageOps.exif_transpose 로 회전·뒤집기 → 방향 정보가 없거나 1(정상)이면 그대로
+# 2. 깨진 EXIF 로 예외가 나면 회전 없이 원래 이미지를 돌려주고 경고 로그 → 분석은 계속됨
+# 3. 회전은 픽셀 값을 바꾸지 않고 위치만 옮김 → 포렌식 흔적(ELA·FFT)이 그대로 남음
+def _apply_exif_rotation(img: Image.Image) -> Image.Image:
+    try:
+        return ImageOps.exif_transpose(img)
+    except Exception:
+        logger.warning("EXIF 회전 보정 실패 (회전 없이 계속)", exc_info=True)
+        return img
 
 
 # 딥러닝용 텐서 만들기
@@ -172,10 +194,11 @@ def fetch_image_from_url(url: str, max_bytes: int, timeout: float) -> tuple[byte
 
 
 # SNS 재압축 흉내내기 (재압축 스트레스 테스트용)
-# 1. 메모리 안에서 50% 축소 → JPEG 품질 75 로 저장
+# 1. 메모리 안에서 EXIF 방향대로 돌림 → 50% 축소 → JPEG 품질 75 로 저장
 # 2. EXIF 를 넣지 않음. 그래서 카카오톡·인스타처럼 메타데이터가 사라진 상태가 됨
+#    → 방향 정보도 없어지므로 미리 돌려서 저장해야 재압축본이 바로 선 상태로 보임
 def simulate_sns_recompression(raw: bytes, scale: float = 0.5, quality: int = 75) -> bytes:
-    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    img = _apply_exif_rotation(Image.open(io.BytesIO(raw))).convert("RGB")
     new_size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
     img = img.resize(new_size, Image.Resampling.BILINEAR)
     out = io.BytesIO()
