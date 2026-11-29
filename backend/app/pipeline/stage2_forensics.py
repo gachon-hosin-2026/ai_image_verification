@@ -1,15 +1,91 @@
-# Stage 2 — FFT 주파수 + ELA 압축 잔차 분석 코드 (뼈대: 포렌식 팀이 채울 부분)
+# Stage 2 — FFT 주파수 + ELA 압축 잔차 분석 코드 (ELA 구현 완료, FFT 는 이슈 #12 에서 채울 부분)
 # 1. 원본 픽셀로 고주파 패턴(FFT)과 재압축 차이(ELA)를 계산함
 # 2. 수치는 Stage 4 점수 계산에, ELA 이미지는 화면 표시에 쓰임
 # 3. ⚠️ 반드시 리사이즈 안 한 원본(original_rgb / raw_bytes)만 사용. 줄이면 흔적이 사라짐
+# 4. 어떤 입력이 와도 예외를 밖으로 던지지 않음 → 계산 실패는 중립값(0점)이라서 분석 전체가 멈추지 않음 (Stage 1 과 같은 방식)
+# 5. 큰 배열은 정수(uint8·uint16)로만 다루고 통계는 256칸 히스토그램으로 계산 → 메모리가 적게 듦
+#    60MP 실측: 입력 외 추가 메모리 약 0.6GB, 약 7.7초 (Linux)
 from __future__ import annotations
 
+import io
+import logging
+import math
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import numpy as np
+from PIL import Image
+
+logger = logging.getLogger(__name__)
+
+# ELA 재압축 설정
+# 1. 원본을 JPEG 품질 90, 크로마 서브샘플링 없음(4:4:4)으로 메모리에서 다시 저장 → 색 정보 손실이 잔차에 섞이지 않음
+# 2. 이 값이 바뀌면 ela_mean·ela_std 분포가 달라짐 → Stage 4 메타 분류기를 다시 학습해야 함
+ELA_JPEG_QUALITY = 90
+ELA_SUBSAMPLING = 0
+
+# ELA 통계 설정
+# 1. ELA_TOP_FRACTION: 잔차 상위 5% 픽셀의 위치로 ela_top5_concentration 을 계산 → Stage 4 피처·Stage 5 범위 판정에 쓰임
+# 2. ELA_ACTIVE_SIGMA: 평균 + 2.5·표준편차보다 밝은 면적 비율 = ela_active_area_ratio → 부분 편집 판정에 쓰임
+# 3. ELA_MIN_SIGNAL_FRACTION: 잔차가 0 이 아닌 픽셀이 전체의 0.1% 미만이면 concentration 0
+#    → 거의 0 인 사진에서 점 몇 개가 우연히 몰려 실사가 -10 을 받는 것 방지
+ELA_TOP_FRACTION = 0.05
+ELA_ACTIVE_SIGMA = 2.5
+ELA_MIN_SIGNAL_FRACTION = 0.001
+
+# ELA 이미지 표시 설정
+# 1. 컬러 잔차의 상위 99.5% 값을 255 로 늘림(넘는 값은 255) → 어두운 잔차도 화면 슬라이더에서 보임
+# 2. 표시용이라 수치(ela_mean 등)에는 영향 없음
+ELA_AMPLIFY_PERCENTILE = 99.5
+
+# ELA 계산 가능 크기
+# 1. 짧은 변 < 32px 이면 JPEG 8×8 블록이 너무 적어 잔차가 의미 없음 → "계산 불가" (중립)
+# 2. 긴 변 > 65500px 이면 Pillow JPEG 저장 한계라 재압축 불가 → "계산 불가" (중립)
+ELA_MIN_SIDE = 32
+ELA_MAX_SIDE = 65500
+
+# JPEG 부분 편집 판정 기준
+# 1. concentration ≥ 0.5 이고 active_area_ratio < 0.15 → 잔차가 좁은 곳에 몰림 → -10 (부분 편집 의심)
+# 2. ⚠️ 0.5 는 임시값. 실제 편집 이미지로 실험해서 팀이 다시 정할 것
+# 3. 기준을 정할 때 참고할 값: 고르게 퍼진 상위 5% 는 ≈0
+#    상위 5% 가 모두 0 아닌 픽셀이면 원 하나에 몰려도 약 0.78 이 최대 (640×480 실측)
+#    0 아닌 픽셀이 5% 보다 적으면 고르는 수가 줄어서 더 높게 나옴 (예: 0 배경 위 2% 패치 ≈ 0.86)
+ELA_LOCAL_CONCENTRATION_MIN = 0.5
+ELA_LOCAL_ACTIVE_MAX = 0.15
+ELA_LOCAL_DELTA = -10
+
+# 내역서 detail 문구 (Stage 5 "ELA 압축 잔차" 줄에 표시)
+# 1. 형식·판정마다 하나씩. 손실 압축 원본이 아닌 PNG·WEBP 는 해석이 달라 점수는 주지 않고 참고 문구만
+DETAIL_ELA_UNAVAILABLE = "ELA 계산 불가 (중립 처리)"
+DETAIL_ELA_LOSSLESS = "무손실 원본(PNG/WEBP)이라 압축 잔차는 참고용"
+DETAIL_ELA_LOSSY_WEBP = "WEBP 압축 원본이라 압축 잔차는 참고용"
+DETAIL_ELA_LOCAL = "일부 영역에 압축 잔차가 몰려 있음 (부분 편집 의심)"
+DETAIL_ELA_UNIFORM = "압축 잔차가 고르게 분포 (특이점 없음)"
+DETAIL_FFT_PENDING = "FFT 분석 구현 전 (중립 처리)"
+
+# 원본 형식 구분 (_source_kind 결과)
+# 1. jpeg 만 감점 판정 / lossless(PNG·WEBP VP8L)·lossy_webp(WEBP VP8) 는 참고 문구 / unknown 은 계산 불가 문구
+# 2. WEBP 청크 머리는 최대 64개까지만 따라감 → 청크 길이를 조작한 파일도 바로 끝남
+KIND_JPEG = "jpeg"
+KIND_LOSSLESS = "lossless"
+KIND_LOSSY_WEBP = "lossy_webp"
+KIND_UNKNOWN = "unknown"
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_RIFF_HEADER = 12  # "RIFF" + 전체 길이(4) + "WEBP" → 첫 청크가 시작하는 위치
+_WEBP_MAX_CHUNKS = 64
+_ANMF_HEADER = 16  # 애니메이션 프레임 머리(위치·크기·시간·플래그) 길이
+
+# 히스토그램 계산 조각 크기
+# 1. np.bincount 는 입력을 int64 로 바꿔서 세므로 400만 개씩 나눠 셈 → 임시 메모리가 조각당 32MB 로 묶임
+_HIST_CHUNK = 1 << 22
 
 
+# Stage 2 결과 묶음 (orchestrator 가 Stage 4·5 로 넘김)
+# 1. fft_*·ela_mean·ela_std·ela_top5_concentration 은 Stage 4 피처, *_delta·*_detail 은 Stage 5 내역서 줄
+# 2. ela_image_path 는 화면 슬라이더용 ELA 이미지 → 원본과 크기가 항상 같음
+# 3. ⚠️ 필드 이름·순서를 바꾸지 말 것 → 새 필드는 맨 끝에 기본값과 함께 (FFT 쪽 코드가 몰라도 안 깨지게)
 @dataclass
 class ForensicsResult:
     fft_hf_ratio: float            # 고주파 에너지 비율
@@ -22,18 +98,409 @@ class ForensicsResult:
     ela_delta: int
     ela_detail: str
     ela_image_path: Path           # 저장된 ELA 이미지 경로
+    # 잔차가 평균 + 2.5·표준편차를 넘는 면적 비율 (0~1)
+    # 새로 넣은 필드라 맨 끝·기본값 0.0 → FFT 쪽 코드가 이 필드를 몰라도 안 깨짐
+    ela_active_area_ratio: float = 0.0
 
 
-# 포렌식 분석 (TODO: 구현 필요)
-# 1. 입력: original_rgb(원본 RGB), raw_bytes(원본 파일), mime, ela_out_path(ELA 이미지 저장 위치)
-# 2. FFT: 흑백 변환 → np.fft.fft2 → fftshift → 원형 평균 → np.polyfit 으로 기울기
-# 3. ELA: 원본을 JPEG 품질 90 으로 다시 저장 → |원본 - 재저장| → 밝기 증폭 → cv2.imwrite
-# 4. 큰 이미지는 FFT 를 가운데 1024x1024 로 '잘라서' 계산 (리사이즈는 금지)
-# 5. PNG/WEBP(무손실)는 ELA 해석이 JPEG 과 다르니 분기 처리 권장
+# FFT 결과 묶음 (_compute_fft → analyze_forensics)
+# 1. hf_ratio·slope 는 Stage 4 피처, delta·detail 은 내역서 "FFT 고주파 스펙트럼" 줄
+@dataclass
+class FftOutcome:
+    hf_ratio: float = 0.0
+    slope: float = 0.0
+    delta: int = 0
+    detail: str = DETAIL_FFT_PENDING
+
+
+# ELA 결과 묶음 (_compute_ela → analyze_forensics)
+# 1. 수치 4개는 Stage 4 피처·Stage 5 판정, delta·detail 은 내역서 "ELA 압축 잔차" 줄
+# 2. 기본값 = 계산 불가(중립) → 실패 시 그대로 쓰면 됨
+@dataclass
+class ElaOutcome:
+    mean: float = 0.0
+    std: float = 0.0
+    top5_concentration: float = 0.0
+    active_area_ratio: float = 0.0
+    delta: int = 0
+    detail: str = DETAIL_ELA_UNAVAILABLE
+
+
+# ELA 통계 4개 (_ela_stats → _ela_verdict)
+# 1. 형식과 상관없이 항상 계산 → ElaOutcome 의 수치 칸으로 옮겨져 Stage 4 피처가 됨
+@dataclass
+class _ElaStats:
+    mean: float = 0.0
+    std: float = 0.0
+    top5_concentration: float = 0.0
+    active_area_ratio: float = 0.0
+
+
+# 포렌식 분석 (Stage 2 진입점)
+# 1. 입력: original_rgb(원본 RGB, 리사이즈 안 함), raw_bytes(원본 파일), mime, ela_out_path(ELA 이미지 저장 위치)
+# 2. FFT·ELA 를 따로 계산해서 합치기만 함 → 한쪽이 실패해도 다른 쪽 결과는 그대로 씀
+# 3. 예외를 밖으로 던지지 않음 → 실패한 쪽은 중립값(0점)으로 들어가서 orchestrator 가 멈추지 않음
 def analyze_forensics(
     original_rgb: np.ndarray,
     raw_bytes: bytes,
     mime: str,
     ela_out_path: Path,
 ) -> ForensicsResult:
-    raise NotImplementedError("Stage 2 포렌식 분석이 아직 구현되지 않았습니다.")
+    fft = _safe_fft(original_rgb)
+    ela = _safe_ela(original_rgb, raw_bytes, mime, ela_out_path)
+    return ForensicsResult(
+        fft_hf_ratio=fft.hf_ratio,
+        fft_slope=fft.slope,
+        ela_mean=ela.mean,
+        ela_std=ela.std,
+        ela_top5_concentration=ela.top5_concentration,
+        fft_delta=fft.delta,
+        fft_detail=fft.detail,
+        ela_delta=ela.delta,
+        ela_detail=ela.detail,
+        ela_image_path=ela_out_path,
+        ela_active_area_ratio=ela.active_area_ratio,
+    )
+
+
+# FFT 를 예외 없이 부르기
+# 1. 실패하면 원인을 경고 로그(exc_info)로 남기고 중립 FftOutcome → 점수 0
+def _safe_fft(original_rgb: np.ndarray) -> FftOutcome:
+    try:
+        return _compute_fft(original_rgb)
+    except Exception:
+        logger.warning("FFT 계산 실패 (중립 처리)", exc_info=True)
+        return FftOutcome()
+
+
+# ELA 를 예외 없이 부르기
+# 1. 실패하면 원인을 경고 로그(exc_info)로 남기고 중립 ElaOutcome → 점수 0
+# 2. 원본 크기 검은 PNG 를 저장 시도 → 화면 슬라이더가 깨진 이미지를 보여주지 않음
+def _safe_ela(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, ela_out_path: Path) -> ElaOutcome:
+    try:
+        return _compute_ela(original_rgb, raw_bytes, mime, ela_out_path)
+    except Exception:
+        logger.warning("ELA 계산 실패 (중립 처리)", exc_info=True)
+        _save_blank(original_rgb, ela_out_path)
+        return ElaOutcome()
+
+
+# ── FFT ─────────────────────────────────────────────────
+
+# FFT 고주파 분석 (⚠️ 임시: 김도현 님(이슈 #12)이 채울 자리)
+# 1. 지금은 계산 없이 중립값(0.0, 0.0, 0점, "구현 전")만 돌려줌 → Stage 4 피처는 0, 내역서 FFT 줄은 0점
+# 2. 구현 계획: 흑백 변환 → 가운데 1024×1024 자르기(리사이즈 금지) → np.fft.fft2 → fftshift(저주파를 가운데로) → 원형 평균 → np.polyfit 기울기
+# 3. 입력: original_rgb = 리사이즈 안 한 (H, W, 3) uint8 RGB, 최대 약 60MP → 읽기만 할 것 (ELA 도 같은 배열을 씀)
+# 4. 돌려줄 것: FftOutcome(hf_ratio=고주파 에너지 비율 0~1, slope=log-log 스펙트럼 기울기, delta=내역서 점수, detail=한국어 한 줄)
+#    → hf_ratio·slope 는 Stage 4 피처 / delta 는 "높을수록 실사" 방향이라 AI 의심이면 음수, 특이점 없으면 0
+#    → NaN·Inf 는 넣지 말 것 (실패하면 그냥 예외를 내도 됨: _safe_fft 가 잡아서 중립값 + 경고 로그)
+# 5. 고칠 곳: 이 함수 본문 + 파일 위쪽에 FFT 상수·DETAIL_FFT_* 문구 추가 + 새 테스트 파일(예: tests/test_stage2_fft.py)
+#    → analyze_forensics·ELA 코드·tests/test_stage2_ela.py 는 건드리지 않아도 됨
+def _compute_fft(original_rgb: np.ndarray) -> FftOutcome:
+    return FftOutcome(hf_ratio=0.0, slope=0.0, delta=0, detail=DETAIL_FFT_PENDING)
+
+
+# ── ELA ─────────────────────────────────────────────────
+
+# ELA 계산 흐름
+# 1. 형태 확인 → (H, W, 3) uint8 이 아니거나 짧은 변 < 32 / 긴 변 > 65500 이면 계산 불가 + 원본 크기 검은 PNG
+# 2. 원본 형식 판별 → 재압축 잔차 → ELA 이미지 저장 → 통계 4개 → 형식별 판정 (수치는 형식과 상관없이 항상 계산)
+# 3. 큰 배열은 쓰고 바로 del → 60MP 실측: 입력 외 추가 메모리 약 0.6GB, 약 7.7초 (Linux)
+def _compute_ela(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, ela_out_path: Path) -> ElaOutcome:
+    if not _is_rgb_uint8(original_rgb) or not _ela_size_ok(original_rgb.shape[0], original_rgb.shape[1]):
+        _save_blank(original_rgb, ela_out_path)
+        return ElaOutcome()
+
+    kind = _source_kind(raw_bytes, mime)
+    diff, gray = _ela_residual(original_rgb)
+    saved = _save_ela_image(diff, ela_out_path)  # diff 를 제자리에서 증폭함 → 이후 diff 는 쓰지 않음
+    del diff
+    if not saved:
+        _save_blank(original_rgb, ela_out_path)  # diff 와 원본은 크기가 같음 → 실패해도 같은 크기 검은 PNG 가 남음
+    stats = _ela_stats(gray)
+    del gray
+
+    delta, detail = _ela_verdict(kind, stats)
+    return ElaOutcome(
+        mean=stats.mean,
+        std=stats.std,
+        top5_concentration=stats.top5_concentration,
+        active_area_ratio=stats.active_area_ratio,
+        delta=delta,
+        detail=detail,
+    )
+
+
+# 입력이 (H, W, 3) uint8 인지 확인
+# 1. Stage 0 은 항상 이 형태로 주지만, 다르면 계산 불가로 돌림 → 이상한 배열로 엉뚱한 수치가 나오지 않음
+def _is_rgb_uint8(arr: object) -> bool:
+    return isinstance(arr, np.ndarray) and arr.ndim == 3 and arr.shape[2] == 3 and arr.dtype == np.uint8
+
+
+# ELA 를 계산할 수 있는 크기인지 확인
+# 1. 짧은 변 ≥ 32 이고 긴 변 ≤ 65500 이면 True → 아니면 _compute_ela 가 재압축 전에 "계산 불가" 로 끝냄
+def _ela_size_ok(h: int, w: int) -> bool:
+    return min(h, w) >= ELA_MIN_SIDE and max(h, w) <= ELA_MAX_SIDE
+
+
+# 원본 형식 판별 → jpeg / lossless / lossy_webp / unknown
+# 1. raw_bytes 앞부분의 시그니처만 봄 (픽셀 재디코딩 없음): FFD8 → jpeg, PNG 시그니처 → lossless, RIFF…WEBP → 청크 확인
+# 2. WEBP 는 청크 머리를 따라가며 VP8L(무손실)·"VP8 "(손실)을 찾음 → VP8X 확장형도 안쪽 청크로 구분. 못 찾으면 lossy_webp(점수 0 이라 안전)
+# 3. 시그니처가 없으면 mime 으로 판단(image/jpg 도 jpeg 로 인정) → 그것도 모르면 unknown
+def _source_kind(raw_bytes: bytes, mime: str) -> str:
+    head = bytes(raw_bytes[:_RIFF_HEADER]) if raw_bytes else b""
+    if head.startswith(b"\xff\xd8"):
+        return KIND_JPEG
+    if head.startswith(_PNG_SIGNATURE):
+        return KIND_LOSSLESS
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return _webp_kind(raw_bytes)
+    m = (mime or "").lower()
+    if m in ("image/jpeg", "image/jpg"):
+        return KIND_JPEG
+    if m == "image/png":
+        return KIND_LOSSLESS
+    if m == "image/webp":
+        return KIND_LOSSY_WEBP
+    return KIND_UNKNOWN
+
+
+# WEBP 청크 머리 따라가기 → lossless / lossy_webp
+# 1. 청크 = 타입(4) 길이(4) 데이터(+홀수면 1바이트). 최대 64개, 파일 끝을 넘으면 멈춤 → 길이를 조작해도 예외·긴 반복 없음
+# 2. 애니메이션 WEBP 는 프레임(ANMF) 청크 안에 VP8L/"VP8 " 이 있음 → ANMF 는 16바이트 프레임 머리 뒤 안쪽 청크로 들어감
+#    (64개 상한은 안쪽 청크까지 합친 전체 개수)
+def _webp_kind(raw: bytes) -> str:
+    pos = _RIFF_HEADER
+    for _ in range(_WEBP_MAX_CHUNKS):
+        if pos + 8 > len(raw):
+            break
+        ctype = bytes(raw[pos:pos + 4])
+        if ctype == b"VP8L":
+            return KIND_LOSSLESS
+        if ctype == b"VP8 ":
+            return KIND_LOSSY_WEBP
+        if ctype == b"ANMF":
+            pos += 8 + _ANMF_HEADER
+            continue
+        (size,) = struct.unpack("<I", raw[pos + 4:pos + 8])
+        pos += 8 + size + (size & 1)
+    return KIND_LOSSY_WEBP
+
+
+# 재압축 잔차 → (컬러 잔차 diff, 흑백 잔차 gray) 둘 다 원본 크기 uint8
+# 1. 원본 → 메모리(BytesIO)에서 Pillow 로 JPEG 품질 90·4:4:4 저장(_encode_jpeg) → cv2 로 다시 읽음(_decode_jpeg)
+#    → 디스크 임시 파일 없음, 입력 배열은 읽기만
+# 2. diff = |원본 − 재저장| (cv2.absdiff, uint8) → 컬러는 ELA 이미지, 흑백은 통계에 씀
+# 3. gray = 채널 합(uint16) // 3 → float 배열 없이 채널 평균. 재저장본은 바로 del
+def _ela_residual(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    src = np.ascontiguousarray(rgb)
+    buf = io.BytesIO()
+    _encode_jpeg(src, buf)
+    view = buf.getbuffer()
+    recompressed = _decode_jpeg(view)
+    del view, buf
+
+    diff = cv2.absdiff(src, recompressed)
+    del recompressed
+    total = diff.sum(axis=2, dtype=np.uint16)
+    total //= 3
+    gray = total.astype(np.uint8)
+    del total
+    return diff, gray
+
+
+# ELA 재압축 JPEG 저장 (Pillow, 품질 90·4:4:4)
+# 1. 저장은 Pillow 로 고정 → 인코더가 바뀌면 잔차 값이 달라지니 바꾸지 말 것
+def _encode_jpeg(rgb: np.ndarray, out: io.BytesIO) -> None:
+    img = Image.fromarray(rgb)
+    img.save(out, format="JPEG", quality=ELA_JPEG_QUALITY, subsampling=ELA_SUBSAMPLING)
+    del img
+
+
+# 재압축 JPEG 읽기 → (H, W, 3) RGB uint8
+# 1. cv2.imdecode 로 읽음 → cv2 는 색 순서가 BGR(파랑·초록·빨강)이라 RGB 로 바꾸는데, 새 배열 없이 같은 배열 안에서 바꿈
+#    → Pillow 로 다시 읽을 때 생기던 큰 복사 두 번(60MP 에서 약 400MB)이 없어짐
+# 2. Pillow 로 읽은 결과와 픽셀 하나까지 똑같음 (Pillow libjpeg-turbo 3.2.0 / OpenCV 5.1.0 에서 확인)
+#    → test_decode_matches_pillow 로 고정. 라이브러리 버전이 달라 이 테스트가 깨지면 피처 값이 달라진다는 뜻이니 확인할 것
+# 3. EXIF 회전 정보는 무시 (우리가 방금 만든 JPEG 이라 EXIF 가 없음)
+# 4. 읽기 실패는 예외 → _safe_ela 가 잡아서 중립 처리
+def _decode_jpeg(data: bytes | memoryview) -> np.ndarray:
+    bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+    if bgr is None:
+        raise ValueError("재압축 JPEG 을 읽지 못함")
+    cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB, dst=bgr)
+    return bgr
+
+
+# ELA 이미지 저장 (화면 슬라이더용)
+# 1. 컬러 잔차 히스토그램으로 상위 99.5% 값 p 를 구함(0 이면 1) → p 이상은 255, 나머지는 비례로 늘림
+# 2. 증폭은 cv2.LUT(값 바꾸기 표: 0~255 각 값을 표의 값으로 바꿈)로 diff 를 제자리에서 바꿈
+#    → 큰 배열을 하나 더 만들지 않음 (그래서 호출 뒤 diff 는 쓰면 안 됨)
+# 3. Pillow 로 RGB PNG 저장(compress_level=1, 큰 이미지 저장 시간 단축) → 크기는 원본과 같음, BGR 순서 실수 없음
+# 4. 저장 실패는 경고 로그만 → 수치 계산은 계속됨
+def _save_ela_image(diff: np.ndarray, path: Path) -> bool:
+    try:
+        hist = _hist256(diff)
+        p = _hist_percentile(hist, ELA_AMPLIFY_PERCENTILE)
+        if p <= 0:
+            p = 1
+        lut = np.clip(np.arange(256, dtype=np.float64) * (255.0 / p), 0, 255).astype(np.uint8)
+        cv2.LUT(diff, lut, dst=diff)
+        Image.fromarray(diff).save(path, format="PNG", compress_level=1)
+        return True
+    except Exception:
+        logger.warning("ELA 이미지 저장 실패: %s", path, exc_info=True)
+        return False
+
+
+# 원본 크기 검은 PNG 저장 (계산 불가일 때)
+# 1. 배열 앞 두 차원을 (H, W) 로 보고 검은 RGB 이미지를 만듦 → 형태를 알 수 없거나 0 크기면 저장하지 않고 경고
+# 2. 화면은 원본/ELA 슬라이더라서 크기가 같아야 깨지지 않음
+def _save_blank(arr: object, path: Path) -> None:
+    try:
+        shape = getattr(arr, "shape", None)
+        if shape is None or len(shape) < 2 or shape[0] < 1 or shape[1] < 1:
+            logger.warning("ELA 검은 이미지 저장 건너뜀 (입력 형태를 알 수 없음): %s", path)
+            return
+        h, w = int(shape[0]), int(shape[1])
+        Image.new("RGB", (w, h)).save(path, format="PNG", compress_level=1)
+    except Exception:
+        logger.warning("ELA 검은 이미지 저장 실패: %s", path, exc_info=True)
+
+
+# 흑백 잔차 통계 4개 (Stage 4 피처)
+# 1. 모두 256칸 히스토그램과 행·열 합으로 계산 → float64 전체 배열을 만들지 않음
+# 2. ela_mean·ela_std: 0~255 잔차의 평균·표준편차
+# 3. ela_top5_concentration: 상위 5% 픽셀 좌표의 퍼짐 s = sqrt(var_x + var_y) → clip(1 − s / (대각선/√12), 0, 1)
+#    - 팀 가이드 원래 공식(1 − s/대각선)은 고르게 퍼져도 약 0.71 → Stage 5 기준 0.65 를 항상 넘어서 바꿈
+#    - 대각선/√12 = 이미지 전체에 고르게 퍼진 점들의 s → 고르게 퍼짐 ≈ 0, 한곳에 몰림일수록 1 에 가까움
+#    - 고르는 픽셀 수 k = min(전체의 5%, 잔차가 0 아닌 픽셀 수) → 잔차 0 인 픽셀은 고르지 않음
+#      (0 배경 위 2% 편집이 "고르게 퍼짐" 으로 보이던 문제 해결)
+#    - 경계값과 같은 픽셀(동점, 0 제외)은 모두 같은 비율로 나눠 담음 → 합이 정확히 k, 동점 위치에 따른 치우침 없음
+#      (np.argpartition(부분 정렬 함수)은 동점을 한쪽으로 몰아 골라서 평평한 이미지도 0.2 가 나옴 → 쓰지 않음)
+#    - 0 아닌 픽셀이 없거나 전체의 0.1%(ELA_MIN_SIGNAL_FRACTION) 미만이면 0.0 → 점 몇 개로 -10 이 나오지 않음
+# 4. ela_active_area_ratio: 평균 + 2.5·표준편차보다 큰 픽셀 비율 (표준편차 0 이면 0.0)
+# 5. NaN·Inf 는 0.0, 비율은 0~1 로 자름
+def _ela_stats(gray: np.ndarray) -> _ElaStats:
+    n = int(gray.size)
+    if gray.ndim != 2 or n == 0:  # 방어용 (정상 입력에선 안 거침: _compute_ela 가 32×32 이상 2차원만 넘김)
+        return _ElaStats()
+    hist = _hist256(gray)
+    vals = np.arange(256, dtype=np.float64)
+    mean = float((hist * vals).sum() / n)
+    var = float((hist * vals * vals).sum() / n - mean * mean)
+    std = math.sqrt(var) if var > 0 else 0.0
+
+    active = 0.0
+    if std > 0:
+        active = float(hist[vals > mean + ELA_ACTIVE_SIGMA * std].sum() / n)
+
+    return _ElaStats(
+        mean=_finite(mean),
+        std=_finite(std),
+        top5_concentration=_ratio(_top_concentration(gray, hist)),
+        active_area_ratio=_ratio(active),
+    )
+
+
+# 상위 5% 픽셀이 한곳에 몰린 정도 (설명은 _ela_stats 3번)
+# 1. 0 아닌 픽셀이 0.1% 미만이면 0.0
+# 2. k(고를 픽셀 수) = min(전체의 5%, 0 아닌 픽셀 수)
+#    → t(경계값) = "t 이상인 픽셀이 k 개 이상" 이 되는 가장 큰 값
+#    → k 가 0 아닌 픽셀 수보다 크지 않아서 t 는 항상 1 이상 → 0 픽셀은 고르지도, 동점 분배에 넣지도 않음
+# 3. t 보다 큰 픽셀은 가중치 1, t 와 같은 픽셀은 (k − 큰 개수) / 같은 개수 → 가중치 합 = k
+# 4. 좌표 평균·분산은 마스크(고른 픽셀 표시 배열)의 행 합(길이 H)·열 합(길이 W)으로만 계산 → 좌표 배열을 만들지 않음
+def _top_concentration(gray: np.ndarray, hist: np.ndarray) -> float:
+    h, w = gray.shape
+    n = h * w
+    nonzero = int(hist[1:].sum())
+    if nonzero == 0 or nonzero < n * ELA_MIN_SIGNAL_FRACTION:
+        return 0.0
+    k = min(max(1, int(round(n * ELA_TOP_FRACTION))), nonzero)
+    at_least = np.cumsum(hist[::-1])[::-1]  # at_least[v] = v 이상인 픽셀 수
+    t = int(np.nonzero(at_least >= k)[0].max())
+    above = int(at_least[t] - hist[t])
+    tie_weight = (k - above) / float(hist[t])
+
+    mask = gray > t
+    rows = mask.sum(axis=1, dtype=np.float64)
+    cols = mask.sum(axis=0, dtype=np.float64)
+    del mask
+    if tie_weight > 0:
+        mask = gray == t
+        rows += tie_weight * mask.sum(axis=1, dtype=np.float64)
+        cols += tie_weight * mask.sum(axis=0, dtype=np.float64)
+        del mask
+
+    var_y = _weighted_var(rows)
+    var_x = _weighted_var(cols)
+    spread = math.sqrt(max(var_x + var_y, 0.0))
+    uniform = math.hypot(h, w) / math.sqrt(12.0)
+    if uniform <= 0:  # 방어용 (정상 입력에선 안 거침: 이미지가 32×32 이상이라 대각선 > 0)
+        return 0.0
+    return 1.0 - spread / uniform
+
+
+# 위치별 가중치 → 좌표 분산
+# 1. weights[i] = 좌표 i 에 있는 (가중) 픽셀 수 → Σw·i² / Σw − 평균²
+def _weighted_var(weights: np.ndarray) -> float:
+    total = float(weights.sum())
+    if total <= 0:
+        return 0.0
+    idx = np.arange(weights.size, dtype=np.float64)
+    m = float((weights * idx).sum() / total)
+    return max(float((weights * idx * idx).sum() / total - m * m), 0.0)
+
+
+# 형식별 판정 → (ela_delta, ela_detail)
+# 1. PNG·무손실 WEBP / 손실 WEBP → 0 + 참고 문구 (원래 JPEG 이 아니라 재압축 잔차 해석이 다름)
+# 2. JPEG + concentration ≥ 0.5 + active < 0.15 → -10 + 부분 편집 의심 / 그 외 JPEG → 0 + 고르게 분포
+# 3. 형식을 모르면 0 + 계산 불가 문구
+def _ela_verdict(kind: str, stats: _ElaStats) -> tuple[int, str]:
+    if kind == KIND_LOSSLESS:
+        return 0, DETAIL_ELA_LOSSLESS
+    if kind == KIND_LOSSY_WEBP:
+        return 0, DETAIL_ELA_LOSSY_WEBP
+    if kind != KIND_JPEG:
+        return 0, DETAIL_ELA_UNAVAILABLE
+    if (
+        stats.top5_concentration >= ELA_LOCAL_CONCENTRATION_MIN
+        and stats.active_area_ratio < ELA_LOCAL_ACTIVE_MAX
+    ):
+        return ELA_LOCAL_DELTA, DETAIL_ELA_LOCAL
+    return 0, DETAIL_ELA_UNIFORM
+
+
+# ── 공통 ────────────────────────────────────────────────
+
+# uint8 배열의 256칸 히스토그램 (int64)
+# 1. 평평하게 본 배열을 400만 개씩 나눠 np.bincount → 임시 int64 메모리가 조각 크기로 묶임
+def _hist256(arr: np.ndarray) -> np.ndarray:
+    flat = arr.reshape(-1)
+    hist = np.zeros(256, dtype=np.int64)
+    for start in range(0, flat.size, _HIST_CHUNK):
+        hist += np.bincount(flat[start:start + _HIST_CHUNK], minlength=256)
+    return hist
+
+
+# 히스토그램에서 백분위 값 (0~255 정수)
+# 1. 누적 개수가 전체의 q% 이상이 되는 첫 값
+def _hist_percentile(hist: np.ndarray, q: float) -> int:
+    total = int(hist.sum())
+    if total == 0:
+        return 0
+    target = math.ceil(total * q / 100.0)
+    return int(np.searchsorted(np.cumsum(hist), max(target, 1)))
+
+
+# NaN·Inf → 0.0
+# 1. 숫자가 아니거나 무한대면 0.0 → Stage 4 피처에 NaN 이 들어가 점수 계산이 깨지는 것 방지
+def _finite(x: float) -> float:
+    x = float(x)
+    return x if math.isfinite(x) else 0.0
+
+
+# 비율 → 0.0~1.0
+# 1. NaN·Inf 는 0.0, 범위 밖은 0 또는 1 로 자름 → concentration·active_area_ratio 가 항상 0~1
+def _ratio(x: float) -> float:
+    return min(max(_finite(x), 0.0), 1.0)
