@@ -15,11 +15,12 @@
   --color-muted: rgb(235 235 245 / 0.6);
   --color-faint: rgb(235 235 245 / 0.3);
 
-  /* 등급 색 (점수 높을수록 초록 = 실사) */
-  --color-safe: #30d158;
-  --color-caution: #ffd60a;
-  --color-warning: #ff9f0a;
-  --color-danger: #ff453a;
+  /* 등급 색 (점수 높을수록 초록 = 실사)
+     1. 팀 가이드 3.3 의 4등급 색으로 통일 → 안전·주의·경고·위험 (lib/grade.ts 가 이 변수를 씀) */
+  --color-safe: #10b981;
+  --color-caution: #f59e0b;
+  --color-warning: #f97316;
+  --color-danger: #ef4444;
 
   --radius-panel: 20px;
   --radius-stage: 12px;

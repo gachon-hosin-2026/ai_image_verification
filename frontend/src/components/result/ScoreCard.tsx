@@ -3,6 +3,7 @@
 // 2. 색은 등급 색 (초록=실사, 빨강=AI)
 // 3. 조작 범위(전체 AI / 부분 편집 / 실사)를 아래 알약으로 표시
 // 4. 아래쪽 설명에 파일 이름·URL 과 사진 출처(고른 경우)를 같이 표시
+// 5. Mock 모드면 "임시 점수 (AI 모델 연결 전)" 알약을 붙임 → 가짜 점수를 실제 판정으로 오해하지 않게
 "use client";
 
 import { Check, Copy, Zap } from "lucide-react";
@@ -10,7 +11,9 @@ import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import { useEffect, useState } from "react";
 import { GRADE_INFO, SCOPE_INFO } from "@/lib/grade";
 import { findSource, type SourceType } from "@/lib/sources";
+import { isMock } from "@/lib/stages";
 import type { AnalysisResult } from "@/lib/types";
+import { useHealth } from "@/lib/useHealth";
 import { ActionButton, Card, CardFooter, Pill, Stage } from "../ui";
 
 const R = 92;
@@ -24,6 +27,7 @@ export function ScoreCard({ result, source, sourceType }: { result: AnalysisResu
   const shown = useTransform(value, (v) => Math.round(v));
   const dash = useTransform(value, (v) => C - (C * v) / 100);
   const [copied, setCopied] = useState(false);
+  const mock = isMock(useHealth().health);
 
   useEffect(() => {
     value.set(0);
@@ -67,6 +71,7 @@ export function ScoreCard({ result, source, sourceType }: { result: AnalysisResu
               {grade.label} · {grade.short}
             </Pill>
             <Pill>{scope.label}</Pill>
+            {mock && <Pill color="var(--color-muted)">임시 점수 (AI 모델 연결 전)</Pill>}
           </motion.div>
         </div>
       </Stage>
