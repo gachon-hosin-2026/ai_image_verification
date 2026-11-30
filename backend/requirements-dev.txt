@@ -2,3 +2,4 @@
 # 설치: pip install -r requirements-dev.txt
 -r requirements.txt
 pytest>=8.0
+onnx>=1.16                       # Stage 3 테스트용 가짜 모델 만들기
