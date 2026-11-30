@@ -23,3 +23,15 @@ time,exp,backbone,input_mode,train_variants,eval_set,variant,n_real,n_ai,acc,auc
 2026-11-29T06:32:16,exp001_augment,convnext_tiny,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,D,rejpeg3,714,3600,0.6004,0.7367,0.7015,0.2101,0.4372
 2026-11-29T06:32:16,exp001_augment,convnext_tiny,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,C,upscale2x,714,749,0.8182,0.8982,0.8208,0.1765,0.1869
 2026-11-29T06:32:16,exp001_augment,convnext_tiny,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,D,upscale2x,714,3600,0.6949,0.8138,0.7855,0.1765,0.3306
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,C,orig,714,749,0.9508,0.9897,0.9518,0.0476,0.0507
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,D,orig,714,3600,0.8222,0.9645,0.882,0.0476,0.2036
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,C,capture,714,749,0.9228,0.9802,0.9269,0.112,0.0441
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,D,capture,714,3600,0.8229,0.9351,0.8842,0.112,0.19
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,C,jpeg60,714,749,0.8729,0.9451,0.8747,0.1204,0.1335
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,D,jpeg60,714,3600,0.7119,0.8734,0.7972,0.1204,0.3214
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,C,kakao,714,749,0.8072,0.8849,0.8071,0.1723,0.2123
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,D,kakao,714,3600,0.7047,0.8362,0.7936,0.1723,0.3197
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,C,rejpeg3,714,749,0.8442,0.9187,0.847,0.1541,0.1575
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,D,rejpeg3,714,3600,0.7427,0.8739,0.8241,0.1541,0.2778
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,C,upscale2x,714,749,0.9426,0.9862,0.9433,0.0476,0.0668
+2026-11-29T07:58:00,exp002_clip,ViT-L-14,resize,orig+kakao+jpeg60+rejpeg3+capture+upscale2x,D,upscale2x,714,3600,0.7814,0.9553,0.8509,0.0476,0.2525
