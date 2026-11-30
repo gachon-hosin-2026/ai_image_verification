@@ -15,7 +15,7 @@ from app.core.config import BASE_DIR, RESULTS_DIR, Settings, get_settings
 from app.core.security import SecurityError, read_upload_limited
 from app.db.database import SessionLocal
 from app.db.models import Analysis, Feedback
-from app.pipeline.orchestrator import LoadedModels, PipelineUnavailableError, run_pipeline
+from app.pipeline.orchestrator import LoadedModels, PipelineUnavailableError, pipeline_signature, run_pipeline
 from app.pipeline.stage0_preprocess import fetch_image_from_url, preprocess_bytes, simulate_sns_recompression
 from app.schemas.analysis import (
     AnalysisResponse,
@@ -32,6 +32,9 @@ router = APIRouter(prefix="/api/v1", tags=["analysis"])
 # 공통 분석 로직 (스레드풀에서 실행)
 # 1. 전처리 → 캐시 확인 → (없으면) 파이프라인 실행 → DB 저장
 # 2. 캐시에 있으면 예전 결과를 cached=true 로 바로 돌려줌. 그래서 같은 이미지는 빠르게 응답
+# 3. 저장할 때 result_json 에 "_pipeline"(분석 버전 + 단계 준비 여부)을 같이 넣음
+#    → 캐시에서 꺼낸 결과의 _pipeline 이 지금 서버와 다르면 캐시를 쓰지 않고 다시 분석 (새 결과가 최신 캐시가 됨)
+#    → 응답 형식·DB 구조는 그대로 (AnalysisResponse.model_validate 는 모르는 키 _pipeline 을 무시함)
 def _analyze_sync(
     raw: bytes,
     *,
@@ -45,6 +48,7 @@ def _analyze_sync(
 ) -> AnalysisResponse:
     started = time.perf_counter()
     pre = preprocess_bytes(raw, source_url=source_url)
+    signature = pipeline_signature(models)
 
     with SessionLocal() as db:
         # 1) 캐시 확인
@@ -57,7 +61,7 @@ def _analyze_sync(
                 .order_by(Analysis.created_at.desc())
                 .limit(1)
             ).first()
-            if hit is not None:
+            if hit is not None and hit.result_json.get("_pipeline") == signature:
                 # 이번에 동의했으면 예전 기록에도 동의 표시 (동의 철회는 여기서 하지 않음)
                 if train_consent and not hit.train_consent:
                     hit.train_consent = True
@@ -91,7 +95,7 @@ def _analyze_sync(
             grade=result.grade.value,
             manipulation_scope=result.manipulation_scope.value,
             latency_ms=result.latency_ms,
-            result_json=result.model_dump(mode="json"),
+            result_json={**result.model_dump(mode="json"), "_pipeline": signature},
         ))
         db.commit()
         return result

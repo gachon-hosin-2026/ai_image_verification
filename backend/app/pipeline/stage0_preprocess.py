@@ -61,7 +61,7 @@ class PreprocessResult:
 # 3. exif_bytes 는 회전 전 원본 정보에서 꺼냄 → Stage 1 이 원본 EXIF 를 그대로 봄
 # 4. EXIF Orientation(사진 방향) 대로 돌린 뒤 RGB 로 바꿈 → original_rgb·model_tensor·phash·width/height 는 모두 회전 후 기준
 #    → 브라우저도 원본을 EXIF 대로 돌려 보여주므로 화면의 원본과 ELA·Grad-CAM 방향이 같음
-#    → 회전은 픽셀 값을 바꾸지 않고 위치만 옮김 → 원본 보존 원칙(리사이즈·재압축 금지)과 충돌 없음
+#    → 회전은 픽셀 값을 바꾸지 않음 (리사이즈·재압축 없음). 단 ELA 는 저장 방향으로 계산 (stage2 참고)
 # 5. raw_bytes(원본 저장·SHA-256)는 그대로 → 원본 파일은 한 바이트도 바뀌지 않음
 def preprocess_bytes(raw: bytes, source_url: str | None = None) -> PreprocessResult:
     mime = require_allowed_image(raw)
@@ -99,15 +99,27 @@ def preprocess_bytes(raw: bytes, source_url: str | None = None) -> PreprocessRes
 
 
 # EXIF Orientation(사진 방향) 대로 픽셀 돌리기
-# 1. ImageOps.exif_transpose 로 회전·뒤집기 → 방향 정보가 없거나 1(정상)이면 그대로
+# 1. 방향 값이 2~8 일 때만 ImageOps.exif_transpose 로 회전·뒤집기
+#    → 없거나 1(정상)이면 원래 이미지를 그대로 돌려줌 (exif_transpose 는 이때도 전체 사본을 만들어서 60MP 면 약 180MB 낭비)
 # 2. 깨진 EXIF 로 예외가 나면 회전 없이 원래 이미지를 돌려주고 경고 로그 → 분석은 계속됨
-# 3. 회전은 픽셀 값을 바꾸지 않고 위치만 옮김 → 포렌식 흔적(ELA·FFT)이 그대로 남음
+# 3. ELA 는 저장 방향으로 계산 (stage2 참고) → 돌린 픽셀로 재압축하면 양자화 방향이 달라져 잔차가 바뀌기 때문
 def _apply_exif_rotation(img: Image.Image) -> Image.Image:
     try:
+        if _orientation(img) not in range(2, 9):
+            return img
         return ImageOps.exif_transpose(img)
     except Exception:
         logger.warning("EXIF 회전 보정 실패 (회전 없이 계속)", exc_info=True)
         return img
+
+
+# EXIF Orientation 값 읽기 (exif_transpose 와 같은 getexif().get(0x0112, 1))
+# 1. 깨진 EXIF 로 예외가 나면 1 → 회전하지 않음
+def _orientation(img: Image.Image) -> int:
+    try:
+        return int(img.getexif().get(0x0112, 1))
+    except Exception:
+        return 1
 
 
 # 딥러닝용 텐서 만들기

@@ -4,7 +4,7 @@
 // TODO: AI 팀이 각 지표의 정상 범위를 정하면, 범위를 벗어난 값에 색을 입히기
 "use client";
 
-import { stageReady } from "@/lib/stages";
+import { notReadyLabel, stageReady } from "@/lib/stages";
 import type { AnalysisResult, StageKey } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { Card, CardFooter, Stage } from "../ui";
@@ -59,7 +59,7 @@ export function MetricsCard({ result }: { result: AnalysisResult }) {
                     {isDl ? `${Math.round(m.dl_human_prob * 100)}%` : m[r.key].toFixed(r.digits)}
                   </p>
                 ) : (
-                  <p className="mt-2 text-[15px] leading-[22px] text-faint">구현 안됨</p>
+                  <p className="mt-2 text-[15px] leading-[22px] text-faint">{notReadyLabel(health, true)}</p>
                 )}
                 {isDl && ready && (
                   <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/[0.06]">

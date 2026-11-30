@@ -162,17 +162,22 @@ def test_run_mock_without_model(tmp_path, models):
     assert np.array_equal(_read(paths.gradcam), _read(tmp_path / "mock_gradcam.png"))
 
 
-# 8. 모델은 있는데 추론 중 오류 → 분석은 계속, 딥러닝 줄 "분석 실패" 0점 + MOCK 히트맵
+# 8. 모델은 있는데 추론 중 오류 → 분석은 계속, 딥러닝 줄 "분석 실패" 0점 + 실사 확률 0.5(중립) + MOCK 히트맵
 def test_run_mock_model_error(tmp_path, monkeypatch, caplog):
     def boom(*args, **kwargs):
         raise RuntimeError("테스트용 추론 오류")
 
     monkeypatch.setattr(stage3_model, "run_model", boom)
     pre = preprocess_bytes(_jpeg(3))
+    paths = _paths(tmp_path, "err")
     with caplog.at_level(logging.WARNING, logger=orchestrator.logger.name):
-        r = orchestrator._run_mock(pre, "err", _settings(), _paths(tmp_path, "err"), LoadedModels(onnx_session=object()))
+        r = orchestrator._run_mock(pre, "err", _settings(), paths, LoadedModels(onnx_session=object()))
     assert (r.breakdown[0].delta, r.breakdown[0].detail) == (0, DETAIL_DL_FAILED)
+    assert r.metrics.dl_human_prob == orchestrator.DL_NEUTRAL_PROB == 0.5  # 가짜 값(0.31)이 아님
     assert any("Mock 딥러닝 추론 실패" in rec.getMessage() for rec in caplog.records)
+
+    orchestrator._write_mock_gradcam(pre.original_rgb, tmp_path / "mock_gradcam.png")
+    assert np.array_equal(_read(paths.gradcam), _read(tmp_path / "mock_gradcam.png"))
 
 
 # ── API 전체 (서버에 모델이 올라간 상태) ─────────────────────

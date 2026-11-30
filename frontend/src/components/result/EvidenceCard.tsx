@@ -2,6 +2,7 @@
 // 1. 기본 탭은 ELA 비교 → 세로선을 끌어서 원본과 압축 잔차를 같은 위치에서 비교 (XraySlider)
 // 2. 준비 안 된 단계(서버 /health 의 stages 가 false)의 탭은 이미지 대신 "기능 구현 안됨" 안내
 //    → 지금은 딥러닝(Grad-CAM)이 AI 모델 연결 전이라 가짜 히트맵을 보여주지 않음
+//    → 서버 상태 확인 전에는 ELA 포함 모든 분석 탭을 "확인 중" 으로 가림 (원본 탭은 항상 보임)
 // 3. 이미지 주소는 백엔드가 준 /static/results/... 경로에 서버 주소를 붙여서 사용, 오른쪽 아이콘은 지금 탭 이미지를 새 창으로 엶
 "use client";
 
@@ -9,8 +10,8 @@ import { Download } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { assetUrl } from "@/lib/api";
-import { stageReady } from "@/lib/stages";
-import type { AnalysisResult, StageKey } from "@/lib/types";
+import { notReadyLabel, stageReady } from "@/lib/stages";
+import type { AnalysisResult, Health, StageKey } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { ActionButton, Card, CardFooter, Stage } from "../ui";
 import { XraySlider } from "./XraySlider";
@@ -52,7 +53,7 @@ export function EvidenceCard({ result }: { result: AnalysisResult }) {
             className="absolute inset-0"
           >
             {!ready ? (
-              <NotReadyNotice label={shortLabel} />
+              <NotReadyNotice label={shortLabel} health={health} />
             ) : tab.compare ? (
               <XraySlider originalSrc={originalSrc} overlaySrc={src} overlayLabel={shortLabel} />
             ) : (
@@ -64,7 +65,7 @@ export function EvidenceCard({ result }: { result: AnalysisResult }) {
       </Stage>
       <CardFooter
         title={`시각 증거 · ${tab.label}`}
-        sub={ready ? tab.desc : "AI 모델 연결 전이라 아직 표시할 수 없음"}
+        sub={ready ? tab.desc : health ? "AI 모델 연결 전이라 아직 표시할 수 없음" : "서버 상태 확인 중"}
         right={
           ready && (
             <a href={src} target="_blank" rel="noreferrer" className="text-muted transition-colors hover:text-text" aria-label="새 창에서 열기">
@@ -86,11 +87,14 @@ export function EvidenceCard({ result }: { result: AnalysisResult }) {
 
 // 준비 안 된 탭 안내 화면
 // 1. 가짜 이미지 대신 이유를 글로 보여줌 → 사용자가 빈 화면을 오류로 오해하지 않음
-function NotReadyNotice({ label }: { label: string }) {
+// 2. 서버 상태 확인 전(health 없음)이면 "확인 중" → 확인되면 준비된 탭은 이미지로 바뀜
+function NotReadyNotice({ label, health }: { label: string; health: Health | null }) {
   return (
     <div className="flex size-full flex-col items-center justify-center gap-2 p-6 text-center">
-      <span className="rounded-full border border-line px-3 py-1 text-[12px] text-faint">기능 구현 안됨</span>
-      <p className="text-[13px] text-muted">{label} 결과는 AI 모델을 연결한 뒤에 표시됩니다.</p>
+      <span className="rounded-full border border-line px-3 py-1 text-[12px] text-faint">{notReadyLabel(health)}</span>
+      <p className="text-[13px] text-muted">
+        {health ? `${label} 결과는 AI 모델을 연결한 뒤에 표시됩니다.` : "서버 상태를 확인하는 중입니다."}
+      </p>
     </div>
   );
 }

@@ -136,3 +136,21 @@ def test_png_without_exif():
     pre = preprocess_bytes(buf.getvalue())
     assert pre.exif_bytes is None
     assert np.array_equal(pre.original_rgb, scene)
+
+
+# 5. 방향이 1 이거나 없으면 exif_transpose 를 부르지 않음 (불필요한 전체 사본 방지)
+@pytest.mark.parametrize("orientation", [None, 1])
+def test_no_transpose_when_upright(monkeypatch, orientation):
+    def must_not_run(img):
+        raise AssertionError("exif_transpose 가 불리면 안 됨")
+
+    monkeypatch.setattr(ImageOps, "exif_transpose", must_not_run)
+    scene = _scene()
+    if orientation is None:
+        buf = io.BytesIO()
+        Image.fromarray(scene).save(buf, format="JPEG", quality=95)
+        raw = buf.getvalue()
+    else:
+        raw = _jpeg_with_orientation(scene, orientation)
+    pre = preprocess_bytes(raw)
+    assert pre.original_rgb.shape == (H, W, 3)

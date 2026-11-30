@@ -34,6 +34,15 @@ DISPLAY_MAX_SIDE = 1024  # 화면 표시용 이미지 최대 크기 (분석에�
 DETAIL_DL_NOT_READY = "기능 구현 안됨 (AI 모델 연결 전)"
 DETAIL_DL_FAILED = "딥러닝 분석 실패 (중립 처리)"  # 모델은 불러왔지만 추론 중 오류가 난 경우
 
+# 추론 실패 시 실사 확률 (중립)
+# 1. 모델은 불러왔는데 추론이 실패하면 dl_human_prob = 0.5 → 화면에 가짜 값이 진짜 모델 결과처럼 나오지 않음
+DL_NEUTRAL_PROB = 0.5
+
+# 분석 버전 (캐시용)
+# 1. 분석 결과(수치·판정·이미지)가 바뀌는 변경을 하면 1 씩 올림 → 예전 버전으로 저장된 캐시는 쓰지 않고 다시 분석
+# 2. 1 = EXIF 회전 보정 + Mock 에서 실제 단계 연결 + ELA 저장 방향 계산 (feat/frontend-real-stages)
+PIPELINE_VERSION = 1
+
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
 
@@ -50,6 +59,14 @@ def stage_ready(models: "LoadedModels | None") -> dict[str, bool]:
         "ela": True,
         "exif": True,
     }
+
+
+# 지금 서버의 분석 조건 (캐시 비교용)
+# 1. 분석 버전 + 단계 준비 여부 → API 가 결과를 저장할 때 result_json 의 "_pipeline" 에 같이 넣음
+# 2. 캐시에서 꺼낸 결과의 _pipeline 이 이것과 다르면 다시 분석
+#    → 예전 결과(_pipeline 없음)·버전 올림·MOCK_STAGE3 켜고 끈 경우(dl 준비 여부) 모두 새로 계산됨
+def pipeline_signature(models: "LoadedModels | None") -> dict:
+    return {"version": PIPELINE_VERSION, "stages": stage_ready(models)}
 
 
 # Production 모드인데 모델이 안 불러와졌을 때 쓰는 오류 (→ 503)
@@ -168,6 +185,7 @@ _GRADE_TO_SCOPE = {
 # 3. 딥러닝(Stage 3)은 서버 시작 때 모델을 불러왔을 때만 진짜 (MOCK_STAGE3=true + 파일 있음, main.py)
 #    → 불러왔으면 딥러닝 줄·dl_human_prob·Grad-CAM 히트맵이 실제 모델 결과
 #    → 아니면 딥러닝 줄 0점 + "기능 구현 안됨", dl_human_prob·Grad-CAM 은 가짜 ("MOCK" 표시, 화면에서 가림)
+#    → 불러왔는데 추론이 실패하면 딥러닝 줄 "분석 실패" 0점 + dl_human_prob 0.5(중립) + 가짜 히트맵
 # 4. ⚠️ 가짜 점수와 진짜 단계 점수가 섞여서 내역서 합계가 (점수 − 100) 과 맞지 않음 → 화면에 "임시 점수" 로 표시
 # 5. Production 경로(_run_production)는 이 함수와 상관없음
 def _run_mock(
@@ -194,6 +212,7 @@ def _run_mock(
         dl_human_prob = model.dl_human_prob
         dl_row = BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=model.dl_delta, detail=model.dl_detail)
     elif models is not None and models.onnx_session is not None:
+        dl_human_prob = DL_NEUTRAL_PROB  # 추론 실패 → 가짜 값 대신 중립
         dl_row = BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=0, detail=DETAIL_DL_FAILED)
 
     metrics = _SAMPLE_METRICS.model_copy(update={

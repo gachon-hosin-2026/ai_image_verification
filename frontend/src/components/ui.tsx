@@ -61,6 +61,7 @@ const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-white/40";
 
 // 카드 맨 아래 작은 버튼
 // 1. className 으로 높이·배치만 덧붙일 수 있음 (예: 분석하기 단계 선택 버튼) → 색·모양은 그대로 유지
+// 2. active 를 넘기면 aria-pressed 로도 알림 → 화면 낭독기가 지금 선택된 탭·버튼을 읽음 (안 넘기면 속성 없음)
 export function ActionButton({
   children,
   onClick,
@@ -80,6 +81,7 @@ export function ActionButton({
       whileTap={{ scale: 0.96 }}
       onClick={onClick}
       disabled={disabled}
+      aria-pressed={active}
       className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-card text-xs font-medium transition-colors ${FOCUS} ${
         active ? "bg-white text-black" : "bg-inset text-muted hover:bg-white/[0.07] hover:text-text disabled:opacity-40"
       } ${className}`}

@@ -12,7 +12,7 @@ import { motion } from "motion/react";
 import { useState } from "react";
 import { recompressTest } from "@/lib/api";
 import { GRADE_INFO } from "@/lib/grade";
-import { BREAKDOWN_STAGES, isMock, stageReady } from "@/lib/stages";
+import { BREAKDOWN_STAGES, isMock, notReadyLabel, stageReady } from "@/lib/stages";
 import type { AnalysisResult, BreakdownItem, Health, RecompressResult } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { ActionButton, Card, CardFooter, Stage } from "../ui";
@@ -43,7 +43,7 @@ function Score({ label, score, grade, mock }: { label: string; score: number; gr
 // 단계별 변화 4줄
 // 1. breakdown 은 항상 [딥러닝, FFT, ELA, EXIF] 순서 → 같은 자리끼리 비교 (BREAKDOWN_STAGES)
 // 2. 점수나 설명이 바뀐 줄은 왼쪽 흰 막대 + 밝은 글자, 그대로인 줄은 흐리게
-// 3. 준비 안 된 단계는 숫자 대신 회색 "구현 안됨"
+// 3. 준비 안 된 단계는 숫자 대신 회색 "구현 안됨" (서버 상태 확인 전이면 "확인 중")
 function StageChanges({ original, recompressed, health }: { original: BreakdownItem[]; recompressed: BreakdownItem[]; health: Health | null }) {
   return (
     <div className="mt-5 flex w-full flex-col gap-1.5">
@@ -63,7 +63,7 @@ function StageChanges({ original, recompressed, health }: { original: BreakdownI
                   {before ? fmtDelta(before.delta) : "?"} → {fmtDelta(after.delta)}
                 </span>
               ) : (
-                <span className="shrink-0 text-[11px] text-faint">구현 안됨</span>
+                <span className="shrink-0 text-[11px] text-faint">{notReadyLabel(health, true)}</span>
               )}
             </div>
             {ready && <p className={`mt-0.5 truncate text-[11px] ${changed ? "text-muted" : "text-faint"}`}>{after.detail}</p>}

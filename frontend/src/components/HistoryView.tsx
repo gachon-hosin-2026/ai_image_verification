@@ -2,6 +2,7 @@
 // 1. 카드를 누르면 그 결과를 다시 열어봄 (서버에 다시 요청하지 않음)
 // 2. 등급 칩으로 걸러보기 가능
 // 3. 카드 아래에 분석 시각과 사진 출처(있을 때만)를 표시
+// 4. Mock 모드(또는 서버 상태 확인 전)면 점수·등급을 회색 + "(임시)" → ScoreCard 와 같은 규칙, 가짜 점수를 실제 판정으로 오해하지 않게
 "use client";
 
 import { AnimatePresence } from "motion/react";
@@ -10,7 +11,9 @@ import { assetUrl } from "@/lib/api";
 import { GRADE_INFO } from "@/lib/grade";
 import type { HistoryItem } from "@/lib/history";
 import { findSource } from "@/lib/sources";
+import { isMock } from "@/lib/stages";
 import type { Grade } from "@/lib/types";
+import { useHealth } from "@/lib/useHealth";
 import { ActionButton, Card, CardFooter, Chip, Stage } from "./ui";
 
 const FILTERS: { id: "ALL" | Grade; label: string }[] = [
@@ -30,6 +33,7 @@ function historySub(h: HistoryItem): string {
 }
 
 export function HistoryView({ items, onOpen, onClear }: { items: HistoryItem[]; onOpen: (h: HistoryItem) => void; onClear: () => void }) {
+  const mock = isMock(useHealth().health);
   const [filter, setFilter] = useState<"ALL" | Grade>("ALL");
   const shown = filter === "ALL" ? items : items.filter((h) => h.result.grade === filter);
 
@@ -62,10 +66,13 @@ export function HistoryView({ items, onOpen, onClear }: { items: HistoryItem[]; 
                     <img src={assetUrl(h.result.visual_artifacts.original_url)} alt="" className="absolute inset-0 size-full object-cover opacity-80" />
                     <span
                       className="lift absolute bottom-3 left-3 inline-flex h-8 items-center gap-2 rounded-full bg-black/70 px-3 font-mono text-[14px] backdrop-blur"
-                      style={{ color: g.color }}
+                      style={{ color: mock ? "var(--color-faint)" : g.color }}
                     >
                       {h.result.authenticity_score}
-                      <span className="font-sans text-[12px]">{g.label}</span>
+                      <span className="font-sans text-[12px]">
+                        {g.label}
+                        {mock && " (임시)"}
+                      </span>
                     </span>
                   </Stage>
                   <CardFooter title={h.source} sub={historySub(h)} />

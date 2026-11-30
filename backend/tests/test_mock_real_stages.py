@@ -1,6 +1,6 @@
-# Mock 모드에서 구현된 단계(Stage 1 EXIF·Stage 2 ELA)가 진짜로 계산되는지 확인하는 테스트
+# Mock 모드에서 구현된 단계(Stage 1 EXIF·Stage 2 FFT·ELA)가 진짜로 계산되는지 확인하는 테스트
 # 1. conftest 의 client(Mock 모드·캐시 꺼짐)로 메모리에서 만든 JPEG 를 실제 API 로 분석 → 응답·저장된 ELA 이미지를 확인
-#    → 점수는 Mock 그대로지만 EXIF·ELA 줄, 수치, ELA 이미지는 Stage 1·2 를 직접 부른 결과와 같아야 함
+#    → 점수는 Mock 그대로지만 EXIF·FFT·ELA 줄, 수치, ELA 이미지는 Stage 1·2 를 직접 부른 결과와 같아야 함
 # 2. 실행: backend 폴더에서 python -m pytest tests/test_mock_real_stages.py -q
 import io
 
@@ -9,8 +9,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from app.pipeline import stage1_metadata
+from app.pipeline import stage1_metadata, stage2_forensics
 from app.pipeline.orchestrator import DETAIL_DL_NOT_READY, DISPLAY_MAX_SIDE
+from app.pipeline.stage0_preprocess import preprocess_bytes
 from app.pipeline.stage2_forensics import (
     DETAIL_ELA_LOCAL,
     DETAIL_ELA_UNAVAILABLE,
@@ -111,3 +112,17 @@ def test_health_stages(client):
 def test_portrait_ela_image(client, auth):
     d = _analyze(client, auth, _jpeg(4, orientation=6))
     assert _image_size(client, d["visual_artifacts"]["ela_url"]) == (H, W)
+
+
+# 6. FFT 줄·수치 = Stage 2 를 직접 부른 결과 (Mock 고정값 0.142·-1.85 가 아님)
+def test_fft_row_matches_stage2(client, auth, tmp_path):
+    raw = _jpeg(5)
+    pre = preprocess_bytes(raw)
+    direct = stage2_forensics.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png")
+
+    d = _analyze(client, auth, raw)
+    row = _row(d, "FFT 고주파 스펙트럼")
+    assert (row["delta"], row["detail"]) == (direct.fft_delta, direct.fft_detail)
+    assert d["metrics"]["fft_hf_ratio"] == direct.fft_hf_ratio
+    assert d["metrics"]["fft_slope"] == direct.fft_slope
+    assert (d["metrics"]["fft_hf_ratio"], d["metrics"]["fft_slope"]) != (0.142, -1.85)
