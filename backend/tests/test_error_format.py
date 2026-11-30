@@ -345,28 +345,12 @@ def test_model_not_ready(client, auth, monkeypatch):
     assert_error(_upload(client, auth, _jpeg()), 503, ErrorCode.MODEL_NOT_READY)
 
 
-# app.state.models 를 테스트 안에서 직접 준비하고 끝나면 원래대로 되돌림
-# 1. 세션 client 의 lifespan 이 먼저 돌았는지와 상관없이 같은 상태에서 시작 → 이 테스트만 따로 돌려도 통과
-# 2. monkeypatch.setattr 은 Starlette State 에서 되돌릴 때 값을 복원하지 않고 지워버림
-#    (State 는 __dict__ 대신 _state 에 저장) → 그래서 직접 저장했다가 복원함
-@pytest.fixture
-def own_models():
-    state = main.app.state
-    had = hasattr(state, "models")
-    old = getattr(state, "models", None)
-    state.models = LoadedModels()
-    yield state.models
-    if had:
-        state.models = old
-    else:
-        del state.models
-
-
 # 500: 응답에는 고정 문구만, 예외 내용은 로그에만 / CORS·보안 헤더가 붙음(catch_unhandled 미들웨어가 처리했다는 뜻)
-# 1. 스스로 준비: own_models 로 app.state.models 를 직접 넣음 → 세션 client 에 기대지 않음
+# 1. 스스로 준비: app_models(conftest) 로 app.state.models 를 직접 넣고 끝나면 되돌림 → 세션 client 에 기대지 않음
 # 2. DB 는 쓰지 않음: conftest 의 CACHE_MATCH=off 라 캐시 조회를 건너뛰고, run_pipeline 에서 바로 예외 → 저장 전 종료
 # 3. raw_client 는 with 없이 씀 → lifespan 을 다시 돌리지 않음 (with 로 열면 닫힐 때 app.state.models=None 이 되어 다른 테스트가 깨짐)
-def test_internal_error_hides_details(auth, own_models, monkeypatch, caplog):
+def test_internal_error_hides_details(auth, app_models, monkeypatch, caplog):
+    app_models(LoadedModels())
     _pipeline_raises(monkeypatch, RuntimeError("secret-xyz C:\\internal\\path"))
     raw_client = TestClient(main.app, raise_server_exceptions=False)
     with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
