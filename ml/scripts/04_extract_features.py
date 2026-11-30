@@ -33,6 +33,8 @@ def main() -> None:
     device = cfg.get("device") or ("cuda" if torch.cuda.is_available() else "cpu")
 
     rows = read_manifest(resolve(cfg["manifest"]))
+    if cfg.get("eval_manifest"):  # 평가를 다른 데이터로 할 때는 그 이미지 피처도 같이 뽑음
+        rows += read_manifest(resolve(cfg["eval_manifest"]))
     cache_path = feature_cache_path(cfg)
     cache = load_feature_cache(cache_path)
     todo = sorted({r["path"] for r in rows} - set(cache))

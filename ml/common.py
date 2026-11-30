@@ -100,6 +100,45 @@ def feature_cache_path(cfg: dict[str, Any]) -> Path:
     return d / f"{key}.npz"
 
 
+# JPEG 품질 추정 (압축 편향 맞추기용)
+# 1. JPEG 파일 안의 양자화 표(밝기)를 Pillow 가 품질 1~100 으로 만드는 표와 비교해서 가장 가까운 품질을 고름
+# 2. Pillow 로 직접 만든 표와 비교하므로 표 순서(지그재그 등)를 신경 쓸 필요 없음
+# 3. 표준(libjpeg) 표가 아닌 카메라·앱 JPEG 은 딱 맞지 않음 → 오차가 크면 None (품질 모름)
+# 4. JPEG 이 아니면 None
+_IJG_TABLES: dict[int, np.ndarray] = {}
+
+
+def _ijg_tables() -> dict[int, np.ndarray]:
+    if not _IJG_TABLES:
+        import io
+
+        from PIL import Image
+
+        tiny = Image.new("RGB", (16, 16))
+        for q in range(1, 101):
+            buf = io.BytesIO()
+            tiny.save(buf, format="JPEG", quality=q)
+            buf.seek(0)
+            with Image.open(buf) as j:
+                _IJG_TABLES[q] = np.array(j.quantization[0], dtype=np.float32)
+    return _IJG_TABLES
+
+
+def jpeg_quality(img) -> int | None:
+    tables = getattr(img, "quantization", None)
+    if getattr(img, "format", None) != "JPEG" or not tables or 0 not in tables:
+        return None
+    lum = np.array(tables[0], dtype=np.float32)
+    if lum.shape != (64,):
+        return None
+    best_q, best_err = None, float("inf")
+    for q, ref in _ijg_tables().items():
+        err = float(np.abs(lum - ref).mean())
+        if err < best_err:
+            best_q, best_err = q, err
+    return best_q if best_err <= 1.0 else None
+
+
 # 피처 캐시 읽기 → {이미지 경로: 피처 벡터}
 def load_feature_cache(path: Path) -> dict[str, np.ndarray]:
     if not path.exists():
