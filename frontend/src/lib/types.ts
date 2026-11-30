@@ -52,8 +52,15 @@ export interface RecompressResult {
   recompressed: AnalysisResult;
 }
 
+// 서버 상태 (/health)
+// 1. stages: 분석 단계별 준비 여부 (dl 딥러닝 · fft · ela · exif) → false 인 단계는 화면에서 "기능 구현 안됨" 으로 가림
+// 2. 예전 서버는 stages 를 보내지 않음 → 없으면 전부 준비됨으로 간주 (lib/stages.ts 의 stageReady)
 export interface Health {
   status: string;
   mode: "mock" | "production";
   version: string;
+  stages?: { dl: boolean; fft: boolean; ela: boolean; exif: boolean };
 }
+
+// 분석 단계 이름 (Health.stages 의 키)
+export type StageKey = keyof NonNullable<Health["stages"]>;

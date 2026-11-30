@@ -16,7 +16,12 @@ CONTRACT_KEYS = {
 def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "mode": "mock", "version": "1.0.0"}
+    assert r.json() == {
+        "status": "ok",
+        "mode": "mock",
+        "version": "1.0.0",
+        "stages": {"dl": False, "fft": True, "ela": True, "exif": True},
+    }
 
 
 # ── 이미지 분석: 계약 형식 ──

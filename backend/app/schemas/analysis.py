@@ -66,10 +66,14 @@ class AnalysisResponse(BaseModel):
     visual_artifacts: VisualArtifacts
 
 
+# 서버 상태 (/health)
+# 1. stages: 분석 단계별 준비 여부 {"dl", "fft", "ela", "exif"} → 프론트가 준비 안 된 단계를 "기능 구현 안됨" 으로 표시
+# 2. stages 는 기본값이 있는 추가 필드 → 이 필드를 모르는 예전 프론트·클라이언트도 그대로 동작
 class HealthResponse(BaseModel):
     status: str
     mode: str
     version: str
+    stages: dict[str, bool] = Field(default_factory=dict)
 
 
 class RecompressTestResponse(BaseModel):

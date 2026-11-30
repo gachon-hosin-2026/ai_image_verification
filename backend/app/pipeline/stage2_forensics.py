@@ -4,7 +4,7 @@
 # 3. ⚠️ 반드시 리사이즈 안 한 원본(original_rgb / raw_bytes)만 사용. 줄이면 흔적이 사라짐
 # 4. 어떤 입력이 와도 예외를 밖으로 던지지 않음 → 계산 실패는 중립값(0점)이라서 분석 전체가 멈추지 않음 (Stage 1 과 같은 방식)
 # 5. 큰 배열은 정수(uint8·uint16)로만 다루고 통계는 256칸 히스토그램으로 계산 → 메모리가 적게 듦
-#    60MP 실측: 입력 외 추가 메모리 약 0.6GB, 약 7.7초 (Linux)
+#    60MP 실측: 입력 외 추가 메모리 약 0.6GB, 약 7.7초 (Linux) / 세로 사진처럼 90도 회전된 사진은 ELA 에서 172MB·약 2초 더 듦
 from __future__ import annotations
 
 import io
@@ -36,9 +36,11 @@ ELA_ACTIVE_SIGMA = 2.5
 ELA_MIN_SIGNAL_FRACTION = 0.001
 
 # ELA 이미지 표시 설정
-# 1. 컬러 잔차의 상위 99.5% 값을 255 로 늘림(넘는 값은 255) → 어두운 잔차도 화면 슬라이더에서 보임
-# 2. 표시용이라 수치(ela_mean 등)에는 영향 없음
-ELA_AMPLIFY_PERCENTILE = 99.5
+# 1. 컬러 잔차를 고정 배율 20 으로 밝게 함 (잔차 × 20, 255 를 넘으면 255) → 잔차 13 이상이면 흰색
+# 2. 사진마다 맞춰 늘리던 방식(상위 99.5% 를 255 로)은 잔차가 거의 없는 깨끗한 사진도 잡음이 하얗게 보였음
+#    → 고정 배율이면 깨끗한 사진은 어둡고 잔차가 큰 곳만 밝음 + 사진끼리 밝기를 그대로 비교할 수 있음
+# 3. 표시용이라 수치(ela_mean 등)·판정에는 영향 없음
+ELA_DISPLAY_GAIN = 20
 
 # ELA 계산 가능 크기
 # 1. 짧은 변 < 32px 이면 JPEG 8×8 블록이 너무 적어 잔차가 의미 없음 → "계산 불가" (중립)
@@ -296,18 +298,62 @@ def _fft_slope(ring_sum: np.ndarray, ring_count: np.ndarray) -> float:
 
 # ── ELA ─────────────────────────────────────────────────
 
+# EXIF Orientation(사진 방향) 값 → 배열 변환 (numpy 뷰, 복사 없음)
+# 1. _TO_DISPLAY[o] = Stage 0 의 ImageOps.exif_transpose 와 같은 변환 (파일에 저장된 방향 → 화면 방향)
+#    2 좌우 뒤집기 / 3 180도 / 4 상하 뒤집기 / 5 TRANSPOSE / 6 시계 방향 90도 / 7 TRANSVERSE / 8 반시계 방향 90도
+# 2. _TO_STORED[o] = 그 반대 (화면 방향 → 저장 방향). 6·8 만 서로 반대이고 나머지는 자기 자신이 반대
+#    → test_orientation_tables_match_pillow 가 Pillow Transpose 결과와 픽셀까지 같은지 확인
+_TO_DISPLAY = {
+    2: lambda a: a[:, ::-1],
+    3: lambda a: a[::-1, ::-1],
+    4: lambda a: a[::-1],
+    5: lambda a: a.swapaxes(0, 1),
+    6: lambda a: np.rot90(a, k=-1),
+    7: lambda a: a[::-1, ::-1].swapaxes(0, 1),
+    8: lambda a: np.rot90(a, k=1),
+}
+_TO_STORED = {**_TO_DISPLAY, 6: _TO_DISPLAY[8], 8: _TO_DISPLAY[6]}
+
+
+# 원본 파일에 저장된 EXIF Orientation 값 (1~8, 모르면 1)
+# 1. Pillow 로 열어 헤더만 읽고 getexif() 의 0x0112 를 봄 → Stage 0 의 exif_transpose 와 같은 호출이라 같은 값
+# 2. PNG 는 열 때 info 에 exif 가 없으면 1 → eXIf 가 픽셀 데이터 뒤에 있는 드문 PNG 때문에 전체를 다시 디코딩하지 않음
+#    (Pillow·대부분의 프로그램은 eXIf 를 앞에 씀. 이 경우에만 ELA 가 화면 방향으로 계산됨 = 예전 동작)
+# 3. 2~8 이 아니거나 읽다가 예외가 나면 1 → 회전 없이 지금 배열 그대로 계산
+def _stored_orientation(raw_bytes: bytes) -> int:
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            if img.format == "PNG" and "exif" not in img.info:
+                return 1
+            o = int(img.getexif().get(0x0112, 1))
+    except Exception:
+        return 1
+    return o if o in _TO_STORED else 1
+
+
 # ELA 계산 흐름
 # 1. 형태 확인 → (H, W, 3) uint8 이 아니거나 짧은 변 < 32 / 긴 변 > 65500 이면 계산 불가 + 원본 크기 검은 PNG
-# 2. 원본 형식 판별 → 재압축 잔차 → ELA 이미지 저장 → 통계 4개 → 형식별 판정 (수치는 형식과 상관없이 항상 계산)
-# 3. 큰 배열은 쓰고 바로 del → 60MP 실측: 입력 외 추가 메모리 약 0.6GB, 약 7.7초 (Linux)
+# 2. ⚠️ ELA 는 "파일에 저장된 방향" 으로 계산함
+#    - Stage 0 이 EXIF 방향대로 돌린 original_rgb 를 다시 저장 방향으로 되돌려 재압축 → 원래 JPEG 8×8 블록·양자화 방향과 맞음
+#    - 돌린 채로 재압축하면 양자화 표의 가로/세로가 달라 잔차가 바뀜 (실측: 90도 회전 시 ela_mean 최대 59% 차이)
+#    - 화면용 ELA 이미지만 다시 화면 방향으로 돌려 저장 → 크기·방향은 original_rgb 와 같음 (슬라이더 겹침 유지)
+#    - 통계 4개는 회전·뒤집기와 무관한 계산이라 저장 방향 잔차로 구해도 그대로 맞음
+#      (mean·std·active = 히스토그램, top5 = var_x + var_y 와 hypot(h, w) → 가로·세로를 바꿔도 같음)
+# 3. 원본 형식 판별 → 재압축 잔차 → ELA 이미지 저장 → 통계 4개 → 형식별 판정 (수치는 형식과 상관없이 항상 계산)
+# 4. 큰 배열은 쓰고 바로 del → 60MP 실측: 입력 외 추가 메모리 약 0.6GB, 약 7.7초 (Linux, 방향 1)
+#    방향이 1 이 아니면 저장 방향 입력 사본·화면 방향 ELA 사본이 생김 (60MP 기준 각 172MB, 최대치는 사본 1개만큼 늘어남)
+#    → 60MP Windows 실측: 방향 1 = 추가 0.46GB·6.2초 / 방향 6(90도) = 추가 0.64GB·8.5초
 def _compute_ela(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, ela_out_path: Path) -> ElaOutcome:
     if not _is_rgb_uint8(original_rgb) or not _ela_size_ok(original_rgb.shape[0], original_rgb.shape[1]):
         _save_blank(original_rgb, ela_out_path)
         return ElaOutcome()
 
     kind = _source_kind(raw_bytes, mime)
-    diff, gray = _ela_residual(original_rgb)
-    saved = _save_ela_image(diff, ela_out_path)  # diff 를 제자리에서 증폭함 → 이후 diff 는 쓰지 않음
+    orientation = _stored_orientation(raw_bytes)
+    stored = _TO_STORED[orientation](original_rgb) if orientation != 1 else original_rgb
+    diff, gray = _ela_residual(stored)
+    del stored
+    saved = _save_ela_image(diff, ela_out_path, orientation)  # diff 를 제자리에서 증폭함 → 이후 diff 는 쓰지 않음
     del diff
     if not saved:
         _save_blank(original_rgb, ela_out_path)  # diff 와 원본은 크기가 같음 → 실패해도 같은 크기 검은 PNG 가 남음
@@ -427,20 +473,18 @@ def _decode_jpeg(data: bytes | memoryview) -> np.ndarray:
 
 
 # ELA 이미지 저장 (화면 슬라이더용)
-# 1. 컬러 잔차 히스토그램으로 상위 99.5% 값 p 를 구함(0 이면 1) → p 이상은 255, 나머지는 비례로 늘림
+# 1. 잔차 × ELA_DISPLAY_GAIN(20), 255 를 넘으면 255 → 모든 사진에 같은 배율이라 밝기를 서로 비교할 수 있음
 # 2. 증폭은 cv2.LUT(값 바꾸기 표: 0~255 각 값을 표의 값으로 바꿈)로 diff 를 제자리에서 바꿈
 #    → 큰 배열을 하나 더 만들지 않음 (그래서 호출 뒤 diff 는 쓰면 안 됨)
-# 3. Pillow 로 RGB PNG 저장(compress_level=1, 큰 이미지 저장 시간 단축) → 크기는 원본과 같음, BGR 순서 실수 없음
-# 4. 저장 실패는 경고 로그만 → 수치 계산은 계속됨
-def _save_ela_image(diff: np.ndarray, path: Path) -> bool:
+# 3. orientation 이 1 이 아니면 저장 방향 잔차를 화면 방향으로 돌린 사본을 저장 → original_rgb 와 크기·방향이 같음
+# 4. Pillow 로 RGB PNG 저장(compress_level=1, 큰 이미지 저장 시간 단축) → BGR 순서 실수 없음
+# 5. 저장 실패는 경고 로그만 → 수치 계산은 계속됨
+def _save_ela_image(diff: np.ndarray, path: Path, orientation: int = 1) -> bool:
     try:
-        hist = _hist256(diff)
-        p = _hist_percentile(hist, ELA_AMPLIFY_PERCENTILE)
-        if p <= 0:
-            p = 1
-        lut = np.clip(np.arange(256, dtype=np.float64) * (255.0 / p), 0, 255).astype(np.uint8)
+        lut = np.clip(np.arange(256, dtype=np.int64) * ELA_DISPLAY_GAIN, 0, 255).astype(np.uint8)
         cv2.LUT(diff, lut, dst=diff)
-        Image.fromarray(diff).save(path, format="PNG", compress_level=1)
+        shown = np.ascontiguousarray(_TO_DISPLAY[orientation](diff)) if orientation != 1 else diff
+        Image.fromarray(shown).save(path, format="PNG", compress_level=1)
         return True
     except Exception:
         logger.warning("ELA 이미지 저장 실패: %s", path, exc_info=True)
@@ -575,16 +619,6 @@ def _hist256(arr: np.ndarray) -> np.ndarray:
     for start in range(0, flat.size, _HIST_CHUNK):
         hist += np.bincount(flat[start:start + _HIST_CHUNK], minlength=256)
     return hist
-
-
-# 히스토그램에서 백분위 값 (0~255 정수)
-# 1. 누적 개수가 전체의 q% 이상이 되는 첫 값
-def _hist_percentile(hist: np.ndarray, q: float) -> int:
-    total = int(hist.sum())
-    if total == 0:
-        return 0
-    target = math.ceil(total * q / 100.0)
-    return int(np.searchsorted(np.cumsum(hist), max(target, 1)))
 
 
 # NaN·Inf → 0.0

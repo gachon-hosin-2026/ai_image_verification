@@ -16,6 +16,7 @@ os.environ.update(
     {
         "USE_MOCK_PIPELINE": "true",
         "MOCK_SCORE_MODE": "fixed",
+        "MOCK_STAGE3": "false",  # 내 .env 설정·models/detector.onnx 유무와 상관없이 같은 결과가 나오게 (딥러닝 켬은 test_mock_stage3 에서 따로)
         "ACCESS_KEY": TEST_KEY,
         "RATE_LIMIT_PER_MIN": "1000",  # 일반 테스트는 제한에 안 걸리게 (제한 자체는 따로 테스트)
         "DATABASE_URL": f"sqlite:///{_tmp}/test.db",

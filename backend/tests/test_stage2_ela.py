@@ -286,7 +286,7 @@ def test_tiny_signal_not_penalized():
 
 # 14. ELA 이미지 저장이 실패해도 같은 크기 검은 PNG 가 남음
 def test_save_failure_leaves_blank(tmp_path, monkeypatch):
-    monkeypatch.setattr(s2, "_save_ela_image", lambda diff, path: False)
+    monkeypatch.setattr(s2, "_save_ela_image", lambda diff, path, orientation=1: False)
     arr = _texture(120, 160, 70)
     out = tmp_path / "ela.png"
     r = analyze_forensics(arr, _encode(arr, "JPEG", quality=90), "image/jpeg", out)
@@ -359,3 +359,77 @@ def test_animated_webp(kwargs, kind):
 # 18. mime "image/jpg" 도 jpeg 로 인정
 def test_mime_jpg_alias():
     assert s2._source_kind(b"", "image/jpg") == KIND_JPEG
+
+
+# 19. ELA 이미지 표시: 고정 배율(잔차 × 20, 255 에서 멈춤) → 사진마다 다르게 늘리지 않음
+#     (표시용이라 ela_mean 등 수치는 이 배율과 상관없음 → 수치 테스트는 그대로)
+def test_ela_image_fixed_gain(tmp_path):
+    values = np.array([0, 1, 5, 12, 13, 200], dtype=np.uint8)
+    diff = np.repeat(values[None, :, None], 3, axis=2).copy()  # (1, 6, 3)
+    out = tmp_path / "ela.png"
+    assert s2._save_ela_image(diff, out)
+    with Image.open(out) as img:
+        saved = np.asarray(img.convert("RGB"))[0, :, 0]
+    expected = np.minimum(values.astype(int) * s2.ELA_DISPLAY_GAIN, 255)
+    assert saved.tolist() == expected.tolist()  # [0, 20, 100, 240, 255, 255]
+
+
+# ── EXIF 방향과 ELA (ELA 는 파일에 저장된 방향으로 계산) ─────────
+
+# Orientation 태그만 다른 같은 JPEG 바이트
+# 1. 픽셀·압축 데이터는 같고 EXIF 방향 값만 바꿈 → 휴대폰 세로 사진과 같은 상태
+def _jpeg_with_orientation(arr: np.ndarray, orientation: int) -> bytes:
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    return _encode(arr, "JPEG", quality=90, exif=exif.tobytes())
+
+
+# 20. 방향 변환 표가 Pillow Transpose(= Stage 0 의 exif_transpose)와 픽셀까지 같고, 저장 방향 변환은 그 반대
+@pytest.mark.parametrize("orientation", range(2, 9))
+def test_orientation_tables_match_pillow(orientation):
+    from PIL import ImageOps
+
+    arr = _texture(37, 53, seed=orientation)  # 가로·세로가 다르고 8 의 배수가 아닌 크기 → 뒤집힘·전치를 구분
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    img = Image.fromarray(arr)
+    img.info["exif"] = exif.tobytes()
+    img.getexif()[0x0112] = orientation
+    expected = np.asarray(ImageOps.exif_transpose(img))
+    shown = s2._TO_DISPLAY[orientation](arr)
+    assert np.array_equal(shown, expected)
+    assert np.array_equal(s2._TO_STORED[orientation](shown), arr)
+
+
+# 21. 같은 JPEG 에 방향 1~8 → Stage 0 → analyze_forensics
+#     ELA 수치 4개·판정은 방향 1 과 완전히 같고, ELA 이미지는 각 방향으로 돌린 original_rgb 와 크기·방향이 같음
+#     (예전에는 돌린 픽셀로 재압축해서 90도 회전 시 수치가 달라졌음)
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_ela_same_for_every_orientation(tmp_path, orientation):
+    from app.pipeline.stage0_preprocess import preprocess_bytes
+
+    arr = _texture(300, 404, seed=21)  # 404 = 8 의 배수가 아님 → 회전 후 블록 격자가 어긋나는 경우까지 포함
+    results = {}
+    for o in (1, orientation):
+        pre = preprocess_bytes(_jpeg_with_orientation(arr, o))
+        r = analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / f"ela_{o}.png")
+        with Image.open(r.ela_image_path) as img:
+            ela_img = np.asarray(img.convert("RGB"))
+        assert ela_img.shape == pre.original_rgb.shape
+        results[o] = (r, ela_img)
+
+    (r1, ela1), (ro, elao) = results[1], results[orientation]
+    for name in ("ela_mean", "ela_std", "ela_top5_concentration", "ela_active_area_ratio", "ela_delta", "ela_detail"):
+        assert getattr(ro, name) == getattr(r1, name), name
+    assert np.array_equal(elao, s2._TO_DISPLAY[orientation](ela1) if orientation != 1 else ela1)
+    if orientation == 6:
+        assert np.array_equal(elao, np.rot90(ela1, k=-1))  # 6 = 시계 방향 90도
+
+
+# 22. 저장 방향 읽기: 태그 없음·깨진 바이트·PNG(eXIf 없음) → 1 / 태그 있음 → 그 값
+def test_stored_orientation():
+    arr = _texture(40, 48, seed=22)
+    assert s2._stored_orientation(_encode(arr, "JPEG", quality=90)) == 1
+    assert s2._stored_orientation(_jpeg_with_orientation(arr, 6)) == 6
+    assert s2._stored_orientation(b"not an image") == 1
+    assert s2._stored_orientation(_encode(arr, "PNG")) == 1

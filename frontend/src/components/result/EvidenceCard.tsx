@@ -1,60 +1,100 @@
-// 시각 증거 카드 (원본 / Grad-CAM 히트맵 / ELA 를 탭으로 전환)
-// 1. 아래 버튼으로 이미지를 바꾸면 부드럽게 교차 전환됨
-// 2. 이미지 주소는 백엔드가 준 /static/results/... 경로에 서버 주소를 붙여서 사용
+// 시각 증거 카드 (원본 ↔ ELA 슬라이더 / 원본 ↔ Grad-CAM 슬라이더 / 원본)
+// 1. 기본 탭은 ELA 비교 → 세로선을 끌어서 원본과 압축 잔차를 같은 위치에서 비교 (XraySlider)
+// 2. 준비 안 된 단계(서버 /health 의 stages 가 false)의 탭은 이미지 대신 "기능 구현 안됨" 안내
+//    → 지금은 딥러닝(Grad-CAM)이 AI 모델 연결 전이라 가짜 히트맵을 보여주지 않음
+//    → 서버 상태 확인 전에는 ELA 포함 모든 분석 탭을 "확인 중" 으로 가림 (원본 탭은 항상 보임)
+// 3. 이미지 주소는 백엔드가 준 /static/results/... 경로에 서버 주소를 붙여서 사용, 오른쪽 아이콘은 지금 탭 이미지를 새 창으로 엶
 "use client";
 
 import { Download } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { assetUrl } from "@/lib/api";
-import type { AnalysisResult } from "@/lib/types";
+import { notReadyLabel, stageReady } from "@/lib/stages";
+import type { AnalysisResult, Health, StageKey } from "@/lib/types";
+import { useHealth } from "@/lib/useHealth";
 import { ActionButton, Card, CardFooter, Stage } from "../ui";
+import { XraySlider } from "./XraySlider";
 
-const TABS = [
-  { key: "original_url", label: "원본", desc: "업로드한 이미지 그대로" },
-  { key: "gradcam_url", label: "Grad-CAM", desc: "AI 모델이 주목한 영역 (빨강일수록 강함)" },
-  { key: "ela_url", label: "ELA", desc: "압축 오차 분포 (밝을수록 편집 의심)" },
-] as const;
-
-type TabKey = (typeof TABS)[number]["key"];
+// 탭 목록
+// 1. src = 보여줄 이미지 칸 / stage = 그 이미지를 만드는 단계(없으면 항상 준비됨) / compare = 원본과 겹쳐 비교할지
+const TABS: {
+  key: string;
+  label: string;
+  desc: string;
+  src: keyof AnalysisResult["visual_artifacts"];
+  stage?: StageKey;
+  compare: boolean;
+}[] = [
+  { key: "ela", label: "ELA 비교", desc: "압축 잔차 (밝을수록 다시 압축할 때 많이 달라짐 → 편집 의심)", src: "ela_url", stage: "ela", compare: true },
+  { key: "gradcam", label: "Grad-CAM 비교", desc: "AI 모델이 주목한 영역 (빨강일수록 강함) · 가운데 정사각형 영역만 분석 (바깥은 어둡게 표시)", src: "gradcam_url", stage: "dl", compare: true },
+  { key: "original", label: "원본", desc: "업로드한 이미지 그대로", src: "original_url", compare: false },
+];
 
 export function EvidenceCard({ result }: { result: AnalysisResult }) {
-  const [tab, setTab] = useState<TabKey>("gradcam_url");
-  const current = TABS.find((t) => t.key === tab)!;
-  const src = assetUrl(result.visual_artifacts[tab]);
+  const { health } = useHealth();
+  const [tabKey, setTabKey] = useState(TABS[0].key);
+  const tab = TABS.find((t) => t.key === tabKey) ?? TABS[0];
+  const ready = stageReady(health, tab.stage);
+  const originalSrc = assetUrl(result.visual_artifacts.original_url);
+  const src = assetUrl(result.visual_artifacts[tab.src]);
+  const shortLabel = tab.label.replace(" 비교", "");
 
   return (
     <Card>
       <Stage className="bg-black/30">
         <AnimatePresence mode="popLayout">
-          <motion.img
-            key={src}
-            src={src}
-            alt={current.label}
-            initial={{ opacity: 0, scale: 1.03 }}
-            animate={{ opacity: 1, scale: 1 }}
+          <motion.div
+            key={`${tab.key}-${ready}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.35 }}
-            className="absolute inset-0 size-full object-contain p-3"
-          />
+            transition={{ duration: 0.3 }}
+            className="absolute inset-0"
+          >
+            {!ready ? (
+              <NotReadyNotice label={shortLabel} health={health} />
+            ) : tab.compare ? (
+              <XraySlider originalSrc={originalSrc} overlaySrc={src} overlayLabel={shortLabel} />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element -- 백엔드 결과 이미지를 재인코딩 없이 그대로 보여주려고 <img> 사용
+              <img src={src} alt={tab.label} className="absolute inset-0 size-full object-contain p-3" />
+            )}
+          </motion.div>
         </AnimatePresence>
       </Stage>
       <CardFooter
-        title={`시각 증거 · ${current.label}`}
-        sub={current.desc}
+        title={`시각 증거 · ${tab.label}`}
+        sub={ready ? tab.desc : health ? "AI 모델 연결 전이라 아직 표시할 수 없음" : "서버 상태 확인 중"}
         right={
-          <a href={src} target="_blank" rel="noreferrer" className="text-muted transition-colors hover:text-text" aria-label="새 창에서 열기">
-            <Download size={15} />
-          </a>
+          ready && (
+            <a href={src} target="_blank" rel="noreferrer" className="text-muted transition-colors hover:text-text" aria-label="새 창에서 열기">
+              <Download size={15} />
+            </a>
+          )
         }
       />
       <div className="flex gap-1.5">
         {TABS.map((t) => (
-          <ActionButton key={t.key} active={tab === t.key} onClick={() => setTab(t.key)}>
+          <ActionButton key={t.key} active={tabKey === t.key} onClick={() => setTabKey(t.key)}>
             {t.label}
           </ActionButton>
         ))}
       </div>
     </Card>
+  );
+}
+
+// 준비 안 된 탭 안내 화면
+// 1. 가짜 이미지 대신 이유를 글로 보여줌 → 사용자가 빈 화면을 오류로 오해하지 않음
+// 2. 서버 상태 확인 전(health 없음)이면 "확인 중" → 확인되면 준비된 탭은 이미지로 바뀜
+function NotReadyNotice({ label, health }: { label: string; health: Health | null }) {
+  return (
+    <div className="flex size-full flex-col items-center justify-center gap-2 p-6 text-center">
+      <span className="rounded-full border border-line px-3 py-1 text-[12px] text-faint">{notReadyLabel(health)}</span>
+      <p className="text-[13px] text-muted">
+        {health ? `${label} 결과는 AI 모델을 연결한 뒤에 표시됩니다.` : "서버 상태를 확인하는 중입니다."}
+      </p>
+    </div>
   );
 }

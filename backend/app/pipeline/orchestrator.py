@@ -1,9 +1,12 @@
 # 분석 전체 흐름을 순서대로 실행하는 코드 (Stage 0 → 5)
-# 1. USE_MOCK_PIPELINE=true 면 Mock 결과(고정 JSON + 가짜 히트맵)를 만듦. 그래서 AI 없이도 프론트엔드 개발 가능
+# 1. USE_MOCK_PIPELINE=true 면 Mock 결과를 만듦: 점수는 가짜, 구현된 EXIF·FFT·ELA(Stage 1·2)는 진짜로 계산
+#    딥러닝(Stage 3)은 MOCK_STAGE3=true + 모델 파일이 있을 때만 진짜, 아니면 가짜
+#    그래서 AI 모델 없이도 프론트엔드 개발과 구현된 단계 확인이 가능
 # 2. false 면 Stage 1~5 를 차례로 호출해 실제 점수를 계산함
 # 3. CPU 를 많이 쓰므로 API 쪽에서 run_in_threadpool 로 호출함. 그래서 분석 중에도 서버가 멈추지 않음
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,6 +28,45 @@ from app.schemas.analysis import (
 
 STATIC_PREFIX = "/static/results"
 DISPLAY_MAX_SIDE = 1024  # 화면 표시용 이미지 최대 크기 (분석에는 사용 안 함)
+
+# 준비 안 된 딥러닝 줄 문구 (Mock 내역서)
+# 1. 딥러닝 모델을 안 불러왔을 때 딥러닝 줄은 0점 + 이 문구 → 가짜 점수가 진짜 근거처럼 보이지 않음
+DETAIL_DL_NOT_READY = "기능 구현 안됨 (AI 모델 연결 전)"
+DETAIL_DL_FAILED = "딥러닝 분석 실패 (중립 처리)"  # 모델은 불러왔지만 추론 중 오류가 난 경우
+
+# 추론 실패 시 실사 확률 (중립)
+# 1. 모델은 불러왔는데 추론이 실패하면 dl_human_prob = 0.5 → 화면에 가짜 값이 진짜 모델 결과처럼 나오지 않음
+DL_NEUTRAL_PROB = 0.5
+
+# 분석 버전 (캐시용)
+# 1. 분석 결과(수치·판정·이미지)가 바뀌는 변경을 하면 1 씩 올림 → 예전 버전으로 저장된 캐시는 쓰지 않고 다시 분석
+# 2. 1 = EXIF 회전 보정 + Mock 에서 실제 단계 연결 + ELA 저장 방향 계산 (feat/frontend-real-stages)
+PIPELINE_VERSION = 1
+
+# 경고 로그 (Mock 딥러닝 추론 실패 등)
+logger = logging.getLogger(__name__)
+
+
+# 분석 단계별 준비 여부 (한 곳에서 계산)
+# 1. /health 의 stages 로 나감 → 프론트가 False 인 단계의 줄·수치·Grad-CAM 탭을 "기능 구현 안됨" 으로 가림
+# 2. dl(딥러닝) = 서버 시작 때 모델을 실제로 불러왔는지 (Mock 은 MOCK_STAGE3=true + 파일 있음일 때만)
+#    → 설정·파일 상태가 그대로 화면에 반영됨
+# 3. fft(#19)·ela·exif 는 구현 완료라 항상 True
+def stage_ready(models: "LoadedModels | None") -> dict[str, bool]:
+    return {
+        "dl": models is not None and models.onnx_session is not None,
+        "fft": True,
+        "ela": True,
+        "exif": True,
+    }
+
+
+# 지금 서버의 분석 조건 (캐시 비교용)
+# 1. 분석 버전 + 단계 준비 여부 → API 가 결과를 저장할 때 result_json 의 "_pipeline" 에 같이 넣음
+# 2. 캐시에서 꺼낸 결과의 _pipeline 이 이것과 다르면 다시 분석
+#    → 예전 결과(_pipeline 없음)·버전 올림·MOCK_STAGE3 켜고 끈 경우(dl 준비 여부) 모두 새로 계산됨
+def pipeline_signature(models: "LoadedModels | None") -> dict:
+    return {"version": PIPELINE_VERSION, "stages": stage_ready(models)}
 
 
 # Production 모드인데 모델이 안 불러와졌을 때 쓰는 오류 (→ 503)
@@ -80,7 +122,7 @@ def run_pipeline(
     paths.original.write_bytes(pre.raw_bytes)
 
     if settings.USE_MOCK_PIPELINE:
-        return _run_mock(pre, analysis_id, settings, paths)
+        return _run_mock(pre, analysis_id, settings, paths, models)
     return _run_production(pre, analysis_id, models, paths)
 
 
@@ -121,19 +163,14 @@ def _run_production(pre: PreprocessResult, analysis_id: str, models: LoadedModel
 
 
 # Mock 경로에서 쓰는 고정값 (명세서 예시 JSON 과 동일)
+# 1. 지금은 dl_human_prob 만 이 값(또는 hash 점수)을 씀 → 나머지 수치는 _run_mock 에서 진짜 Stage 1·2 값으로 덮어씀
 _SAMPLE_METRICS = Metrics(
     dl_human_prob=0.31, fft_hf_ratio=0.142, fft_slope=-1.85,
     ela_mean=4.2, ela_std=18.4, ela_top5_concentration=0.22, meta_status_code=0,
 )
 
-_MOCK_DETAILS = {
-    Grade.SAFE_LIKELY_REAL: ("자연스러운 촬영 텍스처 패턴", "자연 영상 수준의 고주파 분포", "압축 잔차 분포 정상"),
-    Grade.CAUTION_EDITED_OR_RECOMPRESSED: ("일부 영역 텍스처 불일치", "재압축으로 인한 고주파 손실 가능성", "국소 영역 잔차 편중"),
-    Grade.WARNING_AI_SUSPECTED: ("생성형 AI 특유의 텍스처 및 경계 왜곡 감지", "고주파 대역 비정상 감쇠 패턴 확인", "전역 픽셀 잔차 분산 이상"),
-    Grade.DANGER_HIGHLY_LIKELY_AI: ("생성형 AI 특유의 패턴이 강하게 감지됨", "고주파 스펙트럼이 생성 모델 특성과 일치", "전역적으로 균일한 비정상 잔차"),
-}
-_EXIF_NEUTRAL_DETAIL = "정보 없음 (SNS 재압축 가능성으로 중립 처리)"
-
+# Mock 등급 → 조작 범위
+# 1. Stage 5 구현 전이라 등급으로 범위를 정함 → 점수와 범위가 서로 어긋나지 않음
 _GRADE_TO_SCOPE = {
     Grade.SAFE_LIKELY_REAL: ManipulationScope.LIKELY_AUTHENTIC,
     Grade.CAUTION_EDITED_OR_RECOMPRESSED: ManipulationScope.LOCAL_EDIT_SUSPECTED,
@@ -143,26 +180,50 @@ _GRADE_TO_SCOPE = {
 
 
 # Mock 결과 만들기
-# 1. fixed 모드 = 항상 38점 / hash 모드 = 이미지마다 다른 점수(같은 이미지는 같은 점수)
-# 2. 100점에서 깎인 점수를 42:14:6 비율로 나눔. 그래서 delta 합계가 항상 (점수 - 100) 과 맞음
-# 3. 가짜 Grad-CAM·ELA 이미지("MOCK" 표시)를 저장
-def _run_mock(pre: PreprocessResult, analysis_id: str, settings: Settings, paths: ArtifactPaths) -> AnalysisResponse:
+# 1. 점수·등급·범위는 가짜: fixed 모드 = 항상 38점 / hash 모드 = 이미지마다 다른 점수(같은 이미지는 같은 점수)
+# 2. 구현된 단계는 진짜로 계산: Stage 1(EXIF·C2PA)·Stage 2(FFT·ELA) → 내역서 줄·수치·ELA 이미지가 실제 결과
+# 3. 딥러닝(Stage 3)은 서버 시작 때 모델을 불러왔을 때만 진짜 (MOCK_STAGE3=true + 파일 있음, main.py)
+#    → 불러왔으면 딥러닝 줄·dl_human_prob·Grad-CAM 히트맵이 실제 모델 결과
+#    → 아니면 딥러닝 줄 0점 + "기능 구현 안됨", dl_human_prob·Grad-CAM 은 가짜 ("MOCK" 표시, 화면에서 가림)
+#    → 불러왔는데 추론이 실패하면 딥러닝 줄 "분석 실패" 0점 + dl_human_prob 0.5(중립) + 가짜 히트맵
+# 4. ⚠️ 가짜 점수와 진짜 단계 점수가 섞여서 내역서 합계가 (점수 − 100) 과 맞지 않음 → 화면에 "임시 점수" 로 표시
+# 5. Production 경로(_run_production)는 이 함수와 상관없음
+def _run_mock(
+    pre: PreprocessResult,
+    analysis_id: str,
+    settings: Settings,
+    paths: ArtifactPaths,
+    models: LoadedModels | None = None,
+) -> AnalysisResponse:
     if settings.MOCK_SCORE_MODE == "hash":
         score = int(pre.phash, 16) % 101  # 같은 이미지는 항상 같은 점수
-        metrics = _SAMPLE_METRICS.model_copy(update={"dl_human_prob": round(score / 100, 2)})
+        dl_human_prob = round(score / 100, 2)
     else:
         score = 38  # 명세서 예시값
-        metrics = _SAMPLE_METRICS
-
+        dl_human_prob = _SAMPLE_METRICS.dl_human_prob
     grade = stage4_ensemble.score_to_grade(score)
-    total = 100 - score
-    dl = -round(total * 42 / 62)
-    fft = -round(total * 14 / 62)
-    ela = -total - dl - fft
-    dl_d, fft_d, ela_d = _MOCK_DETAILS[grade]
 
-    _write_mock_gradcam(pre.original_rgb, paths.gradcam)
-    _write_mock_ela(pre.original_rgb, paths.ela)
+    meta = stage1_metadata.analyze_metadata(pre.raw_bytes, pre.exif_bytes, pre.mime)                    # 원본 경로
+    forensics = stage2_forensics.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, paths.ela)  # 진짜 ELA 이미지 저장
+
+    dl_row = BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=0, detail=DETAIL_DL_NOT_READY)
+    model = _mock_stage3(models, pre, paths)
+    if model is not None:
+        dl_human_prob = model.dl_human_prob
+        dl_row = BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=model.dl_delta, detail=model.dl_detail)
+    elif models is not None and models.onnx_session is not None:
+        dl_human_prob = DL_NEUTRAL_PROB  # 추론 실패 → 가짜 값 대신 중립
+        dl_row = BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=0, detail=DETAIL_DL_FAILED)
+
+    metrics = _SAMPLE_METRICS.model_copy(update={
+        "dl_human_prob": dl_human_prob,
+        "fft_hf_ratio": forensics.fft_hf_ratio,
+        "fft_slope": forensics.fft_slope,
+        "ela_mean": forensics.ela_mean,
+        "ela_std": forensics.ela_std,
+        "ela_top5_concentration": forensics.ela_top5_concentration,
+        "meta_status_code": meta.status_code,
+    })
 
     return AnalysisResponse(
         analysis_id=analysis_id,
@@ -173,13 +234,27 @@ def _run_mock(pre: PreprocessResult, analysis_id: str, settings: Settings, paths
         latency_ms=0,
         metrics=metrics,
         breakdown=[
-            BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=dl, detail=dl_d),
-            BreakdownItem(factor="FFT 고주파 스펙트럼", delta=fft, detail=fft_d),
-            BreakdownItem(factor="ELA 압축 잔차", delta=ela, detail=ela_d),
-            BreakdownItem(factor="EXIF 메타데이터", delta=0, detail=_EXIF_NEUTRAL_DETAIL),
+            dl_row,
+            BreakdownItem(factor="FFT 고주파 스펙트럼", delta=forensics.fft_delta, detail=forensics.fft_detail),
+            BreakdownItem(factor="ELA 압축 잔차", delta=forensics.ela_delta, detail=forensics.ela_detail),
+            BreakdownItem(factor="EXIF 메타데이터", delta=meta.score_delta, detail=meta.detail),
         ],
         visual_artifacts=paths.urls(),
     )
+
+
+# Mock 모드의 딥러닝(Stage 3) 실행 → ModelResult 또는 None
+# 1. 서버 시작 때 모델을 불러왔으면(models.onnx_session) 진짜로 추론 → 히트맵이 paths.gradcam 에 저장됨
+# 2. 모델이 없으면 가짜 히트맵("MOCK")을 저장하고 None → 딥러닝 줄은 "기능 구현 안됨"
+# 3. 추론 중 예외가 나면 경고 로그 + 가짜 히트맵 + None → Mock 분석이 500 으로 멈추지 않음 (딥러닝 줄은 "분석 실패")
+def _mock_stage3(models: LoadedModels | None, pre: PreprocessResult, paths: ArtifactPaths) -> "stage3_model.ModelResult | None":
+    if models is not None and models.onnx_session is not None:
+        try:
+            return stage3_model.run_model(models.onnx_session, pre.model_tensor, pre.original_rgb, paths.gradcam)
+        except Exception:
+            logger.warning("⚠️ Mock 딥러닝 추론 실패 → 가짜 히트맵으로 계속", exc_info=True)
+    _write_mock_gradcam(pre.original_rgb, paths.gradcam)
+    return None
 
 
 # Mock 가짜 이미지 만들기
@@ -216,6 +291,7 @@ def _write_mock_gradcam(rgb: np.ndarray, out: Path) -> None:
 
 
 # 가짜 ELA: 윤곽선을 강조한 흑백 이미지 (실제 ELA 아님)
+# 1. 지금은 명세서 예시 JSON 의 sample_ela.png 만들 때만 씀 → Mock 분석은 진짜 ELA(Stage 2)를 저장함
 def _write_mock_ela(rgb: np.ndarray, out: Path) -> None:
     gray = cv2.cvtColor(_display_bgr(rgb), cv2.COLOR_BGR2GRAY)
     edges = cv2.convertScaleAbs(cv2.Laplacian(gray, cv2.CV_16S, ksize=3), alpha=3.0)
