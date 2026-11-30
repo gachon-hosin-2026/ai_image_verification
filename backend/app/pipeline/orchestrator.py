@@ -29,11 +29,11 @@ DISPLAY_MAX_SIDE = 1024  # 화면 표시용 이미지 최대 크기 (분석에�
 
 # 분석 단계별 준비 여부 (한 곳에서 관리)
 # 1. /health 의 stages 로 나감 → 프론트가 False 인 단계의 줄·수치·Grad-CAM 탭을 "기능 구현 안됨" 으로 가림
-# 2. dl(딥러닝)은 AI 모델 연결 전이라 False / fft 는 stage2_forensics.FFT_READY 를 따름 / ela·exif 는 구현 완료
-# 3. 단계가 완성되면 여기(또는 FFT_READY)만 True 로 바꾸면 됨
+# 2. dl(딥러닝)은 AI 모델 연결 전이라 False / fft(#19)·ela·exif 는 구현 완료
+# 3. 단계가 완성되면 여기만 True 로 바꾸면 됨
 STAGE_READY: dict[str, bool] = {
     "dl": False,
-    "fft": stage2_forensics.FFT_READY,
+    "fft": True,
     "ela": True,
     "exif": True,
 }

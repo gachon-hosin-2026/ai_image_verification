@@ -20,7 +20,7 @@ def test_health(client):
         "status": "ok",
         "mode": "mock",
         "version": "1.0.0",
-        "stages": {"dl": False, "fft": False, "ela": True, "exif": True},
+        "stages": {"dl": False, "fft": True, "ela": True, "exif": True},
     }
 
 
