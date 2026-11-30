@@ -1,5 +1,5 @@
 # Stage 2 — 2단계 FFT 테스트 (_compute_fft)
-# 1. 극단 이미지(단색·아주 작은 이미지)는 "계산 불가" 중립, 여러 크기에서 NaN·Inf 없음
+# 1. 극단 이미지(단색·아주 작은 이미지)는 "계산 불가" 중립, 여러 크기·투명 PNG 에서 NaN·Inf 없음
 # 2. 값의 성질: 백색 노이즈는 기울기 약 0·고주파 비율 약 0.51, 1/f 노이즈(자연 사진과 비슷)는 기울기 약 -2, 흐리면 둘 다 내려감
 # 3. 큰 이미지는 가운데 1024 만 사용, 입력 배열을 바꾸지 않음, 같은 입력이면 같은 결과
 # 4. 내역서: 고주파 비율이 기준 이상이면 감점(AI 의심), 아니면 0 (특이점 없음)
@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from app.pipeline.stage0_preprocess import preprocess_bytes
 from app.pipeline.stage2_forensics import (
     DETAIL_FFT_NORMAL,
     DETAIL_FFT_SUSPECT,
@@ -65,6 +66,15 @@ def test_too_small_is_unavailable(h, w):
 @pytest.mark.parametrize("h, w", [(32, 32), (100, 100), (300, 700), (2000, 1500)])
 def test_values_are_finite_and_in_range(h, w):
     _assert_valid(_compute_fft(_noise(h, w)))
+
+
+def test_transparent_png_through_stage0():
+    # 가운데만 불투명한 빨간 사각형, 나머지는 완전 투명 → Stage 0 이 RGB 로 바꿔서 넘겨 줌
+    rgba = np.zeros((128, 128, 4), dtype=np.uint8)
+    rgba[32:96, 32:96] = [255, 0, 0, 255]
+    buf = io.BytesIO()
+    Image.fromarray(rgba).save(buf, format="PNG")
+    _assert_valid(_compute_fft(preprocess_bytes(buf.getvalue()).original_rgb))
 
 
 # ── 값의 성질 ──
