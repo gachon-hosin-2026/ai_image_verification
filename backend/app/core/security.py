@@ -84,8 +84,8 @@ def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 # URL 이 안전한 외부 주소인지 검사
 # 1. http/https, 포트 80/443, 아이디·비밀번호 없는 URL 만 통과
 # 2. 도메인을 IP 로 바꿔서 하나라도 내부 IP 면 거부
-# 4. 형식·스킴·호스트·인증 정보·포트·내부 IP → UNSAFE_URL / 도메인을 못 찾음 → IMAGE_EXTRACT_FAILED (주소는 안전하지만 못 가져온 경우)
-# 3. 한계: 검사 후 DNS 응답이 바뀌는 공격(DNS 리바인딩)은 완벽히 못 막음. 그래서 리다이렉트마다 다시 검사함
+# 3. 형식·스킴·호스트·인증 정보·포트·내부 IP → UNSAFE_URL / 도메인을 못 찾음 → IMAGE_EXTRACT_FAILED (주소는 안전하지만 못 가져온 경우)
+# 4. 한계: 검사 후 DNS 응답이 바뀌는 공격(DNS 리바인딩)은 완벽히 못 막음. 그래서 리다이렉트마다 다시 검사함
 def validate_public_url(url: str) -> str:
     try:
         parts = urlsplit(url)

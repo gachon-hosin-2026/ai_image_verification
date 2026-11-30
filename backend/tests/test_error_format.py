@@ -55,10 +55,14 @@ def assert_error(r, status: int, code: ErrorCode) -> dict:
     return body
 
 
+# 이미지 업로드 요청 보내기
+# 1. 분석 API 에 multipart 로 파일 하나를 보냄 → 응답을 그대로 돌려줌
 def _upload(client, auth, data: bytes, name: str = "a.jpg", mime: str = "image/jpeg"):
     return client.post(IMAGE_API, headers=auth, files={"file": (name, data, mime)})
 
 
+# 테스트용 단색 JPEG 만들기
+# 1. 메모리에서 바로 만듦 → 파일·네트워크 없이 크기·색만 바꿔 서로 다른 이미지를 얻음
 def _jpeg(size=(64, 48), color=(10, 120, 200)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", size, color).save(buf, format="JPEG")
@@ -102,6 +106,8 @@ def fake_web(monkeypatch):
     return install
 
 
+# URL 분석 요청 보내기
+# 1. 기본 주소는 가짜 서버(fake_web)가 응답하는 도메인 → 실제로 접속하지 않음
 def _post_url(client, auth, url="http://news.example.com/article"):
     return client.post(URL_API, headers=auth, json={"url": url})
 
@@ -162,7 +168,8 @@ def test_url_content_not_image(client, auth, fake_web):
 
 
 # ── 400 UNSAFE_URL ───────────────────────────────────────────
-# 1. 리터럴 IP·포트·인증 정보는 DNS 조회 전에 걸러지므로 네트워크를 쓰지 않음
+# 1. 포트·인증 정보는 DNS 조회 전에 걸러짐
+# 2. 리터럴 IP 는 getaddrinfo 를 거친 뒤 내부 IP 검사에서 걸러짐 → 숫자 IP 라 getaddrinfo 가 그대로 돌려줘서 네트워크를 쓰지 않음
 @pytest.mark.parametrize(
     "url",
     [
@@ -184,6 +191,8 @@ def test_redirect_to_private_ip(client, auth, fake_web):
 
 
 # ── 400 IMAGE_EXTRACT_FAILED ─────────────────────────────────
+# 가짜 서버가 httpx 예외를 내게 하는 handler 만들기
+# 1. 시간 초과·연결 실패처럼 응답 대신 예외가 나는 상황을 흉내 냄 → stage0 의 except 분기를 거침
 def _raise(exc_type):
     def handler(req):
         raise exc_type("가짜 네트워크 오류", request=req)
@@ -244,8 +253,10 @@ def test_too_large_middleware(client, small_limit):
 
 
 # 2. read_upload_limited: 미들웨어 여유분(1MB) 안쪽이지만 한도는 넘는 업로드
+#    → 요청 크기가 미들웨어 기준(한도+1MB) 이하인지 확인 → 여유분이 바뀌어 미들웨어가 대신 막으면 이 테스트가 실패해서 알려줌
 def test_too_large_upload(client, auth, small_limit):
     r = _upload(client, auth, b"\xff\xd8\xff" + b"0" * (small_limit + 1000))
+    assert int(r.request.headers["content-length"]) <= small_limit + 1024 * 1024  # 미들웨어는 통과하는 크기
     body = assert_error(r, 413, ErrorCode.FILE_TOO_LARGE)
     assert body["message"] == "파일 크기가 너무 큽니다. 최대 1MB까지 업로드할 수 있습니다."
 
@@ -327,6 +338,8 @@ def test_rate_limited(client, auth, monkeypatch):
 
 
 # ── 501 / 503 / 500 ──────────────────────────────────────────
+# 분석 파이프라인이 지정한 예외를 내게 바꿈
+# 1. analyze 모듈의 run_pipeline 을 monkeypatch → 501·503·500 변환만 따로 확인 (테스트가 끝나면 원래대로)
 def _pipeline_raises(monkeypatch, exc):
     def boom(*args, **kwargs):
         raise exc
@@ -362,6 +375,25 @@ def test_internal_error_hides_details(auth, app_models, monkeypatch, caplog):
     assert "secret-xyz" in caplog.text
     assert r.headers.get("access-control-allow-origin") == "*"
     assert r.headers.get("x-frame-options") == "DENY"
+
+
+# 바깥 미들웨어(횟수 제한)에서 난 예외 → 보조 Exception 핸들러가 500 INTERNAL_ERROR
+# 1. catch_unhandled 보다 바깥이라 Starlette 가 가장 바깥에서 처리 → 형식·고정 문구·로그만 확인
+#    (이 경로는 CORS·보안 헤더가 붙지 않는 것이 알려진 한계라 헤더는 확인하지 않음, main.py 주석 참고)
+# 2. 제한기를 예외 내는 가짜로 바꿈 → 테스트가 끝나면 monkeypatch 가 원래대로 돌림
+def test_internal_error_outside_catch_unhandled(auth, monkeypatch, caplog):
+    class BrokenLimiter:
+        def check(self, key):
+            raise RuntimeError("secret-limiter C:/internal/path")
+
+    monkeypatch.setattr(main, "rate_limiter", BrokenLimiter())
+    raw_client = TestClient(main.app, raise_server_exceptions=False)
+    with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
+        r = raw_client.post("/api/v1/feedback", headers=auth, json={})
+    body = assert_error(r, 500, ErrorCode.INTERNAL_ERROR)
+    assert body["message"] == INTERNAL_ERROR_MESSAGE
+    assert "secret-limiter" not in r.text and "internal" not in r.text
+    assert "secret-limiter" in caplog.text
 
 
 # ── Starlette 기본 오류 (가이드 표 추가분) ───────────────────

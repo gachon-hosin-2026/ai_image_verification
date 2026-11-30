@@ -103,6 +103,8 @@ def error_response(
 # Starlette·FastAPI HTTPException 의 상태 → 오류 코드
 # 1. 우리 코드는 AppError 를 쓰므로 여기로 오는 건 주로 없는 주소(404)·잘못된 메서드(405)·본문 파싱 실패(400)
 # 2. 표에 없는 4xx 는 BAD_REQUEST, 5xx 는 INTERNAL_ERROR → 응답 상태는 원래 값 그대로 유지
+# 3. 상태만 보고 코드를 정함 (예: 503 → MODEL_NOT_READY, 413 → FILE_TOO_LARGE)
+#    → 새로 만드는 오류는 HTTPException 이 아니라 반드시 AppError(문구, code=...) 로 → 상관없는 코드가 붙는 일 방지
 _STATUS_TO_CODE: dict[int, ErrorCode] = {
     400: ErrorCode.BAD_REQUEST,
     401: ErrorCode.UNAUTHORIZED,

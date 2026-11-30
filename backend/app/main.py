@@ -116,6 +116,7 @@ app = FastAPI(
 # 2. 가장 안쪽에서 잡아서 응답으로 바꿈 → 바깥의 보안 헤더·CORS 미들웨어를 거치므로 500 에도 CORS 헤더가 붙음
 #    (exception_handler(Exception) 만 쓰면 Starlette 가 CORS 바깥에서 처리해서 프론트가 메시지를 못 읽음)
 # 3. AppError·HTTPException·422 는 이보다 안쪽의 예외 핸들러가 이미 응답으로 바꿔서 여기로 오지 않음
+# 4. 테스트에서도 예외가 위로 올라가지 않고 500 응답이 됨 (TestClient 기본값이어도) → 테스트가 뜻밖의 500 으로 실패하면 원인은 pytest 의 captured log 에서 확인
 @app.middleware("http")
 async def catch_unhandled(request: Request, call_next):
     try:
@@ -185,6 +186,9 @@ app.add_middleware(
 # 2. HTTPException(Starlette 기본 404·405, 본문 파싱 실패 400 등): 상태는 그대로, 코드는 상태에서 정함, Allow 같은 헤더 유지
 # 3. 요청 필드 오류(422): VALIDATION_ERROR + 필드별 상세 errors
 # 4. 그 밖의 예외: catch_unhandled 미들웨어가 먼저 잡음. 여기 Exception 핸들러는 그 밖에서 난 예외용 보조 → 같은 고정 문구
+#    → catch_unhandled 보다 바깥(용량·횟수 제한·보안 헤더·CORS 미들웨어)에서 난 예외만 여기로 옴
+#    → 이 경로의 500 에는 CORS·보안 헤더가 붙지 않음 (Starlette 가 가장 바깥에서 처리) → 프론트는 message 대신 네트워크 오류로 봄
+#    → Starlette 가 응답 뒤 예외를 다시 던지므로 uvicorn 로그에 같은 스택이 두 번 남을 수 있음
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError):
     return error_response(exc.code, exc.message)

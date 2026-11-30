@@ -154,6 +154,8 @@ API 계약(JSON 형식·등급 구간·EXIF 중립), 접근 키, 파일 형식 �
 | 501 | `NOT_IMPLEMENTED` stage 미구현 |
 | 503 | `MODEL_NOT_READY` Production 모드인데 모델 미로드 |
 
+예외: 허용 안 된 Origin 의 CORS preflight 거부(400 평문)와 `/docs` 로그인 화면(401 HTML)은 이 형식이 아님 (브라우저가 처리하는 응답).
+
 ---
 
 ## Step 5. Hugging Face Spaces 배포 (Week 3~4) — ⚠️ 재검토 필요
