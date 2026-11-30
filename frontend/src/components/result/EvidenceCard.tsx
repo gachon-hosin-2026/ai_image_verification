@@ -26,7 +26,7 @@ const TABS: {
   compare: boolean;
 }[] = [
   { key: "ela", label: "ELA 비교", desc: "압축 잔차 (밝을수록 다시 압축할 때 많이 달라짐 → 편집 의심)", src: "ela_url", stage: "ela", compare: true },
-  { key: "gradcam", label: "Grad-CAM 비교", desc: "AI 모델이 주목한 영역 (빨강일수록 강함)", src: "gradcam_url", stage: "dl", compare: true },
+  { key: "gradcam", label: "Grad-CAM 비교", desc: "AI 모델이 주목한 영역 (빨강일수록 강함) · 가운데 정사각형 영역만 분석 (바깥은 어둡게 표시)", src: "gradcam_url", stage: "dl", compare: true },
   { key: "original", label: "원본", desc: "업로드한 이미지 그대로", src: "original_url", compare: false },
 ];
 

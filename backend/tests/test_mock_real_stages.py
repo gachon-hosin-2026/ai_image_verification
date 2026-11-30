@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from app.pipeline import stage1_metadata
-from app.pipeline.orchestrator import DETAIL_DL_NOT_READY, DISPLAY_MAX_SIDE, STAGE_READY
+from app.pipeline.orchestrator import DETAIL_DL_NOT_READY, DISPLAY_MAX_SIDE
 from app.pipeline.stage2_forensics import (
     DETAIL_ELA_LOCAL,
     DETAIL_ELA_UNAVAILABLE,
@@ -101,11 +101,10 @@ def test_dl_row_not_ready(client, auth):
     assert d["authenticity_score"] == 38  # 점수는 Mock(fixed) 그대로
 
 
-# 4. /health 의 stages = STAGE_READY (네 단계 모두 있음)
+# 4. /health 의 stages: 딥러닝 모델을 안 불러온 Mock 서버(MOCK_STAGE3=false) → dl 만 False, 나머지는 구현 완료
 def test_health_stages(client):
     stages = client.get("/health").json()["stages"]
-    assert stages == STAGE_READY
-    assert set(stages) == {"dl", "fft", "ela", "exif"}
+    assert stages == {"dl": False, "fft": True, "ela": True, "exif": True}
 
 
 # 5. 세로 사진(Orientation 6) → ELA 이미지도 세로 (Stage 0 회전 보정이 이어짐)

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Request, status
@@ -18,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.analyze import router as analyze_router
-from app.core.config import MODELS_DIR, RESULTS_DIR, get_settings
+from app.core.config import MODELS_DIR, RESULTS_DIR, Settings, get_settings
 from app.core.security import (
     ACCESS_KEY_HEADER,
     RateLimiter,
@@ -29,12 +31,30 @@ from app.core.security import (
 )
 from app.db.database import init_db
 from app.pipeline import stage3_model, stage4_ensemble
-from app.pipeline.orchestrator import STAGE_READY, LoadedModels, ensure_sample_artifacts
+from app.pipeline.orchestrator import LoadedModels, ensure_sample_artifacts, stage_ready
 from app.schemas.analysis import HealthResponse
 
 logger = logging.getLogger("uvicorn.error")
 settings = get_settings()
 rate_limiter = RateLimiter(settings.RATE_LIMIT_PER_MIN)
+
+
+# Mock 모드에서 딥러닝 모델(Stage 3) 불러오기 → 세션 또는 None
+# 1. USE_MOCK_PIPELINE=true 이고 MOCK_STAGE3=true 일 때만 models_dir/ONNX_MODEL_FILE 을 불러옴 → 기본(꺼짐)이면 None
+#    (지금 모델은 편향으로 판정이 반대라 기본은 꺼 둠, config.py MOCK_STAGE3 설명)
+# 2. 파일 없음·형식 오류 등 어떤 실패든 경고 로그만 남기고 None → 서버는 정상으로 켜지고 Mock 그대로 동작
+# 3. 메타 분류기(Stage 4)는 Mock 에서 불러오지 않음 / Production 모델 로드는 lifespan 의 다른 갈래에서 그대로
+def _load_mock_stage3(cfg: Settings, models_dir: Path) -> Any:
+    if not (cfg.USE_MOCK_PIPELINE and cfg.MOCK_STAGE3):
+        return None
+    path = models_dir / cfg.ONNX_MODEL_FILE
+    try:
+        session = stage3_model.load_model(path)
+    except Exception as e:  # 파일 없음(FileNotFoundError)·형식 오류(ValueError)·onnxruntime 오류 모두
+        logger.warning("⚠️ Mock 딥러닝 모델 로드 실패 → 딥러닝은 '기능 구현 안됨' 으로 계속: %s", e)
+        return None
+    logger.info("🧠 Mock 모드에서 딥러닝 모델 사용: %s (점수는 계속 Mock)", path.name)
+    return session
 
 
 @asynccontextmanager
@@ -51,7 +71,8 @@ async def lifespan(app: FastAPI):
 
     models = LoadedModels()
     if settings.USE_MOCK_PIPELINE:
-        logger.info("🧪 Mock 모드로 시작합니다. (모델 로드 생략)")
+        logger.info("🧪 Mock 모드로 시작합니다. (MOCK_STAGE3=%s)", settings.MOCK_STAGE3)
+        models.onnx_session = _load_mock_stage3(settings, MODELS_DIR)
     else:
         # 모델은 여기서만 불러옴 (요청마다 불러오기 금지)
         try:
@@ -134,6 +155,7 @@ app.add_middleware(
     allow_credentials="*" not in _origins,  # "*" 일 때는 credentials 를 켤 수 없음
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],  # 다른 주소의 프론트도 429 응답의 "몇 초 뒤 다시" 를 읽을 수 있게
 )
 
 
@@ -153,10 +175,12 @@ app.include_router(analyze_router, dependencies=[Depends(require_access_key)])
 
 # 서버 상태 확인 (/, /health)
 # 1. 상태·모드(mock/production)·버전 + 단계별 준비 여부(stages) → 프론트가 준비 안 된 단계를 "기능 구현 안됨" 으로 표시
+# 2. stages 는 서버 시작 때 실제로 불러온 모델(app.state.models)로 계산 → 딥러닝은 모델이 있을 때만 True
 @app.get("/", response_model=HealthResponse, tags=["health"])
 @app.get("/health", response_model=HealthResponse, tags=["health"])
-async def health() -> HealthResponse:
-    return HealthResponse(status="ok", mode=settings.mode, version=settings.APP_VERSION, stages=dict(STAGE_READY))
+async def health(request: Request) -> HealthResponse:
+    models = getattr(request.app.state, "models", None)
+    return HealthResponse(status="ok", mode=settings.mode, version=settings.APP_VERSION, stages=stage_ready(models))
 
 
 # ── 키로 보호된 /docs (ACCESS_KEY 가 있을 때만 사용) ─────────

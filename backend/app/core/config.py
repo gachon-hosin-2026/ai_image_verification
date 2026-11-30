@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     USE_MOCK_PIPELINE: bool = True
     MOCK_SCORE_MODE: Literal["fixed", "hash"] = "fixed"
 
+    # Mock 모드에서 딥러닝(Stage 3) 진짜로 돌리기
+    # 1. true 이고 models/ 에 ONNX_MODEL_FILE 이 있으면 Mock 결과의 딥러닝 줄·실사 확률·히트맵이 실제 모델 값이 됨 (점수는 계속 Mock)
+    # 2. ⚠️ 기본은 꺼 둠: 지금 모델(PR #18)은 크기·JPEG 압축 편향으로 판정이 반대로 나옴 → 재학습 모델이 오면 .env 에서 켬
+    MOCK_STAGE3: bool = False
+
     # 비어 있으면 backend/app.db (SQLite) 사용
     DATABASE_URL: str = ""
 
