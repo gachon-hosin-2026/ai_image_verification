@@ -2,7 +2,9 @@
 // 1. 기본은 같은 주소로 요청 (예: /api/v1/...). Next 서버가 next.config.ts 의 프록시로 백엔드에 전달함
 //    그래서 공용 서버든 개인 개발 서버든 프론트 코드는 그대로 두면 됨
 // 2. 특별히 다른 주소의 백엔드를 브라우저가 직접 부르게 하려면 .env.local 에 NEXT_PUBLIC_API_BASE=주소 (보통은 쓰지 않음)
-// 3. 서버가 보낸 한국어 오류 메시지(detail)를 그대로 Error 로 던짐. 화면은 그 메시지를 보여주기만 하면 됨
+// 3. 서버가 보낸 한국어 오류 메시지(message → 없으면 detail)를 그대로 Error 로 던짐. 화면은 그 메시지를 보여주기만 하면 됨
+//    → 백엔드 오류 형식이 {error_code, message} 로 바뀌어도, 지금 {detail} 이어도 그대로 동작
+//    → 429(요청 너무 많음)는 Retry-After 헤더로 "N초 후 다시" 안내 (헤더가 없으면 "잠시 후")
 // 4. 저장된 접근 키를 모든 요청에 X-Access-Key 헤더로 붙임. 401 이면 AuthError 로 구분해서 던짐
 import { accessKey } from "./accessKey";
 import type { AnalysisResult, Health, RecompressResult, UserLabel } from "./types";
@@ -30,11 +32,31 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const body = await res.json().catch(() => null);
   if (!res.ok) {
-    const detail = body && typeof body.detail === "string" ? body.detail : `요청 실패 (HTTP ${res.status})`;
-    if (res.status === 401) throw new AuthError(detail);
-    throw new Error(detail);
+    if (res.status === 429) throw new Error(tooManyMessage(res.headers.get("Retry-After")));
+    const message = errorMessage(body) ?? `요청 실패 (HTTP ${res.status})`;
+    if (res.status === 401) throw new AuthError(message);
+    throw new Error(message);
   }
   return body as T;
+}
+
+// 서버 오류 본문에서 보여줄 문구 꺼내기
+// 1. message → detail 순서로 첫 번째 글자 값을 씀 → 새 형식({error_code, message})과 지금 형식({detail}) 둘 다 지원
+// 2. 둘 다 없거나 글자가 아니면 null → 호출한 쪽이 "요청 실패 (HTTP n)" 으로 대신함
+function errorMessage(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const { message, detail } = body as { message?: unknown; detail?: unknown };
+  if (typeof message === "string" && message) return message;
+  if (typeof detail === "string" && detail) return detail;
+  return null;
+}
+
+// 429(요청 너무 많음) 안내 문구
+// 1. Retry-After 가 초 단위 숫자면 "N초 후", 없거나 이상하면 "잠시 후" → 사용자가 언제 다시 할지 알 수 있음
+function tooManyMessage(retryAfter: string | null): string {
+  const seconds = retryAfter ? Number.parseInt(retryAfter, 10) : NaN;
+  const when = Number.isFinite(seconds) && seconds > 0 ? `${seconds}초 후` : "잠시 후";
+  return `요청이 많습니다. ${when} 다시 시도해 주세요.`;
 }
 
 const json = (data: unknown): RequestInit => ({
