@@ -1,4 +1,4 @@
-# Stage 2 — FFT 주파수 + ELA 압축 잔차 분석 코드 (ELA 구현 완료, FFT 는 이슈 #12 에서 채울 부분)
+# Stage 2 — FFT 주파수 + ELA 압축 잔차 분석 코드 (ELA·FFT 구현 완료)
 # 1. 원본 픽셀로 고주파 패턴(FFT)과 재압축 차이(ELA)를 계산함
 # 2. 수치는 Stage 4 점수 계산에, ELA 이미지는 화면 표시에 쓰임
 # 3. ⚠️ 반드시 리사이즈 안 한 원본(original_rgb / raw_bytes)만 사용. 줄이면 흔적이 사라짐
@@ -56,6 +56,25 @@ ELA_LOCAL_CONCENTRATION_MIN = 0.5
 ELA_LOCAL_ACTIVE_MAX = 0.15
 ELA_LOCAL_DELTA = -10
 
+# FFT 설정
+# 1. FFT_CROP_SIZE: 가운데를 최대 1024×1024 정사각형으로 '잘라서' 계산 (리사이즈 금지)
+#    → 1024 보다 작은 이미지는 짧은 변 기준 가운데 정사각형 (원형 평균은 가로·세로 주파수 간격이 같아야 해서)
+# 2. FFT_MIN_SIDE: 짧은 변 < 32px 이면 주파수 정보가 너무 적어 "계산 불가" (중립) → ELA_MIN_SIDE 와 같은 기준
+# 3. FFT_HF_START: 반경 0.7~1.0 (바깥 30%) 을 고주파로 봄
+# 4. FFT_FLAT_EPS: 밝기 차이(최대-최소)가 이보다 작으면 단색으로 보고 "계산 불가" → 계산 오차가 값으로 나오는 것 방지
+FFT_CROP_SIZE = 1024
+FFT_MIN_SIDE = 32
+FFT_HF_START = 0.7
+FFT_FLAT_EPS = 1e-6
+
+# FFT 내역서 판정 기준
+# 1. hf_ratio ≥ 0.03 → -5 (고주파가 생성 이미지처럼 많음 → AI 의심) / 그 외 → 0 (특이점 없음)
+# 2. ⚠️ 0.03·-5 는 임시값. 11/30 실측(실사·AI 각 4장, 실사 캡처 4장)에서 실사가 하나도 걸리지 않는 선으로 정함
+#    → 4장으로 테스트한 결과이므로 추후 변경 가능성 있음
+# 3. 실사 오판 0 을 우선해서 보수적으로 잡음 → 압축된 AI 이미지는 대부분 못 잡음 (1단계 딥러닝이 보완)
+FFT_SUSPECT_HF_MIN = 0.03
+FFT_SUSPECT_DELTA = -5
+
 # 내역서 detail 문구 (Stage 5 "ELA 압축 잔차" 줄에 표시)
 # 1. 형식·판정마다 하나씩. 손실 압축 원본이 아닌 PNG·WEBP 는 해석이 달라 점수는 주지 않고 참고 문구만
 DETAIL_ELA_UNAVAILABLE = "ELA 계산 불가 (중립 처리)"
@@ -63,7 +82,9 @@ DETAIL_ELA_LOSSLESS = "무손실 원본(PNG/WEBP)이라 압축 잔차는 참고�
 DETAIL_ELA_LOSSY_WEBP = "WEBP 압축 원본이라 압축 잔차는 참고용"
 DETAIL_ELA_LOCAL = "일부 영역에 압축 잔차가 몰려 있음 (부분 편집 의심)"
 DETAIL_ELA_UNIFORM = "압축 잔차가 고르게 분포 (특이점 없음)"
-DETAIL_FFT_PENDING = "FFT 분석 구현 전 (중립 처리)"
+DETAIL_FFT_UNAVAILABLE = "FFT 계산 불가 (중립 처리)"
+DETAIL_FFT_SUSPECT = "고주파 성분이 생성 이미지처럼 많음 (AI 의심)"
+DETAIL_FFT_NORMAL = "고주파 분포 특이점 없음"
 
 # 원본 형식 구분 (_source_kind 결과)
 # 1. jpeg 만 감점 판정 / lossless(PNG·WEBP VP8L)·lossy_webp(WEBP VP8) 는 참고 문구 / unknown 은 계산 불가 문구
@@ -110,7 +131,7 @@ class FftOutcome:
     hf_ratio: float = 0.0
     slope: float = 0.0
     delta: int = 0
-    detail: str = DETAIL_FFT_PENDING
+    detail: str = DETAIL_FFT_UNAVAILABLE
 
 
 # ELA 결과 묶음 (_compute_ela → analyze_forensics)
@@ -187,17 +208,90 @@ def _safe_ela(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, ela_out_pat
 
 # ── FFT ─────────────────────────────────────────────────
 
-# FFT 고주파 분석 (⚠️ 임시: 김도현 님(이슈 #12)이 채울 자리)
-# 1. 지금은 계산 없이 중립값(0.0, 0.0, 0점, "구현 전")만 돌려줌 → Stage 4 피처는 0, 내역서 FFT 줄은 0점
-# 2. 구현 계획: 흑백 변환 → 가운데 1024×1024 자르기(리사이즈 금지) → np.fft.fft2 → fftshift(저주파를 가운데로) → 원형 평균 → np.polyfit 기울기
-# 3. 입력: original_rgb = 리사이즈 안 한 (H, W, 3) uint8 RGB, 최대 약 60MP → 읽기만 할 것 (ELA 도 같은 배열을 씀)
-# 4. 돌려줄 것: FftOutcome(hf_ratio=고주파 에너지 비율 0~1, slope=log-log 스펙트럼 기울기, delta=내역서 점수, detail=한국어 한 줄)
-#    → hf_ratio·slope 는 Stage 4 피처 / delta 는 "높을수록 실사" 방향이라 AI 의심이면 음수, 특이점 없으면 0
-#    → NaN·Inf 는 넣지 말 것 (실패하면 그냥 예외를 내도 됨: _safe_fft 가 잡아서 중립값 + 경고 로그)
-# 5. 고칠 곳: 이 함수 본문 + 파일 위쪽에 FFT 상수·DETAIL_FFT_* 문구 추가 + 새 테스트 파일(예: tests/test_stage2_fft.py)
-#    → analyze_forensics·ELA 코드·tests/test_stage2_ela.py 는 건드리지 않아도 됨
+# FFT 고주파 분석 (2단계, 이슈 #12)
+# 1. 흑백(cv2.cvtColor) → 가운데 정사각형 자르기(최대 1024, 리사이즈 없음) → np.fft.fft2 → fftshift(저주파를 가운데로) → 에너지(|F|²)
+# 2. 원형 평균: 중심에서 같은 거리(반올림한 정수 반경)에 있는 에너지를 모음 (정사각형 안에 꽉 차는 원까지)
+# 3. hf_ratio = 바깥 30% 반경의 에너지 합 ÷ 전체 에너지 합 (0번 반경 = 평균 밝기는 제외) → 항상 0~1
+# 4. slope = log(반경) 과 log(반경별 평균 에너지) 의 np.polyfit 1차 기울기 (log-log, 보통 음수)
+# 5. delta·detail 은 _fft_verdict 로 정함 → 고주파가 기준보다 많으면 감점(AI 의심), 아니면 0 (특이점 없음)
+# 6. 입력은 읽기만 함. 짧은 변 < 32 이거나 단색이면 "계산 불가" (중립)
+#    → 그 밖의 실패는 예외 → _safe_fft 가 잡아서 중립 + 경고 로그
 def _compute_fft(original_rgb: np.ndarray) -> FftOutcome:
-    return FftOutcome(hf_ratio=0.0, slope=0.0, delta=0, detail=DETAIL_FFT_PENDING)
+    side = min(original_rgb.shape[0], original_rgb.shape[1], FFT_CROP_SIZE)
+    if side < FFT_MIN_SIDE:
+        return FftOutcome(detail=DETAIL_FFT_UNAVAILABLE)
+
+    gray = _fft_gray(_fft_center_square(original_rgb, side))
+    if np.ptp(gray) < FFT_FLAT_EPS:
+        return FftOutcome(detail=DETAIL_FFT_UNAVAILABLE)
+
+    power = np.abs(np.fft.fftshift(np.fft.fft2(gray))) ** 2
+    ring_sum, ring_count = _fft_rings(power)
+    hf_ratio = _ratio(_fft_hf_ratio(ring_sum))
+    delta, detail = _fft_verdict(hf_ratio)
+    return FftOutcome(
+        hf_ratio=hf_ratio,
+        slope=_finite(_fft_slope(ring_sum, ring_count)),
+        delta=delta,
+        detail=detail,
+    )
+
+
+# FFT 판정 → (fft_delta, fft_detail)
+# 1. 고주파 비율이 FFT_SUSPECT_HF_MIN 이상이면 감점 + AI 의심 문구, 아니면 0 + 특이점 없음
+def _fft_verdict(hf_ratio: float) -> tuple[int, str]:
+    if hf_ratio >= FFT_SUSPECT_HF_MIN:
+        return FFT_SUSPECT_DELTA, DETAIL_FFT_SUSPECT
+    return 0, DETAIL_FFT_NORMAL
+
+
+# 가운데 side×side 정사각형 잘라내기 (픽셀 그대로, 리사이즈 없음)
+def _fft_center_square(arr: np.ndarray, side: int) -> np.ndarray:
+    h, w = arr.shape[:2]
+    top, left = (h - side) // 2, (w - side) // 2
+    return arr[top : top + side, left : left + side]
+
+
+# 흑백(밝기) 배열 (float64)
+# 1. cv2.cvtColor(..., COLOR_RGB2GRAY) → Stage 0 이 주는 (H, W, 3) uint8 RGB 기준
+# 2. 다른 형태가 오면 cv2 가 예외를 냄 → _safe_fft 가 중립 처리
+def _fft_gray(rgb: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2GRAY).astype(np.float64)
+
+
+# 반경(중심에서의 거리)별 에너지 합계와 칸 수
+# 1. 반경은 반올림한 정수, 정사각형 안에 꽉 차는 원(side//2)까지만 씀 → 모서리(대각선 방향)는 방향마다 범위가 달라 제외
+def _fft_rings(power: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    side = power.shape[0]
+    center = side // 2
+    yy, xx = np.indices(power.shape)
+    radius = np.rint(np.hypot(yy - center, xx - center)).astype(np.int64)
+    r_max = side // 2
+    inside = radius <= r_max
+    ring_sum = np.bincount(radius[inside], weights=power[inside], minlength=r_max + 1)
+    ring_count = np.bincount(radius[inside], minlength=r_max + 1)
+    return ring_sum, ring_count
+
+
+# 고주파 에너지 비율 = 바깥 30% 반경의 에너지 합 ÷ 전체 에너지 합
+# 1. 0번 반경(평균 밝기)은 사진 밝기일 뿐이라 제외, 합이 0 이하면 0.0
+def _fft_hf_ratio(ring_sum: np.ndarray) -> float:
+    total = float(ring_sum[1:].sum())
+    if total <= 0:
+        return 0.0
+    start = int(np.ceil(FFT_HF_START * (len(ring_sum) - 1)))
+    return float(ring_sum[start:].sum()) / total
+
+
+# 스펙트럼 기울기 = log(반경) 과 log(반경별 평균 에너지) 의 np.polyfit 1차 기울기 (log-log)
+# 1. 0번 반경(log 0)과 에너지가 0 인 반경은 제외, 쓸 수 있는 점이 3개 미만이면 0.0
+def _fft_slope(ring_sum: np.ndarray, ring_count: np.ndarray) -> float:
+    radius = np.arange(len(ring_sum))
+    mean_power = ring_sum / np.maximum(ring_count, 1)
+    use = (radius >= 1) & (mean_power > 0)
+    if use.sum() < 3:
+        return 0.0
+    return float(np.polyfit(np.log(radius[use]), np.log(mean_power[use]), 1)[0])
 
 
 # ── ELA ─────────────────────────────────────────────────
