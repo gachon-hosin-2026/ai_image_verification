@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -128,29 +128,27 @@ async def catch_unhandled(request: Request, call_next):
 # 너무 큰 업로드를 미리 차단
 # 1. 요청 헤더의 크기(Content-Length)가 20MB+여유분을 넘으면 본문을 받기 전에 413
 # 2. 헤더가 없는 경우는 security.read_upload_limited 에서 한 번 더 막음
+# 3. 미들웨어는 예외 핸들러 바깥이라 raise 대신 error_response 로 바로 응답 → 형식은 다른 오류와 같음
 @app.middleware("http")
 async def reject_oversized_upload(request: Request, call_next):
     cl = request.headers.get("content-length")
     if request.method == "POST" and cl and cl.isdigit():
         if int(cl) > settings.max_upload_bytes + 1024 * 1024:  # multipart 헤더 여유분 1MB
-            return JSONResponse(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                content={"detail": too_large_message(settings.max_upload_bytes)},
-            )
+            return error_response(ErrorCode.FILE_TOO_LARGE, too_large_message(settings.max_upload_bytes))
     return await call_next(request)
 
 
 # 같은 IP 의 분석 요청(POST /api/...) 횟수 제한
-# 1. 1분에 RATE_LIMIT_PER_MIN 번을 넘으면 429 + Retry-After(몇 초 뒤 다시) 응답
+# 1. 1분에 RATE_LIMIT_PER_MIN 번을 넘으면 429 RATE_LIMITED + Retry-After(몇 초 뒤 다시) 헤더
 # 2. 조회(GET)·이미지 보기는 제한하지 않음. 그래서 결과 화면 표시는 영향 없음
 @app.middleware("http")
 async def limit_request_rate(request: Request, call_next):
     if request.method == "POST" and request.url.path.startswith("/api/"):
         wait = rate_limiter.check(client_ip(request))
         if wait:
-            return JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={"detail": f"요청이 너무 많습니다. {wait}초 후에 다시 시도하세요."},
+            return error_response(
+                ErrorCode.RATE_LIMITED,
+                f"요청이 너무 많습니다. {wait}초 후에 다시 시도하세요.",
                 headers={"Retry-After": str(wait)},
             )
     return await call_next(request)
@@ -239,7 +237,7 @@ if _lock_docs:
     @app.get("/openapi.json", include_in_schema=False)
     async def protected_openapi(request: Request):
         if not key_matches(_key_from(request), settings.ACCESS_KEY):
-            return JSONResponse(status_code=401, content={"detail": "접근 키가 필요합니다."})
+            return error_response(ErrorCode.UNAUTHORIZED, "접근 키가 필요합니다.")
         return JSONResponse(app.openapi())
 
     @app.get("/docs", include_in_schema=False)

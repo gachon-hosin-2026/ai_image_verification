@@ -7,7 +7,6 @@ import re
 from enum import Enum
 from typing import Any
 
-from fastapi import status
 from fastapi.responses import JSONResponse
 
 
@@ -34,22 +33,23 @@ class ErrorCode(str, Enum):
 
 # 오류 코드 → HTTP 상태
 # 1. 상태는 이 표에서만 정함 → 같은 코드가 곳곳에서 다른 상태로 나가는 일이 없음 (FILE_TOO_LARGE 는 항상 413)
+# 2. status.HTTP_... 상수 대신 숫자 → Starlette 버전마다 상수 이름이 달라(예: 422·413 이름 변경) 예전 버전에서 import 오류로 서버가 안 켜지는 일 방지
 ERROR_STATUS: dict[ErrorCode, int] = {
-    ErrorCode.INVALID_FILE_TYPE: status.HTTP_400_BAD_REQUEST,
-    ErrorCode.UNSAFE_URL: status.HTTP_400_BAD_REQUEST,
-    ErrorCode.IMAGE_EXTRACT_FAILED: status.HTTP_400_BAD_REQUEST,
-    ErrorCode.UNAUTHORIZED: status.HTTP_401_UNAUTHORIZED,
-    ErrorCode.ANALYSIS_NOT_FOUND: status.HTTP_404_NOT_FOUND,
-    ErrorCode.ORIGINAL_GONE: status.HTTP_410_GONE,
-    ErrorCode.FILE_TOO_LARGE: status.HTTP_413_CONTENT_TOO_LARGE,
-    ErrorCode.VALIDATION_ERROR: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    ErrorCode.RATE_LIMITED: status.HTTP_429_TOO_MANY_REQUESTS,
-    ErrorCode.NOT_IMPLEMENTED: status.HTTP_501_NOT_IMPLEMENTED,
-    ErrorCode.MODEL_NOT_READY: status.HTTP_503_SERVICE_UNAVAILABLE,
-    ErrorCode.INTERNAL_ERROR: status.HTTP_500_INTERNAL_SERVER_ERROR,
-    ErrorCode.NOT_FOUND: status.HTTP_404_NOT_FOUND,
-    ErrorCode.METHOD_NOT_ALLOWED: status.HTTP_405_METHOD_NOT_ALLOWED,
-    ErrorCode.BAD_REQUEST: status.HTTP_400_BAD_REQUEST,
+    ErrorCode.INVALID_FILE_TYPE: 400,
+    ErrorCode.UNSAFE_URL: 400,
+    ErrorCode.IMAGE_EXTRACT_FAILED: 400,
+    ErrorCode.UNAUTHORIZED: 401,
+    ErrorCode.ANALYSIS_NOT_FOUND: 404,
+    ErrorCode.ORIGINAL_GONE: 410,
+    ErrorCode.FILE_TOO_LARGE: 413,
+    ErrorCode.VALIDATION_ERROR: 422,
+    ErrorCode.RATE_LIMITED: 429,
+    ErrorCode.NOT_IMPLEMENTED: 501,
+    ErrorCode.MODEL_NOT_READY: 503,
+    ErrorCode.INTERNAL_ERROR: 500,
+    ErrorCode.NOT_FOUND: 404,
+    ErrorCode.METHOD_NOT_ALLOWED: 405,
+    ErrorCode.BAD_REQUEST: 400,
 }
 
 # 고정 한국어 문구
