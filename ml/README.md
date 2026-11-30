@@ -68,6 +68,41 @@ python scripts/06_export_onnx.py --config configs/exp000_baseline.yaml
 #   → artifacts/exp000_baseline/detector.onnx 를 backend/models/ 에 복사
 ```
 
+## 압축 편향 맞추기 (`--jpeg-match`)
+
+GenImage·DRAGON 같은 공개 데이터셋은 **실사 = 이미 압축된 JPEG(ImageNet), AI = 압축 안 된 PNG** 입니다.
+PNG 로 통일해도 픽셀에 남은 압축 흔적은 그대로라, 모델이 "압축 흔적 = 실사" 를 배웁니다.
+(exp000 에서 AI 이미지를 JPEG 로 압축하면 'AI 놓침' 이 0.19 → 0.48 로 뛴 것이 그 증상)
+
+"Fake or JPEG?" (Grommelt et al., 2024) 방식으로 맞춥니다.
+
+원본 이미지가 없으면 먼저 내려받습니다. **원래 파일 바이트 그대로** 저장해야 실사 JPEG 의 품질을 알아낼 수 있습니다.
+
+```bash
+pip install datasets
+python scripts/00_download_tiny_genimage.py --per-class 1200 --real-per-class 3600 \
+  --generators real sd15 midjourney adm glide vqdm wukong
+python scripts/01_build_manifest.py --real data/raw/real \
+  --ai data/raw/ai/sd15:sd15 --ai data/raw/ai/midjourney:midjourney --ai data/raw/ai/adm:adm \
+  --unseen data/raw/ai/glide:glide --unseen data/raw/ai/vqdm:vqdm --unseen data/raw/ai/wukong:wukong \
+  --out data/manifests/base.csv
+```
+
+```bash
+python scripts/02_normalize.py --manifest data/manifests/base.csv --size 256 --jpeg-match 96 \
+  --out-dir data/processed/normalized_jpeg96 --out-manifest data/manifests/normalized_jpeg96.csv
+python scripts/03_augment.py --manifest data/manifests/normalized_jpeg96.csv \
+  --out-dir data/processed/augmented_jpeg96 --out-manifest data/manifests/augmented_jpeg96.csv
+```
+
+- 실사: 이미 **품질 96** 으로 압축된 JPEG 만 남김 (품질은 파일의 양자화 표로 추정, ImageNet 은 대부분 96)
+- AI: PNG 면 **원래 크기에서 품질 96 으로 압축한 뒤** 자름 (실사와 같은 순서), 이미 JPEG 이면 품질 96 인 것만 남김
+- 실행 끝에 제외된 이유와 세트별 실사/AI 개수가 출력됨 → 한쪽이 너무 줄었는지 확인
+- 실험: `configs/exp003_jpeg96.yaml` (맞춘 데이터로 학습·평가), `configs/exp003b_bias_check.yaml` (기존 데이터로 학습 → 맞춘 데이터로 평가)
+
+설정 파일에 `eval_manifest` 를 넣으면 **학습은 `manifest`, 평가는 `eval_manifest`** 로 합니다.
+세트(A/B/C/D)는 같은 `base.csv` 에서 나온 manifest 끼리는 똑같이 나뉘므로 누수가 생기지 않습니다.
+
 ## 세트 규칙 (데이터 누수 방지)
 
 | 세트 | 비율 | 용도 |

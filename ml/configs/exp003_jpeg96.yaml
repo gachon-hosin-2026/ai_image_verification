@@ -1,0 +1,23 @@
+# 실험 003 — 압축 편향 맞추기 (JPEG 96)
+# exp001 과 다른 점: 데이터만 바꿈. 02_normalize --jpeg-match 96 으로 만든 데이터 사용 (백본·증강은 exp001 과 같음)
+#   - 실사: 이미 품질 96 으로 압축된 JPEG 만 / AI: 원래 크기에서 품질 96 으로 압축
+#   - 근거: "Fake or JPEG?" (Grommelt et al., 2024) — GenImage 는 실사 JPEG / AI PNG 라 모델이 압축 흔적을 학습함
+# 확인할 것: 카톡·JPEG60·재압축 변형에서 'AI 놓침' 이 exp001 보다 줄어드는지, 세트 D AUC 가 오르는지
+name: exp003_jpeg96
+seed: 42
+
+manifest: data/manifests/augmented_jpeg96.csv
+
+backbone_lib: timm
+backbone: convnext_tiny
+
+input_mode: resize
+image_size: 224
+batch_size: 32
+
+train_variants: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+eval_variants: []
+
+head:
+  C: 1.0
+  max_iter: 2000

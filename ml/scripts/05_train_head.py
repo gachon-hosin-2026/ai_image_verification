@@ -2,7 +2,9 @@
 # 1. 세트 A 의 피처로 로지스틱 회귀 헤드를 학습 (백본은 그대로, 몇 초~몇 분)
 # 2. 세트 C(테스트)·D(학습 안 한 생성기)를 변형(원본/카톡/캡처...)별로 평가
 #    D 에는 AI 이미지만 있으므로, 같은 변형의 세트 C 실사와 섞어서 평가함
-# 3. 결과를 experiments/results.csv 에 한 줄씩 추가 → 이 파일을 커밋하면 실험 기록이 남음
+# 3. 설정에 eval_manifest 가 있으면 학습은 manifest, 평가는 eval_manifest 로 함
+#    (예: 압축 편향 데이터로 학습한 모델을 편향 없앤 데이터로 평가 → 모델이 압축 흔적에 기댔는지 확인)
+# 4. 결과를 experiments/results.csv 에 한 줄씩 추가 → 이 파일을 커밋하면 실험 기록이 남음
 #
 # 지표 (기준값 0.5, p_real = 실사 확률)
 # - acc: 정확도 / auc: 기준값과 무관한 판별력 / f1_ai: AI 를 잡아내는 F1
@@ -63,13 +65,14 @@ def main() -> None:
     set_seed(seed)
 
     rows = read_manifest(resolve(cfg["manifest"]))
+    eval_rows = read_manifest(resolve(cfg["eval_manifest"])) if cfg.get("eval_manifest") else rows
     cache = load_feature_cache(feature_cache_path(cfg))
-    missing = [r["path"] for r in rows if r["path"] not in cache]
+    missing = [r["path"] for r in rows + eval_rows if r["path"] not in cache]
     if missing:
         sys.exit(f"피처가 없는 이미지가 {len(missing)}장 있습니다. 04_extract_features.py 를 먼저 실행하세요.")
 
-    def select(split: str, variants: list[str] | None = None, label: int | None = None):
-        sel = [r for r in rows if r["split"] == split
+    def select(split: str, variants: list[str] | None = None, label: int | None = None, src=None):
+        sel = [r for r in (rows if src is None else src) if r["split"] == split
                and (variants is None or r["variant"] in variants)
                and (label is None or int(r["label"]) == label)]
         X = np.stack([cache[r["path"]] for r in sel]) if sel else np.empty((0, 0))
@@ -92,17 +95,17 @@ def main() -> None:
     print(f"학습: 세트 A {len(y_tr)}장 (실사 {(y_tr == LABEL_REAL).sum()}, AI {(y_tr == LABEL_AI).sum()}) · 변형 {train_variants}")
 
     # ── 평가 ──
-    all_variants = sorted({r["variant"] for r in rows}, key=lambda v: (v != "orig", v))
+    all_variants = sorted({r["variant"] for r in eval_rows}, key=lambda v: (v != "orig", v))
     eval_variants = cfg.get("eval_variants") or all_variants
     results = []
     for v in eval_variants:
         # 세트 C: 같은 출처의 테스트
-        X, y = select(SPLIT_TEST, [v])
+        X, y = select(SPLIT_TEST, [v], src=eval_rows)
         if len(y):
             results.append(("C", v, y, clf.predict_proba(X)[:, real_col]))
         # 세트 D: 학습 안 한 생성기 AI + 세트 C 실사
-        X_ai, y_ai = select(SPLIT_UNSEEN, [v], LABEL_AI)
-        X_re, y_re = select(SPLIT_TEST, [v], LABEL_REAL)
+        X_ai, y_ai = select(SPLIT_UNSEEN, [v], LABEL_AI, src=eval_rows)
+        X_re, y_re = select(SPLIT_TEST, [v], LABEL_REAL, src=eval_rows)
         if len(y_ai) and len(y_re):
             X = np.concatenate([X_ai, X_re]); y = np.concatenate([y_ai, y_re])
             results.append(("D", v, y, clf.predict_proba(X)[:, real_col]))
