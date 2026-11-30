@@ -1,0 +1,22 @@
+# 실험 002 — CLIP 백본
+# exp001 과 다른 점: 백본을 ConvNeXt-Tiny(timm) → CLIP ViT-L/14(open_clip, openai) 로 바꿈 (이것 하나만 바꿈)
+# 확인할 것: 세트 D(처음 보는 생성기) AUC 와 실사오탐이 exp001 대비 나아지는지
+name: exp002_clip
+seed: 42
+
+manifest: data/manifests/augmented.csv
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+
+input_mode: resize
+image_size: 224
+batch_size: 64
+
+train_variants: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+eval_variants: []
+
+head:
+  C: 1.0
+  max_iter: 2000
