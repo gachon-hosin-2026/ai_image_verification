@@ -19,6 +19,7 @@ import imagehash
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from app.core.errors import ErrorCode
 from app.core.security import SecurityError, require_allowed_image, too_large_message, validate_public_url
 
 # 경고 로그 (EXIF 회전 실패 등)
@@ -70,12 +71,12 @@ def preprocess_bytes(raw: bytes, source_url: str | None = None) -> PreprocessRes
         img = Image.open(io.BytesIO(raw))
         img.load()
     except Image.DecompressionBombError as e:
-        raise SecurityError("이미지 해상도가 너무 큽니다.") from e
+        raise SecurityError("이미지 해상도가 너무 큽니다.", code=ErrorCode.INVALID_FILE_TYPE) from e
     except (UnidentifiedImageError, OSError, SyntaxError) as e:
-        raise SecurityError("이미지 파일이 손상되었거나 읽을 수 없습니다.") from e
+        raise SecurityError("이미지 파일이 손상되었거나 읽을 수 없습니다.", code=ErrorCode.INVALID_FILE_TYPE) from e
 
     if _PIL_FORMAT_TO_MIME.get(img.format or "") != mime:
-        raise SecurityError("파일 헤더와 실제 이미지 형식이 일치하지 않습니다.")
+        raise SecurityError("파일 헤더와 실제 이미지 형식이 일치하지 않습니다.", code=ErrorCode.INVALID_FILE_TYPE)
 
     exif_bytes = img.info.get("exif")  # 회전 전 원본 EXIF
     img = _apply_exif_rotation(img)    # 같은 이름에 다시 담음 → 회전 전 이미지는 바로 메모리에서 풀림
@@ -168,14 +169,14 @@ def _safe_get(client: httpx.Client, url: str, max_bytes: int) -> tuple[bytes, st
                 url = urljoin(url, resp.headers.get("location", ""))
                 continue
             if resp.status_code >= 400:
-                raise SecurityError(f"URL에서 콘텐츠를 가져오지 못했습니다. (HTTP {resp.status_code})")
+                raise SecurityError(f"URL에서 콘텐츠를 가져오지 못했습니다. (HTTP {resp.status_code})", code=ErrorCode.IMAGE_EXTRACT_FAILED)
             buf = bytearray()
             for chunk in resp.iter_bytes():
                 buf.extend(chunk)
                 if len(buf) > max_bytes:
-                    raise SecurityError(too_large_message(max_bytes), status_code=413)
+                    raise SecurityError(too_large_message(max_bytes), code=ErrorCode.FILE_TOO_LARGE)
             return bytes(buf), resp.headers.get("content-type", "").lower(), str(resp.url)
-    raise SecurityError("리다이렉트 횟수가 너무 많습니다.")
+    raise SecurityError("리다이렉트 횟수가 너무 많습니다.", code=ErrorCode.IMAGE_EXTRACT_FAILED)
 
 
 # 뉴스/커뮤니티 URL 또는 이미지 직링크에서 이미지 가져오기
@@ -191,15 +192,15 @@ def fetch_image_from_url(url: str, max_bytes: int, timeout: float) -> tuple[byte
                 parser = _ImageMetaParser()
                 parser.feed(body.decode("utf-8", errors="ignore"))
                 if not parser.best:
-                    raise SecurityError("페이지에서 분석할 이미지를 찾지 못했습니다.")
+                    raise SecurityError("페이지에서 분석할 이미지를 찾지 못했습니다.", code=ErrorCode.IMAGE_EXTRACT_FAILED)
                 img_url = urljoin(final_url, parser.best)
                 body, _, final_url = _safe_get(client, img_url, max_bytes)
             elif len(body) > max_bytes:
-                raise SecurityError(too_large_message(max_bytes), status_code=413)
+                raise SecurityError(too_large_message(max_bytes), code=ErrorCode.FILE_TOO_LARGE)
     except httpx.TimeoutException as e:
-        raise SecurityError("URL 응답 시간이 초과되었습니다.") from e
+        raise SecurityError("URL 응답 시간이 초과되었습니다.", code=ErrorCode.IMAGE_EXTRACT_FAILED) from e
     except httpx.HTTPError as e:
-        raise SecurityError("URL에 연결하지 못했습니다.") from e
+        raise SecurityError("URL에 연결하지 못했습니다.", code=ErrorCode.IMAGE_EXTRACT_FAILED) from e
 
     require_allowed_image(body)
     return body, final_url

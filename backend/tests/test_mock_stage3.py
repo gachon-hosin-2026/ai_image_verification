@@ -184,8 +184,9 @@ def test_run_mock_model_error(tmp_path, monkeypatch, caplog):
 
 # 9. 서버가 모델을 불러온 상태 → /health dl True, 분석 응답의 딥러닝 줄이 실제 모델 결과
 #    (conftest 의 client 는 MOCK_STAGE3=false 로 켜졌으므로, 이 테스트 동안만 app.state.models 를 바꿔 넣음)
-def test_api_with_model(client, auth, session, monkeypatch, tmp_path):
-    monkeypatch.setattr(client.app.state, "models", LoadedModels(onnx_session=session))
+#    → conftest 의 app_models 로 넣고 끝나면 원래 값으로 되돌림 (pytest 9.2.0 에서는 monkeypatch 가 되돌릴 때 State 의 값을 지움 (9.1.1 이하는 정상 복원))
+def test_api_with_model(client, auth, session, app_models, tmp_path):
+    app_models(LoadedModels(onnx_session=session))
     assert client.get("/health").json()["stages"]["dl"] is True
 
     raw = _jpeg(4)

@@ -12,21 +12,21 @@ import time
 from collections import defaultdict, deque
 from urllib.parse import urlsplit
 
-from fastapi import Depends, HTTPException, Request, UploadFile, status
+from fastapi import Depends, Request, UploadFile
 from fastapi.security import APIKeyHeader
 
 from app.core.config import get_settings
+from app.core.errors import AppError, ErrorCode
 
 ALLOWED_MIME = ("image/jpeg", "image/png", "image/webp")
 ALLOWED_PORTS = {80, 443}  # 일반 웹 포트만 허용
 
 
-# 사용자에게 그대로 보여줄 한국어 메시지를 담는 오류
-class SecurityError(ValueError):
-    def __init__(self, message: str, status_code: int = status.HTTP_400_BAD_REQUEST):
-        super().__init__(message)
-        self.message = message
-        self.status_code = status_code
+# 보안·입력 검사에서 나는 오류 (사용자에게 그대로 보여줄 한국어 메시지)
+# 1. AppError 를 물려받음 → SecurityError(문구, code=ErrorCode.XXX) 처럼 code 가 필수, 상태는 코드 표에서 정해짐
+# 2. ValueError 도 같이 물려받음 → 예전처럼 except ValueError 로 잡던 곳도 그대로 동작
+class SecurityError(AppError, ValueError):
+    pass
 
 
 # 파일 앞부분(Magic Bytes)으로 이미지 형식 판별
@@ -46,7 +46,9 @@ def detect_image_mime(data: bytes) -> str | None:
 def require_allowed_image(data: bytes) -> str:
     mime = detect_image_mime(data)
     if mime not in ALLOWED_MIME:
-        raise SecurityError("지원하지 않는 파일 형식입니다. JPEG, PNG, WEBP 이미지만 업로드할 수 있습니다.")
+        raise SecurityError(
+            "지원하지 않는 파일 형식입니다. JPEG, PNG, WEBP 이미지만 업로드할 수 있습니다.", code=ErrorCode.INVALID_FILE_TYPE
+        )
     return mime
 
 
@@ -55,18 +57,18 @@ def too_large_message(max_bytes: int) -> str:
 
 
 # 업로드 파일을 1MB 씩 읽으며 용량 확인
-# 1. 누적 크기가 max_bytes 를 넘는 순간 413 오류
-# 2. 빈 파일이면 400 오류
+# 1. 누적 크기가 max_bytes 를 넘는 순간 413 FILE_TOO_LARGE
+# 2. 빈 파일이면 400 INVALID_FILE_TYPE
 async def read_upload_limited(file: UploadFile, max_bytes: int) -> bytes:
     chunks: list[bytes] = []
     total = 0
     while chunk := await file.read(1024 * 1024):
         total += len(chunk)
         if total > max_bytes:
-            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, too_large_message(max_bytes))
+            raise SecurityError(too_large_message(max_bytes), code=ErrorCode.FILE_TOO_LARGE)
         chunks.append(chunk)
     if total == 0:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "빈 파일입니다.")
+        raise SecurityError("빈 파일입니다.", code=ErrorCode.INVALID_FILE_TYPE)
     return b"".join(chunks)
 
 
@@ -82,43 +84,44 @@ def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 # URL 이 안전한 외부 주소인지 검사
 # 1. http/https, 포트 80/443, 아이디·비밀번호 없는 URL 만 통과
 # 2. 도메인을 IP 로 바꿔서 하나라도 내부 IP 면 거부
-# 3. 한계: 검사 후 DNS 응답이 바뀌는 공격(DNS 리바인딩)은 완벽히 못 막음. 그래서 리다이렉트마다 다시 검사함
+# 3. 형식·스킴·호스트·인증 정보·포트·내부 IP → UNSAFE_URL / 도메인을 못 찾음 → IMAGE_EXTRACT_FAILED (주소는 안전하지만 못 가져온 경우)
+# 4. 한계: 검사 후 DNS 응답이 바뀌는 공격(DNS 리바인딩)은 완벽히 못 막음. 그래서 리다이렉트마다 다시 검사함
 def validate_public_url(url: str) -> str:
     try:
         parts = urlsplit(url)
     except ValueError as e:
-        raise SecurityError("올바르지 않은 URL 형식입니다.") from e
+        raise SecurityError("올바르지 않은 URL 형식입니다.", code=ErrorCode.UNSAFE_URL) from e
 
     if parts.scheme not in ("http", "https"):
-        raise SecurityError("http 또는 https URL만 분석할 수 있습니다.")
+        raise SecurityError("http 또는 https URL만 분석할 수 있습니다.", code=ErrorCode.UNSAFE_URL)
     host = parts.hostname
     if not host:
-        raise SecurityError("URL에 호스트가 없습니다.")
+        raise SecurityError("URL에 호스트가 없습니다.", code=ErrorCode.UNSAFE_URL)
     if parts.username or parts.password:
-        raise SecurityError("인증 정보가 포함된 URL은 허용되지 않습니다.")
+        raise SecurityError("인증 정보가 포함된 URL은 허용되지 않습니다.", code=ErrorCode.UNSAFE_URL)
     try:
         port = parts.port or (443 if parts.scheme == "https" else 80)
     except ValueError as e:
-        raise SecurityError("올바르지 않은 포트 번호입니다.") from e
+        raise SecurityError("올바르지 않은 포트 번호입니다.", code=ErrorCode.UNSAFE_URL) from e
     if port not in ALLOWED_PORTS:
-        raise SecurityError("표준 포트(80, 443)의 URL만 허용됩니다.")
+        raise SecurityError("표준 포트(80, 443)의 URL만 허용됩니다.", code=ErrorCode.UNSAFE_URL)
 
     try:
         infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as e:
-        raise SecurityError("URL의 도메인을 찾을 수 없습니다.") from e
+        raise SecurityError("URL의 도메인을 찾을 수 없습니다.", code=ErrorCode.IMAGE_EXTRACT_FAILED) from e
 
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if not _is_public_ip(ip):
-            raise SecurityError("내부망·사설 IP를 가리키는 URL은 보안상 허용되지 않습니다.")
+            raise SecurityError("내부망·사설 IP를 가리키는 URL은 보안상 허용되지 않습니다.", code=ErrorCode.UNSAFE_URL)
     return url
 
 
 # ── 접근 키 ──────────────────────────────────────────────────
 # 팀원만 분석 API 를 쓰게 하는 간단한 비밀번호
 # 1. .env 의 ACCESS_KEY 가 비어 있으면 검사 안 함 (로컬 개발용)
-# 2. 값이 있으면 요청 헤더 X-Access-Key 가 같아야 통과. 틀리면 401
+# 2. 값이 있으면 요청 헤더 X-Access-Key 가 같아야 통과. 틀리면 401 UNAUTHORIZED
 # 3. compare_digest 로 비교해서 글자를 하나씩 맞혀보는 공격(타이밍 공격)을 막음
 
 ACCESS_KEY_HEADER = "X-Access-Key"
@@ -134,9 +137,9 @@ def key_matches(given: str | None, expected: str) -> bool:
 def require_access_key(given: str | None = Depends(_api_key_header)) -> None:
     expected = get_settings().ACCESS_KEY
     if expected and not key_matches(given, expected):
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
+        raise AppError(
             "접근 키가 없거나 올바르지 않습니다. 팀에서 받은 접근 키를 입력하세요.",
+            code=ErrorCode.UNAUTHORIZED,
         )
 
 

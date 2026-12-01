@@ -7,12 +7,13 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, File, Form, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 
 from app.core.config import BASE_DIR, RESULTS_DIR, Settings, get_settings
-from app.core.security import SecurityError, read_upload_limited
+from app.core.errors import AppError, ErrorCode
+from app.core.security import read_upload_limited
 from app.db.database import SessionLocal
 from app.db.models import Analysis, Feedback
 from app.pipeline.orchestrator import LoadedModels, PipelineUnavailableError, pipeline_signature, run_pipeline
@@ -101,17 +102,16 @@ def _analyze_sync(
         return result
 
 
-# 스레드풀 실행 + 오류를 한국어 HTTP 응답으로 바꿈
-# 1. 보안 오류 → 400/413 / 모델 없음 → 503 / Stage 미구현 → 501
+# 스레드풀 실행 + 파이프라인 오류를 AppError 로 바꿈
+# 1. 모델 없음 → 503 MODEL_NOT_READY / Stage 미구현 → 501 NOT_IMPLEMENTED (문구는 예전 그대로)
+# 2. SecurityError·AppError 는 그대로 위로 보냄 → main.py 전역 핸들러가 {"error_code", "message"} 로 응답
 async def _run(func, *args, **kwargs):
     try:
         return await run_in_threadpool(func, *args, **kwargs)
-    except SecurityError as e:
-        raise HTTPException(e.status_code, e.message) from e
     except PipelineUnavailableError as e:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(e)) from e
+        raise AppError(str(e), code=ErrorCode.MODEL_NOT_READY) from e
     except NotImplementedError as e:
-        raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, f"{e} (개발 중에는 USE_MOCK_PIPELINE=true 로 실행하세요)") from e
+        raise AppError(f"{e} (개발 중에는 USE_MOCK_PIPELINE=true 로 실행하세요)", code=ErrorCode.NOT_IMPLEMENTED) from e
 
 
 def _models(request: Request) -> LoadedModels:
@@ -152,7 +152,7 @@ def _recompress_sync(analysis_id: str, settings: Settings, models: LoadedModels)
     with SessionLocal() as db:
         row = db.get(Analysis, analysis_id)
         if row is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "해당 analysis_id 의 분석 기록을 찾을 수 없습니다.")
+            raise AppError("해당 analysis_id 의 분석 기록을 찾을 수 없습니다.", code=ErrorCode.ANALYSIS_NOT_FOUND)
         original = AnalysisResponse.model_validate(row.result_json).model_copy(update={"cached": False})
         orig_path = Path(row.original_path)
         parent_consent = row.train_consent
@@ -160,7 +160,7 @@ def _recompress_sync(analysis_id: str, settings: Settings, models: LoadedModels)
     if not orig_path.is_absolute():
         orig_path = BASE_DIR / orig_path
     if not orig_path.exists():
-        raise HTTPException(status.HTTP_410_GONE, "원본 이미지 파일이 삭제되어 재압축 테스트를 할 수 없습니다.")
+        raise AppError("원본 이미지 파일이 삭제되어 재압축 테스트를 할 수 없습니다.", code=ErrorCode.ORIGINAL_GONE)
 
     recompressed_bytes = simulate_sns_recompression(orig_path.read_bytes(), scale=0.5, quality=75)
     recompressed = _analyze_sync(
@@ -186,7 +186,7 @@ async def recompress_test(request: Request, body: RecompressTestRequest):
 def _feedback_sync(body: FeedbackRequest) -> FeedbackResponse:
     with SessionLocal() as db:
         if db.get(Analysis, body.analysis_id) is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "해당 analysis_id 의 분석 기록을 찾을 수 없습니다.")
+            raise AppError("해당 analysis_id 의 분석 기록을 찾을 수 없습니다.", code=ErrorCode.ANALYSIS_NOT_FOUND)
         fb = Feedback(analysis_id=body.analysis_id, user_label=body.user_label.value, comment=body.comment)
         db.add(fb)
         db.commit()

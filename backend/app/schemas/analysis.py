@@ -91,6 +91,16 @@ class FeedbackResponse(BaseModel):
     status: str
 
 
+# 오류 응답 (팀 가이드 3.4) — 모든 4xx·5xx JSON 이 이 형식
+# 1. error_code: 프로그램이 구분하는 영어 코드 (core/errors.py 의 ErrorCode) / message: 화면에 보여줄 한국어
+# 2. errors: 422 일 때만 들어가는 필드별 상세 → 다른 오류에는 키 자체가 없음
+# 3. Swagger 문서 표시용. 실제 JSON 은 core/errors.py 의 error_response 가 만듦
+class ErrorResponse(BaseModel):
+    error_code: str
+    message: str
+    errors: list[dict] | None = None
+
+
 # ── 요청 ──
 class AnalyzeUrlRequest(BaseModel):
     url: HttpUrl

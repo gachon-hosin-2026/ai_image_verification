@@ -138,8 +138,23 @@ API 계약(JSON 형식·등급 구간·EXIF 중립), 접근 키, 파일 형식 �
 | POST | `/api/v1/analyze/recompress-test` | `{"analysis_id": "..."}` — 50% 축소 + JPEG 75 재압축 후 비교 |
 | POST | `/api/v1/feedback` | `{"analysis_id","user_label":"REAL"\|"AI"\|"CORRECT","comment"}` → 201 |
 
-오류 코드: `400` 형식/URL 거부, `401` 접근 키 없음·틀림, `413` 20MB 초과, `429` 요청 너무 많음, `404` 없는 analysis_id, `422` 요청 필드 오류,
-`501` stage 미구현, `503` Production 모드인데 모델 미로드.
+오류 응답은 모두 `{"error_code": "...", "message": "한국어 설명"}` 형식 (422 만 필드별 상세 `errors` 추가, 429 는 `Retry-After` 헤더). 코드 목록은 [app/core/errors.py](app/core/errors.py).
+
+| 상태 | error_code |
+|---|---|
+| 400 | `INVALID_FILE_TYPE` 이미지 아님·손상·빈 파일·해상도 초과 / `UNSAFE_URL` 내부 IP·포트·인증 정보 / `IMAGE_EXTRACT_FAILED` URL 연결·시간 초과·이미지 못 찾음 / `BAD_REQUEST` 본문 파싱 실패 |
+| 401 | `UNAUTHORIZED` 접근 키 없음·틀림 |
+| 404 | `ANALYSIS_NOT_FOUND` 없는 analysis_id / `NOT_FOUND` 없는 주소 |
+| 405 | `METHOD_NOT_ALLOWED` |
+| 410 | `ORIGINAL_GONE` 원본 파일 삭제됨 (재압축 테스트) |
+| 413 | `FILE_TOO_LARGE` 20MB 초과 (업로드·URL) |
+| 422 | `VALIDATION_ERROR` 요청 필드 오류 |
+| 429 | `RATE_LIMITED` 요청 너무 많음 |
+| 500 | `INTERNAL_ERROR` 서버 내부 오류 (상세 내용은 서버 로그에만) |
+| 501 | `NOT_IMPLEMENTED` stage 미구현 |
+| 503 | `MODEL_NOT_READY` Production 모드인데 모델 미로드 |
+
+예외: 허용 안 된 Origin 의 CORS preflight 거부(400 평문)와 `/docs` 로그인 화면(401 HTML)은 이 형식이 아님 (브라우저가 처리하는 응답).
 
 ---
 
