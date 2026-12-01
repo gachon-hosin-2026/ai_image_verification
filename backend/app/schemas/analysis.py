@@ -52,6 +52,10 @@ class VisualArtifacts(BaseModel):
     original_url: str
     gradcam_url: str
     ela_url: str
+    # ghost_url: ELA 의심 영역 지도 이미지 (화면 표시 전용, 이슈 #31)
+    # 1. JPEG 원본이고 계산·저장에 성공했을 때만 주소, 아니면 None (PNG·WEBP·작은 사진·실패)
+    # 2. 기본값이 있는 추가 필드 → 이 필드가 없는 예전 캐시 결과·예전 프론트도 그대로 동작
+    ghost_url: str | None = None
 
 
 class AnalysisResponse(BaseModel):

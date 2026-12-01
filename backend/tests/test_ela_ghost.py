@@ -145,3 +145,111 @@ def test_blend_keeps_unmarked_pixels():
 def test_blend_shape_mismatch_raises():
     with pytest.raises(ValueError):
         blend_overlay(np.zeros((32, 32, 3), np.uint8), np.zeros((16, 32), np.uint8))
+
+
+# ── Stage 2 연결 (analyze_forensics 의 ghost_out_path) ─────────────────
+
+from dataclasses import astuple  # noqa: E402
+
+from app.pipeline import stage2_forensics as s2  # noqa: E402
+from app.pipeline.stage0_preprocess import preprocess_bytes  # noqa: E402
+
+TAG_ORIENTATION = 0x0112
+
+
+# 편집 사진(q70 조각 + q92 저장)의 JPEG 바이트 (방향 태그 선택)
+# 1. 픽셀은 "파일에 저장된 방향" 그대로 → orientation=6 이면 화면에서는 시계 방향 90도로 돌아 보임
+def _spliced_jpeg(orientation: int | None = None) -> tuple[bytes, np.ndarray]:
+    img = _texture(256, 384, 20)
+    low = _roundtrip(img, 70)
+    edited = img.copy()
+    edited[64:160, 32:128] = low[64:160, 32:128]
+    mask = np.zeros(img.shape[:2], dtype=bool)
+    mask[64:160, 32:128] = True
+    exif = Image.Exif()
+    if orientation is not None:
+        exif[TAG_ORIENTATION] = orientation
+    buf = io.BytesIO()
+    Image.fromarray(edited).save(buf, format="JPEG", quality=92, exif=exif.tobytes())
+    return buf.getvalue(), mask
+
+
+# 저장된 ghost 이미지 → RGB 배열
+def _read_rgb(path) -> np.ndarray:
+    with Image.open(path) as img:
+        return np.array(img.convert("RGB"))
+
+
+# 빨강이 얼마나 더해졌는지 (R − G 평균) → 칠한 곳이 칠하지 않은 곳보다 커야 함
+def _redness(arr: np.ndarray, mask: np.ndarray) -> float:
+    return float(arr[mask][:, 0].astype(int).mean() - arr[mask][:, 1].astype(int).mean())
+
+
+# ELA·FFT 수치·판정 칸만 모은 튜플 (경로 칸 제외) → ghost 유무와 상관없이 같아야 함
+def _numbers(r: s2.ForensicsResult) -> tuple:
+    return (r.fft_hf_ratio, r.fft_slope, r.ela_mean, r.ela_std, r.ela_top5_concentration,
+            r.fft_delta, r.fft_detail, r.ela_delta, r.ela_detail, r.ela_active_area_ratio)
+
+
+# 9. JPEG → ghost 이미지 저장(원본과 같은 크기) + ELA·FFT 수치는 ghost 없이 부른 것과 완전히 같음
+def test_stage2_saves_ghost_and_keeps_numbers(tmp_path):
+    raw, mask = _spliced_jpeg()
+    pre = preprocess_bytes(raw)
+    without = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
+    with_ghost = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "b_ghost.jpg")
+    assert _numbers(with_ghost) == _numbers(without)
+    assert with_ghost.ghost_image_path == tmp_path / "b_ghost.jpg"
+    shown = _read_rgb(tmp_path / "b_ghost.jpg")
+    assert shown.shape == pre.original_rgb.shape
+    assert _redness(shown, mask) > _redness(shown, ~mask) + 20  # 붙인 곳이 칠해짐
+
+
+# 10. 세로 사진(Orientation 6): ghost 이미지가 화면 방향(original_rgb)과 같은 크기, 칠한 위치도 화면 방향으로 돌아감
+def test_stage2_ghost_follows_orientation(tmp_path):
+    raw, mask = _spliced_jpeg(orientation=6)
+    pre = preprocess_bytes(raw)
+    assert pre.original_rgb.shape[:2] == (384, 256)  # Stage 0 이 세로로 돌림
+    r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    shown = _read_rgb(r.ghost_image_path)
+    assert shown.shape == pre.original_rgb.shape
+    shown_mask = np.rot90(mask, k=-1)  # 방향 6 = 시계 방향 90도 (stage2 _TO_DISPLAY[6])
+    assert _redness(shown, shown_mask) > _redness(shown, ~shown_mask) + 20
+
+
+# 11. JPEG 이 아닌 원본(PNG·무손실 WEBP·손실 WEBP) → ghost 계산 안 함, 파일도 없음
+@pytest.mark.parametrize("fmt,kwargs,mime", [
+    ("PNG", {}, "image/png"),
+    ("WEBP", {"lossless": True}, "image/webp"),
+    ("WEBP", {"quality": 90}, "image/webp"),
+])
+def test_stage2_non_jpeg_no_ghost(tmp_path, fmt, kwargs, mime):
+    arr = _texture(256, 256, 21)
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, format=fmt, **kwargs)
+    r = s2.analyze_forensics(arr, buf.getvalue(), mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    assert r.ghost_image_path is None
+    assert not (tmp_path / "ghost.jpg").exists()
+
+
+# 12. ghost 계산·저장이 예외를 내도 analyze_forensics 는 예외 없음 + 수치 그대로 + 이미지 없음
+@pytest.mark.parametrize("target", ["ghost_map", "blend_overlay"])
+def test_stage2_ghost_failure_is_isolated(tmp_path, monkeypatch, target):
+    raw, _ = _spliced_jpeg()
+    pre = preprocess_bytes(raw)
+    normal = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("일부러 낸 오류")
+
+    monkeypatch.setattr(s2.ela_ghost, target, boom)
+    r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
+    assert _numbers(r) == _numbers(normal)
+    assert r.ghost_image_path is None
+    assert not (tmp_path / "ghost.jpg").exists()
+
+
+# 13. 이상한 입력(작은 사진·잘못된 배열)도 예외 없이 None
+@pytest.mark.parametrize("arr", [np.zeros((40, 40, 3), np.uint8), np.zeros((128, 128), np.uint8), np.zeros((0, 0, 3), np.uint8)])
+def test_stage2_odd_inputs_no_ghost(tmp_path, arr):
+    r = s2.analyze_forensics(arr, b"\xff\xd8\xff", "image/jpeg", tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    assert r.ghost_image_path is None
