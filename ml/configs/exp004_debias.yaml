@@ -5,10 +5,11 @@
 #    (exp003_jpeg96 은 JPEG 품질을 96 으로 고정해서 맞추는 방식, 이 실험은 크기·품질을 둘 다 무작위로 섞는 방식)
 # 3. 데이터 만들기: scripts/00_prepare_debias.py (synthbuster → raise → tiny → build)
 # 4. 서버 추론 규칙: 짧은 변 288 로 축소 → 가운데 256 → 224 (backend stage3_model.prepare_input 과 같아야 함)
+# 5. manifest: exp005 와 같은 목록에서 폰 사진(source=phone)만 뺀 것 (augmented_nophone.csv) → 피처 캐시를 exp005 와 같이 씀
 name: exp004_debias
 seed: 42
 
-manifest: data/manifests/augmented.csv
+manifest: data/manifests/augmented_nophone.csv
 
 backbone_lib: open_clip
 backbone: ViT-L-14

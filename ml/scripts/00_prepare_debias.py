@@ -46,8 +46,6 @@ import sys
 import time
 import zipfile
 from collections import Counter, defaultdict
-
-ML_DIR = Path(__file__).resolve().parents[1]
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -64,6 +62,7 @@ EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".he
 RAISE_ID = re.compile(r"r[0-9a-f]{8}t", re.I)
 SB_URL = "https://zenodo.org/records/10066460/files/synthbuster.zip?download=1"
 TINY_REPO = "TheKernel01/Tiny-GenImage"
+ML_DIR = Path(__file__).resolve().parents[1]  # ml/ 폴더
 
 
 def norm(s: str) -> str:
