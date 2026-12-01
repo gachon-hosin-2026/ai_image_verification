@@ -62,8 +62,8 @@ def png_bytes():
 # 테스트 동안만 app.state.models 를 바꿔 넣는 장치 (끝나면 원래 값으로 되돌림)
 # 1. app_models(LoadedModels(...)) 처럼 넣을 값을 넘김 → 테스트가 끝나면 원래 값 복원, 원래 없었으면 지움
 #    → 세션 client 의 lifespan 이 먼저 돌았는지와 상관없이 같은 상태에서 시작하고, 다음 테스트에 영향을 남기지 않음
-# 2. monkeypatch.setattr 을 쓰지 않는 이유: Starlette State 는 값을 __dict__ 가 아닌 _state 에 저장해서
-#    monkeypatch 가 되돌릴 때 원래 값을 복원하지 않고 지워버림 → 뒤에 오는 API 테스트가 models 없이 실패했음
+# 2. monkeypatch.setattr 을 쓰지 않는 이유: pytest 9.2.0 에서는 monkeypatch 가 되돌릴 때 State 의 값을 지움 (9.1.1 이하는 정상 복원)
+#    → Starlette State 는 값을 __dict__ 가 아닌 _state 에 저장해서 생기는 문제 → 뒤에 오는 API 테스트가 models 없이 실패했음
 @pytest.fixture
 def app_models():
     state = app.state
