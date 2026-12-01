@@ -1,0 +1,32 @@
+# 실험 000 — 기준선 (Baseline)
+# 사전학습 백본 + 헤드만 학습, 증강 없이 원본으로만 학습
+# 새 실험은 이 파일을 복사해서 expNNN_이름.yaml 로 만들고, 한 번에 하나만 바꾸기
+name: exp000_rerun
+seed: 42
+
+# 데이터 (03_augment 결과)
+manifest: data/manifests/augmented.csv
+
+# 백본
+backbone_lib: timm            # timm / open_clip
+backbone: convnext_tiny       # open_clip 예: backbone: ViT-B-32, pretrained: openai
+# pretrained: openai          # open_clip 일 때만
+
+# 입력
+input_mode: resize            # resize(backend 와 동일) / center_crop(리사이즈 없이 가운데 자르기)
+image_size: 224
+batch_size: 32
+# device: cpu                 # 비우면 GPU 있으면 GPU, 없으면 CPU
+
+# 학습에 쓸 변형 (03_augment 의 이름)
+#   기준선: [orig]
+#   증강 실험: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+train_variants: [orig]
+
+# 평가할 변형 (비우면 manifest 에 있는 변형 전부)
+eval_variants: []
+
+# 헤드 (로지스틱 회귀)
+head:
+  C: 1.0
+  max_iter: 2000
