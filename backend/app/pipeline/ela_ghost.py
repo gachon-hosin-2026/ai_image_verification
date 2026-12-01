@@ -1,0 +1,166 @@
+# ELA 의심 영역 지도 (JPEG ghost) 계산 코드 (이슈 #31)
+# 1. 사진을 여러 품질(60~95)로 다시 저장해 16×16 블록마다 차이를 재고, "어떤 품질에서만 유독 차이가 작아지는 블록" 을 찾음
+#    → 다른 품질로 저장됐던 조각을 붙인 곳이 그 품질에서 차이가 작아짐 (편집 위치 표시)
+# 2. ⚠️ 화면 표시(설명) 전용. 점수·판정·Stage 4 피처에는 쓰지 않음 (사진 단위 판정 성능은 아직 검증 안 됨)
+# 3. 입력은 "파일에 저장된 방향" RGB (ELA 와 같은 방식으로 되돌린 것) → JPEG 8×8 블록 격자와 맞아야 흔적이 보임
+# 4. 품질별 전체 해상도 배열은 바로 버리고 블록 평균만 남김 → 12MP 에서 블록 배열 전체 약 1.5MB
+# 5. stage2_forensics 를 import 하지 않음 → 순환 import 없음 (stage2 가 이 파일을 부르기만 함)
+from __future__ import annotations
+
+import io
+
+import cv2
+import numpy as np
+from PIL import Image
+
+# 다시 저장할 품질 목록
+# 1. 60~95, 5 간격 8개 → 품질마다 JPEG 저장·읽기 1번씩이라 시간이 개수에 비례
+# 2. 바꾸면 점수 분포(z)가 달라짐 → GHOST_Z_* 표시 기준을 다시 확인할 것
+GHOST_QUALITIES = (60, 65, 70, 75, 80, 85, 90, 95)
+
+# 블록·크기 설정
+# 1. GHOST_BLOCK: 16×16 블록 평균으로 차이를 잼 → JPEG 8×8 격자 2칸 단위라 격자와 어긋나지 않음
+# 2. GHOST_MIN_SIDE: 짧은 변 < 64 면 블록이 4줄도 안 돼 중앙값·MAD 가 의미 없음 → None (계산 안 함)
+# 3. GHOST_MAX_SIDE: 긴 변 > 65500 이면 Pillow JPEG 저장 한계 → None (ELA_MAX_SIDE 와 같은 기준)
+GHOST_BLOCK = 16
+GHOST_MIN_SIDE = 64
+GHOST_MAX_SIDE = 65500
+
+# 평평한 블록·단색 판정
+# 1. GHOST_FLAT_MSE: 블록의 품질 8개 평균 차이(픽셀당 제곱 오차)가 이보다 작으면 평평한 블록 → 0점
+#    → 하늘·벽처럼 거의 안 변하는 블록은 작은 잡음끼리 나눠서 값이 튀므로 제외
+# 2. GHOST_FLAT_PTP: 밝기 최대-최소가 이보다 작으면 단색 사진 → None
+GHOST_FLAT_MSE = 0.5
+GHOST_FLAT_PTP = 1
+
+# 의심 점수 정규화
+# 1. 블록별로 품질 8개 차이의 평균으로 나눔 (N = d / mean_q d) → 질감이 많은 블록·적은 블록을 같은 눈금으로 비교
+#    (저장소 밖 측정: 평균 나누기 픽셀 AUC 0.80~0.83 / 최소~최대 0.63~0.68)
+# 2. 품질마다 블록들의 중앙값·MAD(중앙값 절대 편차)로 z = (중앙값 − N) / (1.4826·MAD) → 다른 블록보다 유독 작으면 양수
+# 3. 블록 점수 = 품질들 중 가장 큰 z, 0 ~ GHOST_Z_MAX 로 자름 → NaN·Inf 없음
+GHOST_MAD_SCALE = 1.4826
+GHOST_EPS = 1e-6
+GHOST_Z_MAX = 10.0
+
+# 화면 표시 기준
+# 1. z < 4 는 투명(원본 그대로), 4~8 사이는 점점 진하게, 8 이상은 가장 진하게 (불투명도 최대 0.6 → 원본이 비쳐 보임)
+#    → 편집 없는 사진에서 z≥4 블록 1.4%, z≥2 는 15.5% 라 2 는 너무 많이 칠해짐 (저장소 밖 측정)
+# 2. 색은 빨강 계열 한 가지 → "색이 진한 곳 = 의심" 으로 읽힘
+# 3. 표시용이라 수치·판정에는 영향 없음
+GHOST_Z_LOW = 4.0
+GHOST_Z_HIGH = 8.0
+GHOST_ALPHA_MAX = 0.6
+GHOST_COLOR = (255, 32, 32)
+
+# 섞기 조각 크기
+# 1. 512행씩 나눠 원본과 색을 섞음 → uint16 임시 배열이 조각 크기로 묶여 큰 사진도 메모리가 적게 듦
+_BLEND_ROWS = 512
+
+
+# 의심 점수 지도 계산 (진입점)
+# 1. 입력: 저장 방향 RGB (H, W, 3) uint8, is_jpeg(원본이 JPEG 인지)
+# 2. 출력: (H//16, W//16) float32, 0~GHOST_Z_MAX → 클수록 "다른 부분과 저장 흔적이 다름"
+#    → 16 배수가 안 되는 오른쪽·아래 가장자리는 지도에 없음 (ghost_alpha 가 투명으로 채움)
+# 3. None: JPEG 아님(PNG·WebP 는 이전 JPEG 저장 흔적이 없어 의미 없음) / 형태 이상 / 짧은 변 < 64 / 긴 변 > 65500 / 단색
+# 4. 실패는 예외 → 부르는 쪽(stage2 _safe_ghost)이 잡아서 경고 로그 + 이미지 없음
+def ghost_map(stored_rgb: np.ndarray, is_jpeg: bool) -> np.ndarray | None:
+    if not is_jpeg or not _is_rgb_uint8(stored_rgb):
+        return None
+    h, w = stored_rgb.shape[:2]
+    if min(h, w) < GHOST_MIN_SIDE or max(h, w) > GHOST_MAX_SIDE:
+        return None
+
+    bh, bw = h // GHOST_BLOCK, w // GHOST_BLOCK
+    gray = cv2.cvtColor(np.ascontiguousarray(stored_rgb), cv2.COLOR_RGB2GRAY)
+    gray = np.ascontiguousarray(gray[: bh * GHOST_BLOCK, : bw * GHOST_BLOCK])
+    if int(gray.max()) - int(gray.min()) < GHOST_FLAT_PTP:
+        return None
+
+    diffs = np.stack([_block_mse(gray, q, bh, bw) for q in GHOST_QUALITIES])
+    del gray
+    return _ghost_score(diffs)
+
+
+# 입력이 (H, W, 3) uint8 인지 확인
+# 1. stage2 의 _is_rgb_uint8 과 같은 기준 (순환 import 를 피하려고 따로 둠)
+def _is_rgb_uint8(arr: object) -> bool:
+    return isinstance(arr, np.ndarray) and arr.ndim == 3 and arr.shape[2] == 3 and arr.dtype == np.uint8
+
+
+# 품질 q 로 다시 저장했을 때 블록별 평균 제곱 차이 → (bh, bw) float64
+# 1. 밝기 한 채널을 Pillow 로 메모리에서 JPEG 저장 → cv2 로 읽음 (디스크 임시 파일 없음)
+#    → 밝기만 쓰는 이유: RGB 보다 정확하고 빠름 (저장소 밖 측정, 12MP 0.65초)
+# 2. absdiff(uint8) → 제곱(uint16, 최대 65025 라 넘치지 않음) → 16×16 블록 합 ÷ 256
+# 3. 전체 해상도 배열(재저장본·차이)은 함수 안에서 끝남 → 블록 평균만 돌려줌
+def _block_mse(gray: np.ndarray, quality: int, bh: int, bw: int) -> np.ndarray:
+    buf = io.BytesIO()
+    Image.fromarray(gray).save(buf, format="JPEG", quality=quality)
+    view = buf.getbuffer()
+    dec = cv2.imdecode(np.frombuffer(view, np.uint8), cv2.IMREAD_GRAYSCALE)
+    del view, buf
+    if dec is None or dec.shape != gray.shape:
+        raise ValueError(f"ghost 재저장 JPEG(q{quality})을 읽지 못함")
+
+    sq = cv2.absdiff(gray, dec).astype(np.uint16)
+    del dec
+    sq *= sq
+    sums = sq.reshape(bh, GHOST_BLOCK, bw, GHOST_BLOCK).sum(axis=(1, 3), dtype=np.float64)
+    del sq
+    return sums / float(GHOST_BLOCK * GHOST_BLOCK)
+
+
+# 블록별 차이 (품질 수, bh, bw) → 의심 점수 (bh, bw) float32
+# 1. 평평한 블록(평균 차이 < GHOST_FLAT_MSE)은 NaN 으로 빼고 계산 → 마지막에 0점
+# 2. 품질마다 남은 블록의 중앙값·MAD 로 z (설명은 GHOST_MAD_SCALE 묶음 주석)
+#    → 남은 블록이 없으면 전부 0점
+# 3. NaN·Inf 는 0, 0~GHOST_Z_MAX 로 자름
+def _ghost_score(diffs: np.ndarray) -> np.ndarray:
+    mean = diffs.mean(axis=0)
+    usable = mean >= GHOST_FLAT_MSE
+    out = np.zeros(mean.shape, dtype=np.float32)
+    if not usable.any():
+        return out
+
+    norm = diffs[:, usable] / mean[usable]          # (품질 수, 쓸 수 있는 블록 수)
+    med = np.median(norm, axis=1, keepdims=True)
+    mad = np.median(np.abs(norm - med), axis=1, keepdims=True)
+    z = (med - norm) / (GHOST_MAD_SCALE * mad + GHOST_EPS)
+    score = np.nan_to_num(z.max(axis=0), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
+    out[usable] = np.clip(score, 0.0, GHOST_Z_MAX)
+    return out
+
+
+# 의심 점수 지도 → 픽셀 불투명도 (H, W) uint8 (0~255)
+# 1. z ≤ GHOST_Z_LOW 는 0(투명), GHOST_Z_HIGH 이상은 GHOST_ALPHA_MAX × 255, 사이는 직선으로
+# 2. 블록 한 칸을 16×16 픽셀로 그대로 키움(nearest) → 블록 경계가 보여 "어느 블록" 인지 알 수 있음
+# 3. 16 배수 밖 오른쪽·아래 가장자리는 0 → 크기는 항상 (h, w) = 점수를 계산한 배열과 같은 방향·크기
+def ghost_alpha(score: np.ndarray, h: int, w: int) -> np.ndarray:
+    span = GHOST_Z_HIGH - GHOST_Z_LOW
+    level = np.clip((np.nan_to_num(score.astype(np.float32)) - GHOST_Z_LOW) / span, 0.0, 1.0)
+    blocks = np.rint(level * (GHOST_ALPHA_MAX * 255.0)).astype(np.uint8)
+
+    alpha = np.zeros((h, w), dtype=np.uint8)
+    bh, bw = blocks.shape
+    if bh and bw:
+        big = np.repeat(np.repeat(blocks, GHOST_BLOCK, axis=0), GHOST_BLOCK, axis=1)
+        ch, cw = min(h, big.shape[0]), min(w, big.shape[1])
+        alpha[:ch, :cw] = big[:ch, :cw]
+    return alpha
+
+
+# 원본 위에 의심 색 덮기 → (H, W, 3) uint8 RGB (불투명)
+# 1. out = (원본 × (255 − a) + 색 × a) / 255 → a=0 인 곳은 원본 픽셀 그대로
+# 2. 512행씩 uint16 으로 계산 (255×255 = 65025 라 넘치지 않음) → float 전체 배열 없음
+# 3. 투명 PNG 가 아니라 원본을 구워 넣는 이유: 화면 슬라이더는 오른쪽에 이 그림만 보여서 투명하면 검은 배경이 비침
+def blend_overlay(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    if rgb.shape[:2] != alpha.shape:
+        raise ValueError(f"원본 {rgb.shape[:2]} 과 불투명도 {alpha.shape} 크기가 다름")
+    color = np.array(GHOST_COLOR, dtype=np.uint16)
+    out = np.empty_like(rgb)
+    for r0 in range(0, rgb.shape[0], _BLEND_ROWS):
+        a = alpha[r0:r0 + _BLEND_ROWS, :, None].astype(np.uint16)
+        mixed = rgb[r0:r0 + _BLEND_ROWS].astype(np.uint16) * (255 - a) + color * a
+        mixed += 127
+        mixed //= 255
+        out[r0:r0 + _BLEND_ROWS] = mixed
+    return out
