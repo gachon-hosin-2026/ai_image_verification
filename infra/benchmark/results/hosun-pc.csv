@@ -1,0 +1,9 @@
+time,label,cpu,logical_cores,os,model,file_mb,threads,load_s,mem_load_mb,mem_peak_mb,ms_mean,ms_p50,ms_p95,ort
+2026-12-01T15:30:21,hosun-pc,Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz,16,Windows 10,convnext,111.4,auto,0.28,118.4,149.4,33.3,32.9,36.9,1.32.0
+2026-12-01T15:30:23,hosun-pc,Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz,16,Windows 10,convnext,111.4,4,0.23,118.6,149.5,38.1,38.2,44.5,1.32.0
+2026-12-01T15:30:25,hosun-pc,Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz,16,Windows 10,convnext,111.4,2,0.24,118.2,149.2,57.7,55.7,66.7,1.32.0
+2026-12-01T15:30:30,hosun-pc,Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz,16,Windows 10,convnext,111.4,1,0.18,117.6,148.6,108.9,107.5,123.5,1.32.0
+2026-12-01T15:30:45,hosun-pc,Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz,16,Windows 10,clip,1216.2,auto,1.94,1176.1,1207.1,399.2,389.7,446.2,1.32.0
+2026-12-01T15:31:04,hosun-pc,Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz,16,Windows 10,clip,1216.2,4,1.76,1175.4,1206.4,496.6,487.3,587.5,1.32.0
+2026-12-01T15:31:33,hosun-pc,Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz,16,Windows 10,clip,1216.2,2,1.8,1175.2,1206.1,819.9,811.2,881.9,1.32.0
+2026-12-01T15:32:24,hosun-pc,Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz,16,Windows 10,clip,1216.2,1,1.63,1174.6,1205.2,1478.5,1469.5,1541.3,1.32.0

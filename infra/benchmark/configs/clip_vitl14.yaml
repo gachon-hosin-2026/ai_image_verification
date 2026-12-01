@@ -1,0 +1,12 @@
+# 서빙 성능 측정용 — CLIP ViT-L/14 (exp002 와 같은 백본)
+# 1. 학습용이 아니라 ONNX 크기·메모리·속도 측정용. 헤드는 make_bench_head.py 가 만든 임시 헤드
+# 2. 속도·메모리는 백본이 정하므로 헤드 값은 결과에 영향 없음 (점수는 의미 없음)
+name: bench_clip_vitl14
+seed: 42
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+
+input_mode: resize
+image_size: 224

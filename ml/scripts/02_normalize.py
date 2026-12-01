@@ -3,7 +3,8 @@
 # 2. 그래서 모든 이미지를 RGB → 가운데 정사각형 자르기 → 같은 크기 → 메타데이터 없는 PNG 로 저장
 # 3. 큰 이미지는 리사이즈 대신 '잘라서' 크기를 맞춤 (리사이즈하면 생성 흔적이 흐려짐)
 #    작은 이미지만 어쩔 수 없이 확대하고, resized 표시를 남김
-# 4. --jpeg-match Q (압축 편향 맞추기, "Fake or JPEG?" 논문 방식)
+# 4. 폰 사진의 EXIF 방향은 먼저 바로 세움 (서버 Stage 0 과 같은 규칙, 압축 품질은 회전 전에 읽음)
+# 5. --jpeg-match Q (압축 편향 맞추기, "Fake or JPEG?" 논문 방식)
 #    - GenImage 처럼 실사는 이미 JPEG, AI 는 PNG 인 데이터는 모델이 "압축 흔적 = 실사"를 배움
 #    - 실사: 이미 품질 Q 로 압축된 JPEG 만 남김 (다른 품질·품질 모름·PNG 는 제외)
 #    - AI: JPEG 이 아니면 원래 크기 그대로 품질 Q 로 압축한 뒤 자름 (실사와 같은 순서: 압축 → 자르기)
@@ -25,7 +26,7 @@ from PIL import Image
 from tqdm import tqdm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import LABEL_REAL, jpeg_quality, read_manifest, rel, resolve, write_manifest  # noqa: E402
+from common import LABEL_REAL, exif_upright, jpeg_quality, read_manifest, rel, resolve, write_manifest  # noqa: E402
 
 
 # 가운데 size×size 로 맞추기
@@ -46,8 +47,8 @@ def center_square(img: Image.Image, size: int) -> tuple[Image.Image, bool]:
 # 압축 편향 맞추기: 남길지 판단하고, 필요하면 JPEG 로 압축한 이미지를 돌려줌
 # 반환: (이미지 또는 None=제외, 사유)
 def match_jpeg(im: Image.Image, label: int, quality: int) -> tuple[Image.Image | None, str]:
-    q = jpeg_quality(im)
-    rgb = im.convert("RGB")
+    q = jpeg_quality(im)  # 품질은 원본 파일 정보로 (회전하면 압축 정보가 사라지므로 먼저)
+    rgb = exif_upright(im).convert("RGB")
     if label == LABEL_REAL:
         if q is None:
             return None, "실사-JPEG아님·품질모름"
@@ -86,7 +87,7 @@ def main() -> None:
                     if img is None:
                         continue
                 else:
-                    img = im.convert("RGB")
+                    img = exif_upright(im).convert("RGB")
         except Exception as e:  # 깨진 파일은 건너뜀
             print(f"⚠️ 건너뜀 {src}: {e}")
             skipped += 1

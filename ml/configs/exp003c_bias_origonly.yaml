@@ -1,0 +1,23 @@
+# 실험 003b — 편향 확인 (exp001 모델을 압축 맞춘 데이터로 평가)
+# 학습: exp001 과 똑같이 기존 데이터(augmented.csv) / 평가: 압축 맞춘 데이터(augmented_jpeg96.csv)
+# 확인할 것: AI 이미지가 JPEG 96 으로 압축돼 있으면 exp001 모델이 'AI 놓침' 이 크게 늘어나는지
+#   → 늘어나면 "기존 모델은 생성 흔적이 아니라 압축 여부를 보고 있었다" 는 증거 (보고서·발표용)
+name: exp003c_bias_origonly
+seed: 42
+
+manifest: data/manifests/augmented.csv
+eval_manifest: data/manifests/augmented_jpeg96.csv
+
+backbone_lib: timm
+backbone: convnext_tiny
+
+input_mode: resize
+image_size: 224
+batch_size: 32
+
+train_variants: [orig]
+eval_variants: []
+
+head:
+  C: 1.0
+  max_iter: 2000

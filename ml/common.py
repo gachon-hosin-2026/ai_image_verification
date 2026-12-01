@@ -139,6 +139,21 @@ def jpeg_quality(img) -> int | None:
     return best_q if best_err <= 1.0 else None
 
 
+# EXIF 방향대로 사진 바로 세우기 (backend Stage 0 의 _apply_exif_rotation 과 같은 규칙)
+# 1. 폰으로 세로로 찍은 사진은 픽셀은 가로로 저장되고 EXIF 에 "돌려서 보여 줘" 값(2~8)만 있음
+# 2. 서버(Stage 3)는 바로 세운 사진으로 판정하므로, 학습도 바로 세운 사진으로 해야 같아짐
+# 3. 방향 값이 없거나 1 이면 그대로, EXIF 가 깨졌으면 회전 없이 그대로
+def exif_upright(img):
+    from PIL import ImageOps
+
+    try:
+        if int(img.getexif().get(0x0112, 1)) not in range(2, 9):
+            return img
+        return ImageOps.exif_transpose(img)
+    except Exception:
+        return img
+
+
 # 피처 캐시 읽기 → {이미지 경로: 피처 벡터}
 def load_feature_cache(path: Path) -> dict[str, np.ndarray]:
     if not path.exists():

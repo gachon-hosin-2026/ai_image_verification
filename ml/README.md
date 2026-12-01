@@ -100,6 +100,8 @@ python scripts/03_augment.py --manifest data/manifests/normalized_jpeg96.csv \
 - 실행 끝에 제외된 이유와 세트별 실사/AI 개수가 출력됨 → 한쪽이 너무 줄었는지 확인
 - 실험: `configs/exp003_jpeg96.yaml` (맞춘 데이터로 학습·평가), `configs/exp003b_bias_check.yaml` (기존 데이터로 학습 → 맞춘 데이터로 평가)
 
+**결과 요약 ([reports/exp003.md](experiments/reports/exp003.md))**: 압축을 맞추면 깨끗한 사진 성능이 크게 오르지만(처음 보는 생성기 AUC 0.887 → 0.971), 증강 없이는 강하게 압축된 실사의 70% 이상을 AI 로 판정합니다. **압축 맞춤 + 증강(exp003) 을 추천**합니다.
+
 설정 파일에 `eval_manifest` 를 넣으면 **학습은 `manifest`, 평가는 `eval_manifest`** 로 합니다.
 세트(A/B/C/D)는 같은 `base.csv` 에서 나온 manifest 끼리는 똑같이 나뉘므로 누수가 생기지 않습니다.
 

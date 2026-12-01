@@ -59,6 +59,8 @@ ai_image_verification/
 │   └── README.md       #   실행·외부 공개·배포 방법
 ├── frontend/           # Next.js 웹 화면 (TypeScript)   ← 프론트 담당
 │   └── README.md       #   실행 방법·파일 구조
+├── ml/                 # 모델 학습·평가 (ml/README.md)
+├── infra/              # 서빙 성능 측정·배포·부하 테스트   ← 인프라 담당
 ├── scripts/            # 더블클릭 실행 스크립트 (개발·공용 서버)
 ├── docs/               # 공용 서버 운영 안내
 └── .github/            # 이슈·PR 템플릿, 자동 검사
