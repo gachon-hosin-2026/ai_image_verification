@@ -4,6 +4,8 @@
 //    → 지금은 딥러닝(Grad-CAM)이 AI 모델 연결 전이라 가짜 히트맵을 보여주지 않음
 //    → 서버 상태 확인 전에는 ELA 포함 모든 분석 탭을 "확인 중" 으로 가림 (원본 탭은 항상 보임)
 // 3. 이미지 주소는 백엔드가 준 /static/results/... 경로에 서버 주소를 붙여서 사용, 오른쪽 아이콘은 지금 탭 이미지를 새 창으로 엶
+// 4. [의심 영역] 탭은 서버가 ghost_url 을 줬을 때만 보임 (JPEG 원본만 계산 → PNG·WEBP·예전 기록은 탭 없음)
+//    → 고른 탭이 없어지면(다른 결과로 바뀜) 첫 탭으로 돌아감
 "use client";
 
 import { Download } from "lucide-react";
@@ -27,6 +29,14 @@ const TABS: {
   compare: boolean;
 }[] = [
   { key: "ela", label: "ELA 비교", desc: "압축 잔차 (밝을수록 다시 압축할 때 많이 달라짐 → 편집 의심)", src: "ela_url", stage: "ela", compare: true },
+  {
+    key: "ghost",
+    label: "의심 영역",
+    desc: "색이 진한 곳은 사진의 다른 부분과 저장된 흔적이 달라요. 줄무늬·글자처럼 반복되는 무늬는 편집이 아니어도 칠해질 수 있어요. 확정이 아니라 참고용이에요.",
+    src: "ghost_url",
+    stage: "ela",
+    compare: true,
+  },
   { key: "gradcam", label: "Grad-CAM 비교", desc: "AI 모델이 주목한 영역 (빨강일수록 강함) · 가운데 정사각형 영역만 분석 (바깥은 어둡게 표시)", src: "gradcam_url", stage: "dl", compare: true },
   { key: "original", label: "원본", desc: "업로드한 이미지 그대로", src: "original_url", compare: false },
 ];
@@ -34,10 +44,12 @@ const TABS: {
 export function EvidenceCard({ result }: { result: AnalysisResult }) {
   const { health } = useHealth();
   const [tabKey, setTabKey] = useState(TABS[0].key);
-  const tab = TABS.find((t) => t.key === tabKey) ?? TABS[0];
+  // 이미지 주소가 있는 탭만 (지금은 ghost_url 이 없을 때 [의심 영역] 탭만 빠짐)
+  const tabs = TABS.filter((t) => Boolean(result.visual_artifacts[t.src]));
+  const tab = tabs.find((t) => t.key === tabKey) ?? tabs[0];
   const ready = stageReady(health, tab.stage);
   const originalSrc = assetUrl(result.visual_artifacts.original_url);
-  const src = assetUrl(result.visual_artifacts[tab.src]);
+  const src = assetUrl(result.visual_artifacts[tab.src] ?? "");
   const shortLabel = tab.label.replace(" 비교", "");
 
   return (
@@ -75,8 +87,8 @@ export function EvidenceCard({ result }: { result: AnalysisResult }) {
         }
       />
       <div className="flex gap-1.5">
-        {TABS.map((t) => (
-          <ActionButton key={t.key} active={tabKey === t.key} onClick={() => setTabKey(t.key)}>
+        {tabs.map((t) => (
+          <ActionButton key={t.key} active={tab.key === t.key} onClick={() => setTabKey(t.key)}>
             {t.label}
           </ActionButton>
         ))}
