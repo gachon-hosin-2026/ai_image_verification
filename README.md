@@ -21,8 +21,10 @@ git clone https://github.com/gachon-hosin-2026/ai_image_verification.git
 - 코드를 올리는 방법은 아래 [작업 흐름](#작업-흐름-팀-규칙) 참고
 
 ### 🧠 AI·포렌식 분석을 만들어요
-위 "개발" 과 같이 실행한 뒤 `backend/app/pipeline/stage1~5_*.py` 의 `TODO` 를 채우세요.
-- 실제 분석으로 테스트하려면 `backend\.env` 에서 `USE_MOCK_PIPELINE=false`
+위 "개발" 과 같이 실행한 뒤 `backend/app/pipeline/` 에서 작업합니다.
+- Stage 0~3 은 구현 완료, **남은 것은 Stage 4 (`stage4_ensemble.py`) · Stage 5 `decide_scope` (`stage5_report.py`) 의 `TODO`**
+- Mock 모드에서도 Stage 1·2 는 실제로 계산됨. 딥러닝(Stage 3)까지 실제로 보려면 `backend\.env` 에 `MOCK_STAGE3=true` + `backend\models\detector.onnx`
+- `USE_MOCK_PIPELINE=false` (실제 모드)는 Stage 4·5 가 구현된 뒤에 동작합니다
 - 테스트: `backend` 폴더에서 `.venv\Scripts\python -m pytest`
 
 ### 🛠 공용 서버를 관리해요 (태연)
@@ -55,7 +57,7 @@ ai_image_verification/
 ├── backend/            # FastAPI 서버 + 분석 엔진 (Python)
 │   ├── app/api/        #   API 주소 처리          ← 백엔드 담당
 │   ├── app/core/       #   설정·보안              ← 백엔드 담당
-│   ├── app/pipeline/   #   Stage 0~5 분석 엔진     ← AI·포렌식 담당 (stage1~5 채우기)
+│   ├── app/pipeline/   #   Stage 0~5 분석 엔진     ← AI·포렌식 담당 (stage4·5 남음)
 │   └── README.md       #   실행·외부 공개·배포 방법
 ├── frontend/           # Next.js 웹 화면 (TypeScript)   ← 프론트 담당
 │   └── README.md       #   실행 방법·파일 구조
