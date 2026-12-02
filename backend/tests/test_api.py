@@ -35,9 +35,10 @@ def test_analyze_image_contract(client, auth, jpeg_bytes):
     assert [b["factor"] for b in d["breakdown"]] == ["딥러닝 시각 패턴 분석", "FFT 고주파 스펙트럼", "ELA 압축 잔차", "EXIF 메타데이터"]
     # EXIF 없음은 절대 감점하지 않음 (중립 규칙)
     assert d["breakdown"][3]["delta"] == 0
-    # 결과 이미지는 키 없이도 열려야 함 (프론트 <img> 표시용)
+    # 결과 이미지는 키 없이도 열려야 함 (프론트 <img> 표시용) → ghost_url 은 못 만들었으면 None 이라 건너뜀
     for url in d["visual_artifacts"].values():
-        assert client.get(url).status_code == 200
+        if url is not None:
+            assert client.get(url).status_code == 200
 
 
 def test_png_also_ok(client, auth, png_bytes):

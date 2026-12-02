@@ -41,7 +41,10 @@ DL_NEUTRAL_PROB = 0.5
 # 분석 버전 (캐시용)
 # 1. 분석 결과(수치·판정·이미지)가 바뀌는 변경을 하면 1 씩 올림 → 예전 버전으로 저장된 캐시는 쓰지 않고 다시 분석
 # 2. 1 = EXIF 회전 보정 + Mock 에서 실제 단계 연결 + ELA 저장 방향 계산 (feat/frontend-real-stages)
-PIPELINE_VERSION = 1
+# 3. 2 = ELA 의심 영역 지도(ghost_url) 추가 (feat/forensics-ela-ghost, 점수·수치는 그대로)
+# 4. 3 = 의심 영역 지도 표시 방식 변경 (z≥3 · 8블록 이상 덩어리만 · 최소 불투명도 0.35, 점수·수치는 그대로)
+# 5. 4 = 의심 영역 지도 반복 무늬 보정(MAD 하한) + 24MP 초과 사진은 ghost 건너뜀 (점수·수치는 그대로)
+PIPELINE_VERSION = 4
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
@@ -85,12 +88,15 @@ class LoadedModels:
         return self.onnx_session is not None and self.meta_classifier is not None
 
 
-# 분석 1건의 결과 이미지 경로 (원본 / Grad-CAM / ELA)
+# 분석 1건의 결과 이미지 경로 (원본 / Grad-CAM / ELA / ELA 의심 영역 지도)
+# 1. ghost 는 기본값 None → 기존처럼 세 경로만 넣어 만들어도 동작 (그때는 의심 영역 지도를 만들지 않음)
+# 2. ghost 이미지는 화면 표시 전용이라 JPEG({id}_ghost.jpg) → 12MP 기준 PNG 10~15MB 대신 1.4~2.2MB
 @dataclass
 class ArtifactPaths:
     original: Path
     gradcam: Path
     ela: Path
+    ghost: Path | None = None
 
     @classmethod
     def for_id(cls, analysis_id: str, ext: str) -> "ArtifactPaths":
@@ -98,13 +104,17 @@ class ArtifactPaths:
             original=RESULTS_DIR / f"{analysis_id}_orig{ext}",
             gradcam=RESULTS_DIR / f"{analysis_id}_gradcam.png",
             ela=RESULTS_DIR / f"{analysis_id}_ela.png",
+            ghost=RESULTS_DIR / f"{analysis_id}_ghost.jpg",
         )
 
-    def urls(self) -> VisualArtifacts:
+    # 화면용 이미지 주소
+    # 1. ghost_url 은 Stage 2 가 실제로 저장했을 때(ghost_saved=True)만 → 아니면 None (화면에서 탭을 숨김)
+    def urls(self, ghost_saved: bool = False) -> VisualArtifacts:
         return VisualArtifacts(
             original_url=f"{STATIC_PREFIX}/{self.original.name}",
             gradcam_url=f"{STATIC_PREFIX}/{self.gradcam.name}",
             ela_url=f"{STATIC_PREFIX}/{self.ela.name}",
+            ghost_url=f"{STATIC_PREFIX}/{self.ghost.name}" if ghost_saved and self.ghost is not None else None,
         )
 
 
@@ -134,7 +144,7 @@ def _run_production(pre: PreprocessResult, analysis_id: str, models: LoadedModel
         raise PipelineUnavailableError("AI 모델이 로드되지 않았습니다. models/ 폴더의 가중치 파일을 확인하세요.")
 
     meta = stage1_metadata.analyze_metadata(pre.raw_bytes, pre.exif_bytes, pre.mime)            # 원본 경로
-    forensics = stage2_forensics.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, paths.ela)  # 원본 경로
+    forensics = stage2_forensics.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, paths.ela, paths.ghost)  # 원본 경로
     model = stage3_model.run_model(models.onnx_session, pre.model_tensor, pre.original_rgb, paths.gradcam)  # 리사이즈 경로
 
     features = {
@@ -158,7 +168,7 @@ def _run_production(pre: PreprocessResult, analysis_id: str, models: LoadedModel
         latency_ms=0,
         metrics=Metrics(**{**features, "meta_status_code": meta.status_code}),
         breakdown=report.breakdown,
-        visual_artifacts=paths.urls(),
+        visual_artifacts=paths.urls(forensics.ghost_image_path is not None),
     )
 
 
@@ -204,7 +214,7 @@ def _run_mock(
     grade = stage4_ensemble.score_to_grade(score)
 
     meta = stage1_metadata.analyze_metadata(pre.raw_bytes, pre.exif_bytes, pre.mime)                    # 원본 경로
-    forensics = stage2_forensics.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, paths.ela)  # 진짜 ELA 이미지 저장
+    forensics = stage2_forensics.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, paths.ela, paths.ghost)  # 진짜 ELA·의심 영역 이미지 저장
 
     dl_row = BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=0, detail=DETAIL_DL_NOT_READY)
     model = _mock_stage3(models, pre, paths)
@@ -239,7 +249,7 @@ def _run_mock(
             BreakdownItem(factor="ELA 압축 잔차", delta=forensics.ela_delta, detail=forensics.ela_detail),
             BreakdownItem(factor="EXIF 메타데이터", delta=meta.score_delta, detail=meta.detail),
         ],
-        visual_artifacts=paths.urls(),
+        visual_artifacts=paths.urls(forensics.ghost_image_path is not None),
     )
 
 

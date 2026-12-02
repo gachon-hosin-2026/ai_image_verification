@@ -1,6 +1,7 @@
 # Stage 2 — FFT 주파수 + ELA 압축 잔차 분석 코드 (ELA·FFT 구현 완료)
 # 1. 원본 픽셀로 고주파 패턴(FFT)과 재압축 차이(ELA)를 계산함
 # 2. 수치는 Stage 4 점수 계산에, ELA 이미지는 화면 표시에 쓰임
+#    → ELA 의심 영역 지도(ghost, 계산은 ela_ghost.py)도 여기서 불러 화면 표시용 이미지만 저장 (점수·수치와 무관)
 # 3. ⚠️ 반드시 리사이즈 안 한 원본(original_rgb / raw_bytes)만 사용. 줄이면 흔적이 사라짐
 # 4. 어떤 입력이 와도 예외를 밖으로 던지지 않음 → 계산 실패는 중립값(0점)이라서 분석 전체가 멈추지 않음 (Stage 1 과 같은 방식)
 # 5. 큰 배열은 정수(uint8·uint16)로만 다루고 통계는 256칸 히스토그램으로 계산 → 메모리가 적게 듦
@@ -17,6 +18,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
+
+from app.pipeline import ela_ghost
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +91,12 @@ DETAIL_FFT_UNAVAILABLE = "FFT 계산 불가 (중립 처리)"
 DETAIL_FFT_SUSPECT = "고주파 성분이 생성 이미지처럼 많음 (AI 의심)"
 DETAIL_FFT_NORMAL = "고주파 분포 특이점 없음"
 
+# ELA 의심 영역 지도(ghost) 이미지 저장 설정 (화면 표시 전용, 이슈 #31)
+# 1. JPEG 품질 90·4:2:0 으로 저장 → 12MP 실제 폰 사진 실측: PNG(compress_level=1) 10~15MB·0.3~0.4초 / JPEG 1.4~2.2MB·0.05초
+# 2. 분석에는 쓰지 않는 그림이라 JPEG 손실이 결과에 영향 없음 (ELA 이미지는 잔차 그대로 보여야 해서 PNG 유지)
+GHOST_IMAGE_QUALITY = 90
+GHOST_IMAGE_SUBSAMPLING = 2  # Pillow 값 2 = 4:2:0
+
 # 원본 형식 구분 (_source_kind 결과)
 # 1. jpeg 만 감점 판정 / lossless(PNG·WEBP VP8L)·lossy_webp(WEBP VP8) 는 참고 문구 / unknown 은 계산 불가 문구
 # 2. WEBP 청크 머리는 최대 64개까지만 따라감 → 청크 길이를 조작한 파일도 바로 끝남
@@ -124,6 +133,9 @@ class ForensicsResult:
     # 잔차가 평균 + 2.5·표준편차를 넘는 면적 비율 (0~1)
     # 새로 넣은 필드라 맨 끝·기본값 0.0 → FFT 쪽 코드가 이 필드를 몰라도 안 깨짐
     ela_active_area_ratio: float = 0.0
+    # 저장된 의심 영역 지도(ghost) 이미지 경로 → 저장 못 했거나 계산 안 함(JPEG 아님 등)이면 None
+    # 화면 표시 전용 (점수·판정·Stage 4 피처에 안 쓰임). 맨 끝·기본값 None → 기존 코드가 몰라도 안 깨짐
+    ghost_image_path: Path | None = None
 
 
 # FFT 결과 묶음 (_compute_fft → analyze_forensics)
@@ -163,14 +175,18 @@ class _ElaStats:
 # 1. 입력: original_rgb(원본 RGB, 리사이즈 안 함), raw_bytes(원본 파일), mime, ela_out_path(ELA 이미지 저장 위치)
 # 2. FFT·ELA 를 따로 계산해서 합치기만 함 → 한쪽이 실패해도 다른 쪽 결과는 그대로 씀
 # 3. 예외를 밖으로 던지지 않음 → 실패한 쪽은 중립값(0점)으로 들어가서 orchestrator 가 멈추지 않음
+# 4. ghost_out_path 를 주면 ELA 다음에 의심 영역 지도(ghost) 이미지도 저장 → 화면 표시 전용, 수치·판정과 무관
+#    → ELA 큰 배열을 다 버린 뒤에 계산하므로 최대 메모리가 ELA 와 겹치지 않음
 def analyze_forensics(
     original_rgb: np.ndarray,
     raw_bytes: bytes,
     mime: str,
     ela_out_path: Path,
+    ghost_out_path: Path | None = None,
 ) -> ForensicsResult:
     fft = _safe_fft(original_rgb)
     ela = _safe_ela(original_rgb, raw_bytes, mime, ela_out_path)
+    ghost = _safe_ghost(original_rgb, raw_bytes, mime, ghost_out_path) if ghost_out_path is not None else None
     return ForensicsResult(
         fft_hf_ratio=fft.hf_ratio,
         fft_slope=fft.slope,
@@ -183,6 +199,7 @@ def analyze_forensics(
         ela_detail=ela.detail,
         ela_image_path=ela_out_path,
         ela_active_area_ratio=ela.active_area_ratio,
+        ghost_image_path=ghost,
     )
 
 
@@ -206,6 +223,49 @@ def _safe_ela(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, ela_out_pat
         logger.warning("ELA 계산 실패 (중립 처리)", exc_info=True)
         _save_blank(original_rgb, ela_out_path)
         return ElaOutcome()
+
+
+# 의심 영역 지도(ghost) 이미지 만들기 → 저장한 경로 또는 None (계산은 ela_ghost.py)
+# 1. JPEG 원본만: _source_kind 가 jpeg 가 아니거나 입력 형태가 이상하면 계산 안 함 → None (이미지 파일도 안 만듦)
+# 2. ELA 와 같은 방식으로 저장 방향으로 되돌려 계산(JPEG 격자와 맞춤) → 불투명도 지도만 화면 방향으로 돌려
+#    original_rgb 위에 덮음 → 크기·방향이 original_rgb 와 같아서 화면 슬라이더 겹침이 맞음
+# 3. 저장은 JPEG 품질 90·4:2:0 (GHOST_IMAGE_* 설명 참고)
+# 4. 어떤 예외도 밖으로 던지지 않음 → 경고 로그 + None (반쯤 쓴 파일은 지움) → ELA·FFT 결과와 분석 전체는 그대로
+# 5. 24MP(가로×세로 24,000,000) 초과면 계산 전에 건너뜀 → info 로그 + None (ELA·FFT 는 그대로)
+#    → 방향을 돌린 사본도 만들지 않아 큰 사진에서 메모리·시간이 늘지 않음 (60MP 실측: ghost 10.4~12.7초·추가 0.40GB)
+def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path: Path) -> Path | None:
+    try:
+        if not _is_rgb_uint8(original_rgb):
+            return None
+        if ela_ghost.too_large(original_rgb.shape[0], original_rgb.shape[1]):
+            logger.info(
+                "ELA 의심 영역 지도 건너뜀 (%d×%d, %dMP 초과): %s",
+                original_rgb.shape[1], original_rgb.shape[0], ela_ghost.GHOST_MAX_PIXELS // 1_000_000, out_path,
+            )
+            return None
+        is_jpeg = _source_kind(raw_bytes, mime) == KIND_JPEG
+        orientation = _stored_orientation(raw_bytes) if is_jpeg else 1
+        stored = _TO_STORED[orientation](original_rgb) if orientation != 1 else original_rgb
+        score = ela_ghost.ghost_map(stored, is_jpeg)
+        if score is None:
+            return None
+        alpha = ela_ghost.ghost_alpha(score, stored.shape[0], stored.shape[1])
+        del stored, score
+        if orientation != 1:
+            alpha = np.ascontiguousarray(_TO_DISPLAY[orientation](alpha))
+        shown = ela_ghost.blend_overlay(original_rgb, alpha)
+        del alpha
+        Image.fromarray(shown).save(
+            out_path, format="JPEG", quality=GHOST_IMAGE_QUALITY, subsampling=GHOST_IMAGE_SUBSAMPLING
+        )
+        return out_path
+    except Exception:
+        logger.warning("ELA 의심 영역 지도 실패 (이미지 없음): %s", out_path, exc_info=True)
+        try:
+            Path(out_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+        return None
 
 
 # ── FFT ─────────────────────────────────────────────────

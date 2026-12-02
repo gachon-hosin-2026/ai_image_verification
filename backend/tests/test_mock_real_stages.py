@@ -126,3 +126,24 @@ def test_fft_row_matches_stage2(client, auth, tmp_path):
     assert d["metrics"]["fft_hf_ratio"] == direct.fft_hf_ratio
     assert d["metrics"]["fft_slope"] == direct.fft_slope
     assert (d["metrics"]["fft_hf_ratio"], d["metrics"]["fft_slope"]) != (0.142, -1.85)
+
+
+# 7. 의심 영역 지도(ghost): JPEG → ghost_url 있음 + 원본과 같은 크기 / 세로 사진 → 세로 크기 (Mock 경로)
+@pytest.mark.parametrize("orientation,size", [(None, (W, H)), (6, (H, W))])
+def test_ghost_image(client, auth, orientation, size):
+    d = _analyze(client, auth, _jpeg(6, orientation=orientation))
+    url = d["visual_artifacts"]["ghost_url"]
+    assert url is not None and url.endswith("_ghost.jpg")
+    assert _image_size(client, url) == size
+    assert _image_size(client, d["visual_artifacts"]["ela_url"]) == size  # ELA 이미지와 겹침이 맞음
+
+
+# 8. PNG 업로드 → ghost_url 은 None (JPEG 저장 흔적이 없어 계산 안 함), 나머지 이미지 주소는 그대로
+def test_ghost_none_for_png(client, auth):
+    buf = io.BytesIO()
+    Image.fromarray(_texture(7)).save(buf, format="PNG")
+    r = client.post("/api/v1/analyze/image", headers=auth, files={"file": ("t.png", buf.getvalue(), "image/png")})
+    assert r.status_code == 200, r.text
+    va = r.json()["visual_artifacts"]
+    assert va["ghost_url"] is None
+    assert _image_size(client, va["ela_url"]) == (W, H)

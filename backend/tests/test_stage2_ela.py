@@ -84,9 +84,10 @@ def test_fields_present_and_finite(tmp_path):
         "fft_hf_ratio", "fft_slope", "ela_mean", "ela_std", "ela_top5_concentration",
         "fft_delta", "fft_detail", "ela_delta", "ela_detail", "ela_image_path",
     ]
-    assert names[-1] == "ela_active_area_ratio"
+    assert names[10:] == ["ela_active_area_ratio", "ghost_image_path"]  # 새 필드는 맨 끝에 기본값과 함께
     _assert_sane(r)
     assert r.ela_image_path == tmp_path / "ela.png"
+    assert r.ghost_image_path is None  # ghost_out_path 를 안 주면 의심 영역 지도를 만들지 않음
 
 
 # 2. ELA 이미지 크기 = 입력 크기 (가로형·세로형 둘 다)
