@@ -1,0 +1,27 @@
+# 실험 004 — 편향 제거 데이터 (Synthbuster + RAISE + Tiny-GenImage)  [Colab 실행 당시 이름: exp003_debias]
+# exp002 와 다른 점: 학습 데이터만 바꿈 (백본 CLIP ViT-L/14·헤드·변형은 exp002 와 같음)
+# 1. 실사: RAISE 카메라 원본 500 + ImageNet 4000 / AI: Synthbuster 6종 + Tiny-GenImage 3종 각 500 / 세트 D: DALL·E 3, Firefly
+# 2. 실사·AI 모두 같은 무작위 축소(짧은 변 256~320) + 무작위 JPEG(80%, 품질 70~95) → 크기·압축으로 구분 불가
+#    (exp003_jpeg96 은 JPEG 품질을 96 으로 고정해서 맞추는 방식, 이 실험은 크기·품질을 둘 다 무작위로 섞는 방식)
+# 3. 데이터 만들기: scripts/00_prepare_debias.py (synthbuster → raise → tiny → build)
+# 4. 서버 추론 규칙: 짧은 변 288 로 축소 → 가운데 256 → 224 (backend stage3_model.prepare_input 과 같아야 함)
+# 5. manifest: exp005 와 같은 목록에서 폰 사진(source=phone)만 뺀 것 (augmented_nophone.csv) → 피처 캐시를 exp005 와 같이 씀
+name: exp004_debias
+seed: 42
+
+manifest: data/manifests/augmented_nophone.csv
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+
+input_mode: resize
+image_size: 224
+batch_size: 64
+
+train_variants: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+eval_variants: []
+
+head:
+  C: 1.0
+  max_iter: 2000

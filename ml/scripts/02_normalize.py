@@ -62,6 +62,17 @@ def match_jpeg(im: Image.Image, label: int, quality: int) -> tuple[Image.Image |
         return j.convert("RGB"), "AI-압축"
 
 
+# 저장 파일 이름
+# 1. 기본은 group_id (원본 1장 = 그룹 1개인 데이터, 예: Tiny-GenImage)
+# 2. 한 그룹에 원본이 여러 장이면(예: RAISE 실사 1장 + 같은 장면의 Synthbuster AI 6장, 폰 사진 1장의 편향 제거 5버전)
+#    group_id 만 쓰면 서로 덮어써서 라벨이 다른 줄이 같은 파일을 가리킴 → 출처·생성기·원본 이름을 붙여 구분
+def out_name(r: dict[str, str], shared: set[tuple[str, str]]) -> str:
+    gid = r["group_id"].replace("/", "__")
+    if (r["split"], r["group_id"]) not in shared:
+        return gid
+    return f"{gid}__{r['source']}_{r['generator']}_{Path(r['path']).stem}".replace("/", "__")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="형식·크기 통일, 메타데이터 제거")
     ap.add_argument("--manifest", required=True)
@@ -73,6 +84,8 @@ def main() -> None:
     args = ap.parse_args()
 
     rows = read_manifest(resolve(args.manifest))
+    cnt = Counter((r["split"], r["group_id"]) for r in rows)
+    shared = {k for k, n in cnt.items() if n > 1}  # 원본이 여러 장인 그룹
     out_dir = resolve(args.out_dir)
     out_rows, skipped, upscaled = [], 0, 0
     reasons: Counter = Counter()
@@ -95,7 +108,7 @@ def main() -> None:
         img, resized = center_square(img, args.size)
         upscaled += resized
 
-        dst = out_dir / r["split"] / f"{r['group_id'].replace('/', '__')}.png"
+        dst = out_dir / r["split"] / f"{out_name(r, shared)}.png"
         dst.parent.mkdir(parents=True, exist_ok=True)
         img.save(dst, format="PNG")  # info 를 넘기지 않으므로 EXIF 등 메타데이터는 저장되지 않음
 
