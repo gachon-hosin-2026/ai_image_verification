@@ -1,0 +1,26 @@
+# 실험 008 — 갤럭시 사진 추가, 기종 섞어서 나누기
+# exp005 와 다른 점: 실사에 갤럭시 원본 사진(S26+, S26 Ultra, S25 Ultra, Z Flip8)의 약 70% × 편향 제거 5버전 추가 (이것 하나만 바꿈)
+# exp007 과 다른 점: exp007 은 S25 Ultra 를 통째로 시험에 남겨 "처음 보는 기종" 을 확인, exp008 은 네 기종 모두 70:30 → 서버용 최종 후보
+# 1. 나누기: 촬영 시각이 2분 안으로 이어지는 사진 = 같은 장면 → 기종마다 장면 단위로 70% 학습 / 30% 시험 (run_exp008_galaxy_mix.py 2단계)
+#    그 밖의 기종(아이폰·구형 갤럭시)은 전부 시험
+# 2. 데이터: scripts/00_prepare_debias.py add-real --src <갤럭시 학습 폴더> --source galaxy --force-split A
+# 확인할 것: 갤럭시 시험 사진 정답 비율이 exp005 보다 오르고, 아이폰·AI 탐지는 유지되는지
+name: exp008_galaxy_mix
+seed: 42
+
+manifest: data/manifests/augmented.csv
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+
+input_mode: resize
+image_size: 224
+batch_size: 64
+
+train_variants: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+eval_variants: []
+
+head:
+  C: 1.0
+  max_iter: 2000

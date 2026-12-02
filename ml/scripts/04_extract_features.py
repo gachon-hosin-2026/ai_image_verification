@@ -51,7 +51,7 @@ def main() -> None:
     with torch.inference_mode():
         for i in tqdm(range(0, len(todo), bs), desc="features"):
             batch_paths = todo[i : i + bs]
-            x = torch.stack([load_image(resolve(p), size, mode) for p in batch_paths])
+            x = torch.stack([load_image(resolve(p), size, mode, cfg.get("crop_region", 448)) for p in batch_paths])
             x = normalize(x, mean, std).to(device)
             f = model(x).float().cpu().numpy()
             for p, v in zip(batch_paths, f):

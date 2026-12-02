@@ -94,6 +94,8 @@ def artifacts_dir(cfg: dict[str, Any]) -> Path:
 # 피처 캐시 위치: 백본·입력 방식이 같으면 다른 실험도 같은 파일을 재사용
 def feature_cache_path(cfg: dict[str, Any]) -> Path:
     key = f"{cfg.get('backbone_lib', 'timm')}-{cfg['backbone']}__{cfg.get('input_mode', 'resize')}{cfg.get('image_size', 224)}"
+    if cfg.get("clip_layers"):  # CLIP 중간층 특징을 같이 쓰면 피처가 달라지므로 캐시를 따로 둠 (exp010)
+        key += "__L" + "-".join(str(i) for i in cfg["clip_layers"])
     key = key.replace("/", "_").replace(":", "_")
     d = ML_DIR / "artifacts" / "features"
     d.mkdir(parents=True, exist_ok=True)

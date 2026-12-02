@@ -1,0 +1,25 @@
+# 실험 009 — 판단층(head) 튜닝
+# exp008 과 다른 점: 판단층의 규제 세기 C 와 원본 사진 가중치(orig_weight)를 세트 B 로 고름 (피처·데이터 같음)
+# 후보: C [0.03, 0.1, 0.3, 1.0, 3.0] × 원본 가중치 [1.0, 2.0, 4.0] → 세트 B 변형별 정확도 평균이 가장 높은 것
+# 원본 가중치: 학습의 5/6 이 변형(카톡·캡처 등)이라 원본 성능이 묻히는 것을 막으려는 것
+# 고른 과정: experiments 의 exp009 보고서 / run_exp009_010.py
+name: exp009_head
+seed: 42
+
+manifest: data/manifests/augmented.csv
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+
+input_mode: resize
+image_size: 224
+batch_size: 64
+
+train_variants: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+eval_variants: []
+
+head:
+  C: 3.0
+  max_iter: 3000
+  orig_weight: 2.0

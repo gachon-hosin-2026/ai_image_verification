@@ -20,12 +20,14 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backbones import IMAGENET_MEAN, IMAGENET_STD, build_backbone  # noqa: E402
+from backbones import IMAGENET_MEAN, IMAGENET_STD, build_backbone, clip_multilayer  # noqa: E402
 from common import LABEL_REAL, artifacts_dir, load_config, rel, set_seed  # noqa: E402
 
 
+# 판단층이 여러 개면(앙상블, exp013) 각 실사 확률의 평균을 냄
+# weight: (판단층 수, 특징 차원), bias: (판단층 수,)  — 판단층 1개면 예전과 똑같음
 class Detector(torch.nn.Module):
-    def __init__(self, backbone, mean, std, weight: np.ndarray, bias: float):
+    def __init__(self, backbone, mean, std, weight: np.ndarray, bias):
         super().__init__()
         self.backbone = backbone
         # ImageNet 정규화 → 0~1 → 백본 정규화 로 바꾸는 값
@@ -33,23 +35,25 @@ class Detector(torch.nn.Module):
         self.register_buffer("in_std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
         self.register_buffer("bb_mean", torch.tensor(mean).view(1, 3, 1, 1))
         self.register_buffer("bb_std", torch.tensor(std).view(1, 3, 1, 1))
-        self.head = torch.nn.Linear(weight.shape[0], 1)
+        weight = np.atleast_2d(weight)
+        self.head = torch.nn.Linear(weight.shape[1], weight.shape[0])
         with torch.no_grad():
-            self.head.weight.copy_(torch.from_numpy(weight).float().view(1, -1))
-            self.head.bias.fill_(float(bias))
+            self.head.weight.copy_(torch.from_numpy(weight).float())
+            self.head.bias.copy_(torch.tensor(np.atleast_1d(bias), dtype=torch.float32))
 
     def forward(self, x):
         x = x * self.in_std + self.in_mean          # backend 입력을 0~1 로 되돌림
         x = (x - self.bb_mean) / self.bb_std        # 백본이 기대하는 정규화
         pooled, patches = _patch_features(self.backbone, x)
-        p_real = torch.sigmoid(self.head(pooled))
+        p_real = torch.sigmoid(self.head(pooled)).mean(-1, keepdim=True)
         if patches is None:
             return p_real
-        return p_real, torch.sigmoid(self.head(patches)).squeeze(-1)  # patch_map (N, h, w)
+        return p_real, torch.sigmoid(self.head(patches)).mean(-1)  # patch_map (N, h, w)
 
 
 # 백본 출력(전체 특징) + 조각별 특징 (N, h, w, 차원)
 # 1. CLIP ViT (open_clip, 클래스 토큰 방식): 마지막 층의 패치 토큰을 전체 특징과 같은 공간(proj)으로 보냄
+#    (clip_layers 가 있으면 그 층들의 패치 토큰도 이어 붙임 → backbones.clip_multilayer)
 # 2. timm CNN (ConvNeXt 등): 마지막 특징 지도의 각 위치를 1×1 이미지처럼 헤드 앞단(pool·norm)에 통과시킴
 # 3. 그 밖의 백본은 조각별 특징 없음 (None) → p_real 만 내보내고, backend 는 히트맵 없이 동작
 # 4. 전체 특징은 원래 백본 출력과 같은 값이어야 함 → main() 에서 자동 확인
@@ -58,6 +62,10 @@ def _patch_features(backbone, x):
     if clip is not None:
         v = clip.visual
         if getattr(v, "attn_pool", None) is None and getattr(v, "pool_type", "") == "tok" and v.proj is not None:
+            if getattr(backbone, "layers", None):  # 중간층 특징을 같이 쓰는 경우 (exp010): 조각별 특징도 같은 층들을 이어 붙임
+                pooled, tokens = clip_multilayer(v, x, backbone.layers, with_patches=True)
+                gh, gw = v.grid_size
+                return pooled, tokens.reshape(-1, gh, gw, tokens.shape[-1])
             t = v.transformer(v._embeds(x))
             pooled, tokens = v._pool(t)
             pooled, tokens = pooled @ v.proj, tokens @ v.proj
@@ -96,13 +104,22 @@ def main() -> None:
     set_seed(cfg.get("seed", 42))  # 04 단계와 같은 시드 (가중치 없이 테스트할 때도 같은 백본이 되도록)
     out = artifacts_dir(cfg)
     head_path = out / "head.joblib"
-    if not head_path.exists():
+    if not cfg.get("ensemble_heads") and not head_path.exists():
         sys.exit(f"{rel(head_path)} 가 없습니다. 05_train_head.py 를 먼저 실행하세요.")
+    out.mkdir(parents=True, exist_ok=True)
 
-    saved = joblib.load(head_path)
-    weight, bias = fold_head(saved["pipeline"])
     backbone, dim, mean, std = build_backbone(cfg)
-    model = Detector(backbone, mean, std, weight, bias).eval()
+    # ensemble_heads: 여러 실험의 판단층을 한 파일로 (백본은 이 설정의 것 하나만 계산)
+    # 특징 차원이 짧은 판단층(예: 마지막 층 768차원)은 특징의 끝부분에 적용 — clip_multilayer 가 마지막 특징을 맨 뒤에 붙이기 때문
+    names = cfg.get("ensemble_heads") or []
+    folds = [fold_head(joblib.load(out.parent / n / "head.joblib")["pipeline"]) for n in names] if names \
+        else [fold_head(joblib.load(head_path)["pipeline"])]
+    weight = np.zeros((len(folds), dim), dtype=np.float32)
+    for i, (w, _) in enumerate(folds):
+        if len(w) > dim:
+            sys.exit(f"판단층 차원({len(w)})이 백본 특징({dim})보다 큽니다.")
+        weight[i, dim - len(w):] = w
+    model = Detector(backbone, mean, std, weight, np.array([b for _, b in folds], dtype=np.float32)).eval()
 
     size = cfg.get("image_size", 224)
     dummy = torch.randn(2, 3, size, size)
@@ -140,7 +157,8 @@ def main() -> None:
 
     mb = onnx_path.stat().st_size / 1e6
     heat = "없음 (이 백본은 미지원)" if patches is None else f"patch_map(N,{patches.shape[1]},{patches.shape[2]})"
-    print(f"✅ {rel(onnx_path)} ({mb:.1f} MB) · 입력 input(N,3,{size},{size}) → 출력 p_real(N,1) · 히트맵 {heat} · 오차 {diff:.2e}")
+    ens = f" · 판단층 {len(folds)}개 평균 ({', '.join(names)})" if names else ""
+    print(f"✅ {rel(onnx_path)} ({mb:.1f} MB) · 입력 input(N,3,{size},{size}) → 출력 p_real(N,1) · 히트맵 {heat}{ens} · 오차 {diff:.2e}")
     print("   backend/models/detector.onnx 로 복사해서 사용하세요. (Git 에는 올리지 않음)")
 
 

@@ -1,5 +1,5 @@
 """
-편향 제거 데이터 준비 (exp004·exp005) — Synthbuster + RAISE + Tiny-GenImage (+ 직접 찍은 사진), 크기·압축 편향 제거
+편향 제거 데이터 준비 (exp004·exp005·exp006) — Synthbuster + RAISE + Tiny-GenImage (+ 직접 찍은 사진), 크기·압축 편향 제거
 
 배경: exp000~002 는 Tiny-GenImage(실사 = 작은 JPEG 웹 사진, AI = 큰 PNG)로 학습해서
       모델이 생성 흔적 대신 "크기·JPEG 압축"으로 구분하는 지름길을 배움 (논문 "Fake or JPEG?" 2024 과 같은 문제)
@@ -21,12 +21,18 @@
   python scripts/00_prepare_debias.py add-real --src 내사진폴더 --source phone   # (exp005)
   python scripts/02_normalize.py --manifest data/manifests/base.csv --size 256  # 이후 03 → 04 → 05 → 06 는 기존과 같음
 
+  exp006 (사진을 덜 줄이기): 짧은 변 448~512 로만 줄이고, 그보다 작은 원본은 뺌 → 02 는 --size 448
+  python scripts/00_prepare_debias.py build --clean --per-gen 300 --short-min 448 --short-max 512 --min-short 448 --reserve-real 900
+  python scripts/00_prepare_debias.py add-real --src 내사진폴더 --source phone --short-min 448 --short-max 512 --min-short 448
+  → 04 는 input_mode: crop5 (448 영역의 224 조각 5개 중 하나로 학습, 서버·평가는 5개 평균)
+
 데이터 출처·라이선스 (모두 비상업 연구·교육용, 이미지는 Git 에 올리지 않음)
   - Synthbuster: Zenodo 10066460, CC BY-NC-SA 4.0
   - RAISE-1k: http://loki.disi.unitn.it/RAISE/ (신청서 + 약관 동의, 논문 인용 필요: Dang-Nguyen et al., ACM MMSys 2015)
   - Tiny-GenImage: Hugging Face TheKernel01/Tiny-GenImage, CC BY-NC-SA 4.0
 
-서버(Stage 3) 추론 규칙과 짝: 짧은 변을 288 로 줄임(작으면 그대로) → 가운데 256 → 224
+서버(Stage 3) 추론 규칙과 짝 (exp004·005): 짧은 변을 288 로 줄임(작으면 그대로) → 가운데 256 → 224
+  (exp006: 짧은 변 480 → 가운데 448 → 224 조각 5개의 실사 확률 평균, backbones.five_crops)
 학습 때 짧은 변을 [256, 320] 에서 무작위로 줄이므로 288 은 학습 범위 한가운데
 - 범위를 좁게 잡은 이유: 실사 대부분(ImageNet)은 원래 짧은 변 ~375 라 더 키울 수 없음 → 범위가 넓으면 "크면 AI" 꼼수가 생김
 - 원래 256px 인 생성기(ADM·VQDM·GLIDE)는 뺌: 축소를 한 번도 안 거쳐서 "축소 흔적 없으면 AI" 꼼수가 생김
@@ -296,11 +302,31 @@ def cmd_tiny(a) -> None:
 # 1. 짧은 변 목표값 t 를 [short_min, short_max] 에서 뽑아, 이미지가 더 크면 t 로 축소 (확대는 안 함)
 # 2. jpeg_prob 확률로 JPEG(품질 q_min~q_max) 저장, 나머지는 PNG
 # 3. 이미지마다 경로로 시드를 정해서 다시 실행해도 같은 결과
-def debias(img: Image.Image, key: str, a) -> tuple[bytes, str, dict]:
+# 4. (exp011) JPEG 이력 맞추기: 원본이 손실 압축이 아닌 이미지(AI 의 PNG, RAISE)는 pre_jpeg_prob 확률로
+#    "예전에 한 번 JPEG 로 저장됐던 흔적" 을 먼저 만듦 → 크기 t×m (m 은 1 ~ pre_scale_max, 로그 균등) 에서 JPEG 저장 후 t 로 축소
+#    이유: 실사(ImageNet 웹 JPEG, 폰 JPEG·HEIC)는 원래 손실 압축 이력이 있고 AI(PNG)는 없어서,
+#    축소·재압축 뒤에도 남는 희미한 이력을 "실사 단서" 로 배움 (exp010 이 JPEG 로 저장한 AI 이미지를 실사로 판정한 원인)
+LOSSY = {"JPEG", "MPO", "HEIF", "HEIC", "AVIF"}  # 원래 손실 압축으로 저장된 형식 (MPO = 갤럭시·아이폰의 여러 장 JPEG)
+
+
+def debias(img: Image.Image, key: str, a, lossy_src: bool = False) -> tuple[bytes, str, dict]:
     rng = np.random.default_rng(int(hashlib.sha256(f"{a.seed}:{key}".encode()).hexdigest()[:12], 16))
     img = img.convert("RGB")
     w, h = img.size
     t = int(rng.integers(a.short_min, a.short_max + 1))
+    hist = 1 if lossy_src else 0
+    pre_p = getattr(a, "pre_jpeg_prob", 0.0)
+    if pre_p > 0 and not lossy_src and rng.random() < pre_p:
+        m = float(np.exp(rng.uniform(0.0, np.log(max(1.0, a.pre_scale_max)))))
+        mid = t * m
+        if min(w, h) > mid:
+            s = mid / min(w, h)
+            img = img.resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS)
+        b = io.BytesIO()
+        img.save(b, "JPEG", quality=int(rng.integers(a.pre_q_min, a.pre_q_max + 1)))
+        img = Image.open(io.BytesIO(b.getvalue())).convert("RGB")
+        w, h = img.size
+        hist = 1
     if min(w, h) > t:
         s = t / min(w, h)
         img = img.resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS)
@@ -308,9 +334,9 @@ def debias(img: Image.Image, key: str, a) -> tuple[bytes, str, dict]:
     if rng.random() < a.jpeg_prob:
         q = int(rng.integers(a.q_min, a.q_max + 1))
         img.save(buf, "JPEG", quality=q)
-        return buf.getvalue(), ".jpg", {"short": min(img.size), "q": q}
+        return buf.getvalue(), ".jpg", {"short": min(img.size), "q": q, "hist": hist}
     img.save(buf, "PNG")
-    return buf.getvalue(), ".png", {"short": min(img.size), "q": 0}
+    return buf.getvalue(), ".png", {"short": min(img.size), "q": 0, "hist": hist}
 
 
 def _group_id(source: str, stem: str) -> str:
@@ -328,6 +354,22 @@ def _list(folder: Path) -> list[str]:
     return [str(p) for p in sorted(folder.glob("*")) if p.suffix.lower() in EXTS] if folder.exists() else []
 
 
+# 짧은 변이 min_short 이상인 이미지만 남김 (exp006: 작은 이미지는 축소를 못 거쳐 "축소 흔적 없음" 꼼수가 생기므로 뺌)
+def _big(paths: list[str], min_short: int, label: str = "") -> list[str]:
+    if min_short <= 0 or not paths:
+        return paths
+    keep = []
+    for p in paths:
+        try:
+            with Image.open(p) as im:
+                if min(im.size) >= min_short:
+                    keep.append(p)
+        except Exception:
+            pass
+    log(f"  크기 필터 {label}: {len(keep)}/{len(paths)}장 (짧은 변 ≥ {min_short})")
+    return keep
+
+
 def cmd_build(a) -> None:
     ml = Path(a.ml_dir).resolve()
     sys.path.insert(0, str(ml))
@@ -338,7 +380,7 @@ def cmd_build(a) -> None:
     items: list[tuple[str, int, str, str, bool]] = []   # (원본 경로, 라벨, 출처, 생성기, 세트 D 여부)
 
     def add_ai(source: str, gen: str, paths: list[str], unseen: bool) -> int:
-        sel = _pick(paths, a.per_gen, a.seed)
+        sel = _pick(_big(paths, a.min_short, f"{source}/{gen}"), a.per_gen, a.seed)
         items.extend((p, LABEL_AI, source, gen, unseen) for p in sel)
         if not sel:
             log(f"⚠️ {source}/{gen}: 이미지가 없습니다")
@@ -355,13 +397,14 @@ def cmd_build(a) -> None:
         add_ai("tiny", norm(g), _list(tiny / norm(g)) if tiny else [], True)
 
     # 실사: RAISE 전부 + 모자란 만큼 ImageNet(Tiny 실사) → 학습용 AI 수와 맞춤
-    raise_paths = _list(Path(a.raise_dir)) if a.raise_dir else []
+    raise_paths = _big(_list(Path(a.raise_dir)) if a.raise_dir else [], a.min_short, "raise")
     raise_sel = _pick(raise_paths, min(len(raise_paths), n_train_ai), a.seed)
-    imnet = _pick(_list(tiny / "real") if tiny else [], max(0, n_train_ai - len(raise_sel)), a.seed)
+    need = max(0, n_train_ai - len(raise_sel) - a.reserve_real)  # reserve_real: 나중에 add-real 로 넣을 실사 몫 (예: 폰 사진)
+    imnet = _pick(_big(_list(tiny / "real") if tiny else [], a.min_short, "imagenet"), need, a.seed) if need else []
     items.extend((p, LABEL_REAL, "raise", "real-raise", False) for p in raise_sel)
     items.extend((p, LABEL_REAL, "imagenet", "real-imagenet", False) for p in imnet)
-    if len(raise_sel) + len(imnet) < n_train_ai:
-        log(f"⚠️ 실사가 부족합니다: 실사 {len(raise_sel) + len(imnet)} < 학습 AI {n_train_ai}")
+    if len(raise_sel) + len(imnet) + a.reserve_real < n_train_ai:
+        log(f"⚠️ 실사가 부족합니다: 실사 {len(raise_sel) + len(imnet)} (+ 추가 예정 {a.reserve_real}) < 학습 AI {n_train_ai}")
 
     out_root = ml / "data" / "raw"
     if out_root.exists() and a.clean:
@@ -372,7 +415,7 @@ def cmd_build(a) -> None:
         stem = Path(src).stem
         kind = "unseen" if unseen else ("real" if label == LABEL_REAL else "ai")
         with Image.open(src) as im:
-            data, ext, info = debias(im, f"{source}/{gen}/{stem}", a)
+            data, ext, info = debias(im, f"{source}/{gen}/{stem}", a, lossy_src=im.format in LOSSY)
         dst = out_root / kind / f"{source}_{gen}" / f"{stem}{ext}"
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(data)
@@ -403,7 +446,8 @@ def cmd_build(a) -> None:
         sh = np.array([i["short"] for l, i in infos if l == lab])
         qs = np.array([i["q"] for l, i in infos if l == lab])
         if len(sh):
-            log(f"  {name}: 짧은 변 중앙값 {np.median(sh):.0f} (25~75%: {np.percentile(sh, 25):.0f}~{np.percentile(sh, 75):.0f}) · JPEG 비율 {np.mean(qs > 0):.0%} · JPEG 품질 중앙값 {np.median(qs[qs > 0]) if (qs > 0).any() else 0:.0f}")
+            hs = np.array([i.get("hist", 0) for l, i in infos if l == lab])
+            log(f"  {name}: 짧은 변 중앙값 {np.median(sh):.0f} (25~75%: {np.percentile(sh, 25):.0f}~{np.percentile(sh, 75):.0f}) · JPEG 비율 {np.mean(qs > 0):.0%} · JPEG 품질 중앙값 {np.median(qs[qs > 0]) if (qs > 0).any() else 0:.0f} · 이전 압축 이력 {np.mean(hs):.0%}")
 
     summary = {k: v for k, v in vars(a).items() if k != "func"}
     summary.update(n_rows=len(rows), n_train_ai=n_train_ai, n_raise=len(raise_sel), n_imagenet=len(imnet),
@@ -434,12 +478,18 @@ def cmd_add_real(a) -> None:
         rows, infos = [], []
         try:
             with Image.open(p) as im:
+                lossy = im.format in LOSSY
                 im = ImageOps.exif_transpose(im)
+                if min(im.size) < a.min_short:
+                    log(f"  건너뜀 (작음 {im.size[0]}×{im.size[1]}) {p.name}")
+                    return rows, infos
                 stem = re.sub(r"[^A-Za-z0-9_-]", "_", p.stem)
-                gid = f"{a.source}-{stem}"
-                split = assign_split(gid, seed=a.seed)
+                # --group-batch: 카톡 등으로 한 번에 받은 사진(이름_01, 이름_02 ...)은 같은 자리에서 연달아 찍은 경우가 많아
+                # 같은 그룹으로 묶음 → 학습·시험 세트에 비슷한 사진이 나뉘어 들어가는 것을 막음
+                gid = f"{a.source}-{re.sub(r'_[0-9]{1,3}$', '', stem) if a.group_batch else stem}"
+                split = a.force_split or assign_split(gid, seed=a.seed)  # --force-split A: 시험용을 따로 떼어 둔 경우 전부 학습에
                 for k in range(a.copies):
-                    data, ext, info = debias(im, f"{a.source}/{stem}/{k}", a)
+                    data, ext, info = debias(im, f"{a.source}/{stem}/{k}", a, lossy_src=lossy)
                     dst = out_dir / f"{stem}_v{k}{ext}"
                     dst.write_bytes(data)
                     rows.append({"path": rel(dst), "label": LABEL_REAL, "source": a.source, "generator": f"real-{a.source}",
@@ -462,7 +512,8 @@ def cmd_add_real(a) -> None:
     log(f"\n✅ {len(src)}장 × {a.copies}버전 = {len(new_rows)}줄 추가 → {a.manifest} (전체 {len(old) + len(new_rows)}줄)")
     log("  사진 수 기준 세트: " + ", ".join(f"{s} {photos[s]}장" for s in "ABC"))
     sh = np.array([i["short"] for i in infos]); qs = np.array([i["q"] for i in infos])
-    log(f"  편향 점검: 짧은 변 중앙값 {np.median(sh):.0f} · JPEG 비율 {np.mean(qs > 0):.0%} · JPEG 품질 중앙값 {np.median(qs[qs > 0]) if (qs > 0).any() else 0:.0f}  (exp003 실사·AI 와 비슷하면 정상: 약 286 · 80% · 82)")
+    hs = np.array([i.get("hist", 0) for i in infos])
+    log(f"  편향 점검: 짧은 변 중앙값 {np.median(sh):.0f} · JPEG 비율 {np.mean(qs > 0):.0%} · JPEG 품질 중앙값 {np.median(qs[qs > 0]) if (qs > 0).any() else 0:.0f} · 이전 압축 이력 {np.mean(hs):.0%}  (build 의 실사·AI 와 비슷하면 정상)")
     s = json.loads((ml / "data/raw/PREPARE_SUMMARY.json").read_text()) if (ml / "data/raw/PREPARE_SUMMARY.json").exists() else {}
     s.setdefault("added_real", {})[a.source] = {"src": str(a.src), "photos": len(src), "copies": a.copies, "rows": len(new_rows),
                                                 "split_photos": dict(photos)}
@@ -509,9 +560,15 @@ def main() -> None:
     s.add_argument("--per-gen", type=int, default=500)
     s.add_argument("--short-min", type=int, default=256)
     s.add_argument("--short-max", type=int, default=320)
+    s.add_argument("--min-short", type=int, default=0, help="짧은 변이 이보다 작은 원본은 뺌 (exp006: 448)")
+    s.add_argument("--reserve-real", type=int, default=0, help="add-real 로 나중에 넣을 실사 수 (ImageNet 을 그만큼 덜 채움)")
     s.add_argument("--jpeg-prob", type=float, default=0.8)
     s.add_argument("--q-min", type=int, default=70)
     s.add_argument("--q-max", type=int, default=95)
+    s.add_argument("--pre-jpeg-prob", type=float, default=0.0, help="(exp011) 손실 압축 이력이 없는 원본에 이전 JPEG 흔적을 만들 확률")
+    s.add_argument("--pre-q-min", type=int, default=75)
+    s.add_argument("--pre-q-max", type=int, default=97)
+    s.add_argument("--pre-scale-max", type=float, default=6.0, help="이전 JPEG 를 저장할 크기 = 목표 크기 × (1 ~ 이 값)")
     s.add_argument("--out", default="data/manifests/base.csv")
     s.add_argument("--workers", type=int, default=4)
     s.add_argument("--seed", type=int, default=42)
@@ -526,9 +583,16 @@ def main() -> None:
     s.add_argument("--manifest", default="data/manifests/base.csv")
     s.add_argument("--short-min", type=int, default=256)
     s.add_argument("--short-max", type=int, default=320)
+    s.add_argument("--min-short", type=int, default=0, help="짧은 변이 이보다 작은 사진은 뺌")
+    s.add_argument("--group-batch", action="store_true", help="이름_01, 이름_02 처럼 끝 번호만 다른 사진을 한 그룹으로 묶음")
+    s.add_argument("--force-split", choices=["A", "B", "C"], default=None, help="모든 사진을 이 세트에 넣음 (시험용을 미리 떼어 둔 경우 A)")
     s.add_argument("--jpeg-prob", type=float, default=0.8)
     s.add_argument("--q-min", type=int, default=70)
     s.add_argument("--q-max", type=int, default=95)
+    s.add_argument("--pre-jpeg-prob", type=float, default=0.0, help="(exp011) 손실 압축 이력이 없는 원본에 이전 JPEG 흔적을 만들 확률")
+    s.add_argument("--pre-q-min", type=int, default=75)
+    s.add_argument("--pre-q-max", type=int, default=97)
+    s.add_argument("--pre-scale-max", type=float, default=6.0, help="이전 JPEG 를 저장할 크기 = 목표 크기 × (1 ~ 이 값)")
     s.add_argument("--workers", type=int, default=4)
     s.add_argument("--seed", type=int, default=42)
     s.set_defaults(func=cmd_add_real)

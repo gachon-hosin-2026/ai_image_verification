@@ -1,0 +1,26 @@
+# 실험 010 — CLIP 중간층 특징 같이 쓰기
+# exp009 와 다른 점: CLIP 의 8·12·16·20번째 층 클래스 토큰을 마지막 특징 뒤에 이어 붙임 (768 → 4864차원)
+# 이유: 마지막 층은 의미 정보 위주, AI 흔적 같은 질감 정보는 중간 층에 더 많이 남아 있음
+# 판단층 C 는 exp009 와 같은 방식으로 세트 B 에서 다시 고름 (차원이 달라져 알맞은 규제 세기가 다름), 원본 가중치는 exp009 값
+# 서버: 06 이 같은 층들로 히트맵(patch_map)도 만듦, backend 입력·출력 형식은 그대로
+name: exp010_midlayer
+seed: 42
+
+manifest: data/manifests/augmented.csv
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+clip_layers: [8, 12, 16, 20]
+
+input_mode: resize
+image_size: 224
+batch_size: 64
+
+train_variants: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+eval_variants: []
+
+head:
+  C: 0.01
+  max_iter: 3000
+  orig_weight: 2.0

@@ -1,0 +1,20 @@
+# 실험 013 — exp011 + exp012 앙상블 (서버용 최종 후보)
+# 새로 학습하지 않음: exp011(마지막 층) 과 exp012(중간층) 판단층의 실사 확률을 평균냄 (가중치 없이 단순 평균)
+# 이유: exp011 은 최신 AI(ChatGPT·Gemini) 에 강하고 (ChatGPT 93%), exp012 는 진짜 사진·시험 세트에 강함 (C 정확도 95.2%)
+#       → 평균내면 시험 세트 C 원본 94.5%, 모든 변형 90% 이상, 최신 AI 44장 89~93%, 갤럭시 97.9%
+# 서버: 백본은 exp012 설정(중간층 포함) 으로 한 번만 계산 → 마지막 768차원에 exp011 판단층, 전체에 exp012 판단층 → 평균
+#       06_export_onnx.py 가 한 파일(detector.onnx)로 만듦, backend 입력·출력 형식은 그대로
+name: exp013_ensemble
+seed: 42
+
+manifest: data/manifests/augmented.csv
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+clip_layers: [8, 12, 16, 20]
+ensemble_heads: [exp011_jpeghist, exp012_jpeghist_mid]
+
+input_mode: resize
+image_size: 224
+batch_size: 64

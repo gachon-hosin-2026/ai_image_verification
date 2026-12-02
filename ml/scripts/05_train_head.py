@@ -90,9 +90,16 @@ def main() -> None:
         LogisticRegression(C=head_cfg.get("C", 1.0), max_iter=head_cfg.get("max_iter", 2000),
                            class_weight="balanced", random_state=seed),
     )
-    clf.fit(X_tr, y_tr)
+    # head.orig_weight: 원본(orig) 사진에 주는 가중치 (기본 1 = 변형과 같게). 변형이 학습의 5/6 이라 원본 성능이 묻히는 것을 막음
+    ow = float(head_cfg.get("orig_weight", 1.0))
+    sw = None
+    if ow != 1.0:
+        sw = np.array([ow if r["variant"] == "orig" else 1.0 for r in rows
+                       if r["split"] == SPLIT_TRAIN and r["variant"] in train_variants])
+    clf.fit(X_tr, y_tr, logisticregression__sample_weight=sw)
     real_col = list(clf.classes_).index(LABEL_REAL)
-    print(f"학습: 세트 A {len(y_tr)}장 (실사 {(y_tr == LABEL_REAL).sum()}, AI {(y_tr == LABEL_AI).sum()}) · 변형 {train_variants}")
+    print(f"학습: 세트 A {len(y_tr)}장 (실사 {(y_tr == LABEL_REAL).sum()}, AI {(y_tr == LABEL_AI).sum()}) · 변형 {train_variants}"
+          f" · C {head_cfg.get('C', 1.0)} · 원본 가중치 {ow}")
 
     # ── 평가 ──
     all_variants = sorted({r["variant"] for r in eval_rows}, key=lambda v: (v != "orig", v))
