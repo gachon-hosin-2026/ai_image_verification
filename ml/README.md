@@ -132,12 +132,12 @@ python scripts/03_augment.py --manifest data/manifests/normalized_jpeg96.csv \
 
 | 항목 | 현재 backend | 이 폴더 |
 |---|---|---|
-| 모델 입력 | 224×224 리사이즈, ImageNet 정규화 (`stage0_preprocess.py`) | 설정 `input_mode: resize` 가 같은 방식 |
+| 모델 입력 | 원본 가운데 256 자르기 → 224 BICUBIC 리사이즈, ImageNet 정규화 (`stage3_model.py` `prepare_input`) | `02_normalize --size 256` + 설정 `input_mode: resize` 와 같은 방식 |
 | 모델 출력 | 실사 확률 0~1 | `06_export_onnx.py` 가 실사 확률 1개를 출력 |
 | 파일 이름 | `backend/models/detector.onnx` | 같은 이름으로 내보냄 |
 
-`input_mode: center_crop` (리사이즈 없이 가운데 224 자르기)이 더 좋게 나오면,
-backend 전처리도 같이 바꿔야 하므로 **같은 PR 에서** `stage0_preprocess.py` 를 고치세요.
+- Stage 0 의 `model_tensor`(전체를 224 로 축소)는 학습 방식과 달라서 Stage 3 가 쓰지 않음
+- 자르는 크기·순서가 다른 모델(예: exp005 는 짧은 변 288 → 가운데 256 → 224)을 서비스에 넣으면 **같은 PR 에서** `stage3_model.py` 의 `prepare_input` 을 고치세요.
 
 ## Git 에 올리지 않는 것
 
