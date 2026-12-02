@@ -1,0 +1,25 @@
+# 실험 011 — JPEG 이력까지 맞춘 데이터 (마지막 층)
+# exp008 과 다른 점: 학습 데이터만 편향 제거 v2 로 바꿈 (모델·판단층 설정 같음)
+# 데이터: 편향 제거 v2 (AI PNG·RAISE 에 90% 확률로 이전 JPEG 흔적, 00_prepare_debias.py --pre-jpeg-prob 0.9)
+# 이유: 실사는 원래 손실 압축 이력이 있고 AI(PNG)는 없어서 남은 희미한 이력이 실사 단서가 됨 (exp010 의 JPEG 꼼수)
+# 확인할 것: 최신 AI(ai_test) 를 JPEG 로 저장해도 AI 로 판정하는지 + 시험 세트 정확도
+name: exp011_jpeghist
+seed: 42
+
+manifest: data/manifests/augmented.csv
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+
+input_mode: resize
+image_size: 224
+batch_size: 64
+
+train_variants: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+eval_variants: []
+
+head:
+  C: 1.0
+  max_iter: 2000
+  orig_weight: 1.0

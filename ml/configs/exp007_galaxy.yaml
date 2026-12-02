@@ -1,0 +1,26 @@
+# 실험 007 — 갤럭시 사진 추가 (처음 보는 기종 시험용 나누기)
+# exp005 와 다른 점: 실사에 갤럭시 원본 사진(S26+, S26 Ultra, Z Flip8) 98장 × 편향 제거 5버전 추가 (이것 하나만 바꿈)
+# 나누기: 사진 정보의 기종 이름으로 → S25 Ultra 전부(39장) + 그 밖의 기종(4장)은 학습에 안 씀 = 처음 보는 기종 시험
+#         학습분은 카톡 묶음 단위(--group-batch)로 A/B 세트에 나뉨
+# 1. 데이터: scripts/00_prepare_debias.py add-real --src <갤럭시 학습 폴더> --source galaxy --copies 5 --group-batch
+# 확인할 것: 처음 보는 S25 Ultra 오판이 exp005 보다 줄고, 아이폰·AI 탐지는 유지되는지
+# 서버용 최종 후보는 네 기종을 섞어 나눈 exp008
+name: exp007_galaxy
+seed: 42
+
+manifest: data/manifests/augmented.csv
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+
+input_mode: resize
+image_size: 224
+batch_size: 64
+
+train_variants: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+eval_variants: []
+
+head:
+  C: 1.0
+  max_iter: 2000
