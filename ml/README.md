@@ -101,6 +101,7 @@ python scripts/03_augment.py --manifest data/manifests/normalized_jpeg96.csv \
 - 실험: `configs/exp003_jpeg96.yaml` (맞춘 데이터로 학습·평가), `configs/exp003b_bias_check.yaml` (기존 데이터로 학습 → 맞춘 데이터로 평가)
 
 **결과 요약 ([reports/exp003.md](experiments/reports/exp003.md))**: 압축을 맞추면 깨끗한 사진 성능이 크게 오르지만(처음 보는 생성기 AUC 0.887 → 0.971), 증강 없이는 강하게 압축된 실사의 70% 이상을 AI 로 판정합니다. **압축 맞춤 + 증강(exp003) 을 추천**합니다.
+이후 크기·압축을 모두 무작위로 섞는 방식(exp004·005, `00_prepare_debias.py`)이 나와서, 서비스 모델 후보는 **exp005** 입니다 (reports/exp005.md).
 
 설정 파일에 `eval_manifest` 를 넣으면 **학습은 `manifest`, 평가는 `eval_manifest`** 로 합니다.
 세트(A/B/C/D)는 같은 `base.csv` 에서 나온 manifest 끼리는 똑같이 나뉘므로 누수가 생기지 않습니다.
@@ -131,12 +132,12 @@ python scripts/03_augment.py --manifest data/manifests/normalized_jpeg96.csv \
 
 | 항목 | 현재 backend | 이 폴더 |
 |---|---|---|
-| 모델 입력 | 224×224 리사이즈, ImageNet 정규화 (`stage0_preprocess.py`) | 설정 `input_mode: resize` 가 같은 방식 |
+| 모델 입력 | 원본 가운데 256 자르기 → 224 BICUBIC 리사이즈, ImageNet 정규화 (`stage3_model.py` `prepare_input`) | `02_normalize --size 256` + 설정 `input_mode: resize` 와 같은 방식 |
 | 모델 출력 | 실사 확률 0~1 | `06_export_onnx.py` 가 실사 확률 1개를 출력 |
 | 파일 이름 | `backend/models/detector.onnx` | 같은 이름으로 내보냄 |
 
-`input_mode: center_crop` (리사이즈 없이 가운데 224 자르기)이 더 좋게 나오면,
-backend 전처리도 같이 바꿔야 하므로 **같은 PR 에서** `stage0_preprocess.py` 를 고치세요.
+- Stage 0 의 `model_tensor`(전체를 224 로 축소)는 학습 방식과 달라서 Stage 3 가 쓰지 않음
+- 자르는 크기·순서가 다른 모델(예: exp005 는 짧은 변 288 → 가운데 256 → 224)을 서비스에 넣으면 **같은 PR 에서** `stage3_model.py` 의 `prepare_input` 을 고치세요.
 
 ## Git 에 올리지 않는 것
 
