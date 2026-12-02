@@ -43,7 +43,8 @@ DL_NEUTRAL_PROB = 0.5
 # 2. 1 = EXIF 회전 보정 + Mock 에서 실제 단계 연결 + ELA 저장 방향 계산 (feat/frontend-real-stages)
 # 3. 2 = ELA 의심 영역 지도(ghost_url) 추가 (feat/forensics-ela-ghost, 점수·수치는 그대로)
 # 4. 3 = 의심 영역 지도 표시 방식 변경 (z≥3 · 8블록 이상 덩어리만 · 최소 불투명도 0.35, 점수·수치는 그대로)
-PIPELINE_VERSION = 3
+# 5. 4 = 의심 영역 지도 반복 무늬 보정(MAD 하한) + 24MP 초과 사진은 ghost 건너뜀 (점수·수치는 그대로)
+PIPELINE_VERSION = 4
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
@@ -144,7 +145,7 @@ def _run_production(pre: PreprocessResult, analysis_id: str, models: LoadedModel
 
     meta = stage1_metadata.analyze_metadata(pre.raw_bytes, pre.exif_bytes, pre.mime)            # 원본 경로
     forensics = stage2_forensics.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, paths.ela, paths.ghost)  # 원본 경로
-    model =stage3_model.run_model(models.onnx_session, pre.model_tensor, pre.original_rgb, paths.gradcam)  # 리사이즈 경로
+    model = stage3_model.run_model(models.onnx_session, pre.model_tensor, pre.original_rgb, paths.gradcam)  # 리사이즈 경로
 
     features = {
         "dl_human_prob": model.dl_human_prob,

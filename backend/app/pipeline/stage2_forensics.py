@@ -1,6 +1,7 @@
 # Stage 2 — FFT 주파수 + ELA 압축 잔차 분석 코드 (ELA·FFT 구현 완료)
 # 1. 원본 픽셀로 고주파 패턴(FFT)과 재압축 차이(ELA)를 계산함
 # 2. 수치는 Stage 4 점수 계산에, ELA 이미지는 화면 표시에 쓰임
+#    → ELA 의심 영역 지도(ghost, 계산은 ela_ghost.py)도 여기서 불러 화면 표시용 이미지만 저장 (점수·수치와 무관)
 # 3. ⚠️ 반드시 리사이즈 안 한 원본(original_rgb / raw_bytes)만 사용. 줄이면 흔적이 사라짐
 # 4. 어떤 입력이 와도 예외를 밖으로 던지지 않음 → 계산 실패는 중립값(0점)이라서 분석 전체가 멈추지 않음 (Stage 1 과 같은 방식)
 # 5. 큰 배열은 정수(uint8·uint16)로만 다루고 통계는 256칸 히스토그램으로 계산 → 메모리가 적게 듦
@@ -230,9 +231,17 @@ def _safe_ela(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, ela_out_pat
 #    original_rgb 위에 덮음 → 크기·방향이 original_rgb 와 같아서 화면 슬라이더 겹침이 맞음
 # 3. 저장은 JPEG 품질 90·4:2:0 (GHOST_IMAGE_* 설명 참고)
 # 4. 어떤 예외도 밖으로 던지지 않음 → 경고 로그 + None (반쯤 쓴 파일은 지움) → ELA·FFT 결과와 분석 전체는 그대로
+# 5. 24MP(가로×세로 24,000,000) 초과면 계산 전에 건너뜀 → info 로그 + None (ELA·FFT 는 그대로)
+#    → 방향을 돌린 사본도 만들지 않아 큰 사진에서 메모리·시간이 늘지 않음 (60MP 실측: ghost 10.4~12.7초·추가 0.40GB)
 def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path: Path) -> Path | None:
     try:
         if not _is_rgb_uint8(original_rgb):
+            return None
+        if ela_ghost.too_large(original_rgb.shape[0], original_rgb.shape[1]):
+            logger.info(
+                "ELA 의심 영역 지도 건너뜀 (%d×%d, %dMP 초과): %s",
+                original_rgb.shape[1], original_rgb.shape[0], ela_ghost.GHOST_MAX_PIXELS // 1_000_000, out_path,
+            )
             return None
         is_jpeg = _source_kind(raw_bytes, mime) == KIND_JPEG
         orientation = _stored_orientation(raw_bytes) if is_jpeg else 1

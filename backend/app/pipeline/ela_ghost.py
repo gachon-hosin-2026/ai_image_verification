@@ -3,8 +3,10 @@
 #    → 다른 품질로 저장됐던 조각을 붙인 곳이 그 품질에서 차이가 작아짐 (편집 위치 표시)
 # 2. ⚠️ 화면 표시(설명) 전용. 점수·판정·Stage 4 피처에는 쓰지 않음 (사진 단위 판정 성능은 아직 검증 안 됨)
 # 3. 입력은 "파일에 저장된 방향" RGB (ELA 와 같은 방식으로 되돌린 것) → JPEG 8×8 블록 격자와 맞아야 흔적이 보임
-# 4. 품질별 전체 해상도 배열은 바로 버리고 블록 평균만 남김 → 12MP 에서 블록 배열 전체 약 1.5MB
+# 4. 품질별 전체 해상도 배열은 바로 버리고 블록 평균만 남김 → 12MP 에서 블록 배열 전체 약 3MB (float64, 품질 8개)
 # 5. stage2_forensics 를 import 하지 않음 → 순환 import 없음 (stage2 가 이 파일을 부르기만 함)
+# 6. 실측 (Windows): 12MP 약 1.3초·추가 약 100MB / 60MP 10.4초(방향 1)~12.7초(방향 6)·추가 약 0.40GB
+#    → 화면 표시 전용인데 Stage 2 시간을 2배 넘게 늘려서 24MP 초과는 건너뜀 (GHOST_MAX_PIXELS)
 from __future__ import annotations
 
 import io
@@ -22,9 +24,12 @@ GHOST_QUALITIES = (60, 65, 70, 75, 80, 85, 90, 95)
 # 1. GHOST_BLOCK: 16×16 블록 평균으로 차이를 잼 → JPEG 8×8 격자 2칸 단위라 격자와 어긋나지 않음
 # 2. GHOST_MIN_SIDE: 짧은 변 < 64 면 블록이 4줄도 안 돼 중앙값·MAD 가 의미 없음 → None (계산 안 함)
 # 3. GHOST_MAX_SIDE: 긴 변 > 65500 이면 Pillow JPEG 저장 한계 → None (ELA_MAX_SIDE 와 같은 기준)
+# 4. GHOST_MAX_PIXELS: 가로×세로 > 24,000,000(24MP) 이면 ghost 만 건너뜀 → None (ELA·FFT 는 그대로 계산)
+#    → 60MP 실측 10.4~12.7초·추가 0.40GB 라 표시용으로는 너무 무거움. 보통 폰 사진(12MP)·고화소 모드 일부(24MP 이하)는 계산
 GHOST_BLOCK = 16
 GHOST_MIN_SIDE = 64
 GHOST_MAX_SIDE = 65500
+GHOST_MAX_PIXELS = 24_000_000
 
 # 평평한 블록·단색 판정
 # 1. GHOST_FLAT_MSE: 블록의 품질 8개 평균 차이(픽셀당 제곱 오차)가 이보다 작으면 평평한 블록 → 0점
@@ -38,7 +43,12 @@ GHOST_FLAT_PTP = 1
 #    (저장소 밖 측정: 평균 나누기 픽셀 AUC 0.80~0.83 / 최소~최대 0.63~0.68)
 # 2. 품질마다 블록들의 중앙값·MAD(중앙값 절대 편차)로 z = (중앙값 − N) / (1.4826·MAD) → 다른 블록보다 유독 작으면 양수
 # 3. 블록 점수 = 품질들 중 가장 큰 z, 0 ~ GHOST_Z_MAX 로 자름 → NaN·Inf 없음
+# 4. GHOST_MAD_MIN: 품질별 MAD 가 0.001 보다 작으면 그 품질은 z=0 (계산에서 뺌)
+#    → 같은 무늬가 반복돼 블록 절반 이상의 곡선이 똑같으면 MAD=0 → 분모가 GHOST_EPS 만 남아 반복 아닌 곳이 전부 z=10 이 됐음
+#      (검토 실측: 반복 무늬 62.5% + 텍스처 37.5% 사진에서 텍스처 100% 칠해짐)
+#    → 편집 없는 사진 47장 실측 MAD 최소 0.0016 이라 보통 사진 결과는 그대로
 GHOST_MAD_SCALE = 1.4826
+GHOST_MAD_MIN = 0.001
 GHOST_EPS = 1e-6
 GHOST_Z_MAX = 10.0
 
@@ -68,13 +78,14 @@ _BLEND_ROWS = 512
 # 1. 입력: 저장 방향 RGB (H, W, 3) uint8, is_jpeg(원본이 JPEG 인지)
 # 2. 출력: (H//16, W//16) float32, 0~GHOST_Z_MAX → 클수록 "다른 부분과 저장 흔적이 다름"
 #    → 16 배수가 안 되는 오른쪽·아래 가장자리는 지도에 없음 (ghost_alpha 가 투명으로 채움)
-# 3. None: JPEG 아님(PNG·WebP 는 이전 JPEG 저장 흔적이 없어 의미 없음) / 형태 이상 / 짧은 변 < 64 / 긴 변 > 65500 / 단색
+# 3. None: JPEG 아님(PNG·WebP 는 이전 JPEG 저장 흔적이 없어 의미 없음) / 형태 이상 / 짧은 변 < 64 / 긴 변 > 65500
+#    / 24MP 초과(too_large) / 단색
 # 4. 실패는 예외 → 부르는 쪽(stage2 _safe_ghost)이 잡아서 경고 로그 + 이미지 없음
 def ghost_map(stored_rgb: np.ndarray, is_jpeg: bool) -> np.ndarray | None:
     if not is_jpeg or not _is_rgb_uint8(stored_rgb):
         return None
     h, w = stored_rgb.shape[:2]
-    if min(h, w) < GHOST_MIN_SIDE or max(h, w) > GHOST_MAX_SIDE:
+    if min(h, w) < GHOST_MIN_SIDE or max(h, w) > GHOST_MAX_SIDE or too_large(h, w):
         return None
 
     bh, bw = h // GHOST_BLOCK, w // GHOST_BLOCK
@@ -86,6 +97,13 @@ def ghost_map(stored_rgb: np.ndarray, is_jpeg: bool) -> np.ndarray | None:
     diffs = np.stack([_block_mse(gray, q, bh, bw) for q in GHOST_QUALITIES])
     del gray
     return _ghost_score(diffs)
+
+
+# 사진이 ghost 를 건너뛸 만큼 큰지 (가로×세로 > GHOST_MAX_PIXELS)
+# 1. stage2 _safe_ghost 가 방향을 돌린 사본을 만들기 전에 먼저 불러 info 로그를 남김 → 큰 사진에서 사본 메모리도 안 씀
+# 2. ghost_map 도 같은 검사를 함 → 직접 불러도 큰 사진은 None
+def too_large(h: int, w: int) -> bool:
+    return int(h) * int(w) > GHOST_MAX_PIXELS
 
 
 # 입력이 (H, W, 3) uint8 인지 확인
@@ -120,6 +138,7 @@ def _block_mse(gray: np.ndarray, quality: int, bh: int, bw: int) -> np.ndarray:
 # 1. 평평한 블록(평균 차이 < GHOST_FLAT_MSE)은 NaN 으로 빼고 계산 → 마지막에 0점
 # 2. 품질마다 남은 블록의 중앙값·MAD 로 z (설명은 GHOST_MAD_SCALE 묶음 주석)
 #    → 남은 블록이 없으면 전부 0점
+#    → MAD < GHOST_MAD_MIN 인 품질은 z=0 (반복 무늬에서 분모가 0 에 가까워 전부 튀는 것 방지)
 # 3. NaN·Inf 는 0, 0~GHOST_Z_MAX 로 자름
 def _ghost_score(diffs: np.ndarray) -> np.ndarray:
     mean = diffs.mean(axis=0)
@@ -132,6 +151,7 @@ def _ghost_score(diffs: np.ndarray) -> np.ndarray:
     med = np.median(norm, axis=1, keepdims=True)
     mad = np.median(np.abs(norm - med), axis=1, keepdims=True)
     z = (med - norm) / (GHOST_MAD_SCALE * mad + GHOST_EPS)
+    z = np.where(mad >= GHOST_MAD_MIN, z, 0.0)  # mad 는 (품질 수, 1) → 품질 줄 단위로 뺌
     score = np.nan_to_num(z.max(axis=0), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
     out[usable] = np.clip(score, 0.0, GHOST_Z_MAX)
     return out

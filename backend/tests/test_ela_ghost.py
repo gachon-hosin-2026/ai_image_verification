@@ -3,16 +3,19 @@
 #    → "q70 으로 압축한 조각을 붙이고 q92 로 저장" 하면 붙인 블록 점수가 높아야 함
 # 2. 실행: backend 폴더에서 python -m pytest tests/test_ela_ghost.py -q
 import io
+import logging
 
 import cv2
 import numpy as np
 import pytest
 from PIL import Image
 
+from app.pipeline import stage2_forensics as s2
 from app.pipeline.ela_ghost import (
     GHOST_ALPHA_MAX,
     GHOST_ALPHA_MIN,
     GHOST_BLOCK,
+    GHOST_MAX_PIXELS,
     GHOST_MIN_REGION,
     GHOST_Z_HIGH,
     GHOST_Z_LOW,
@@ -20,7 +23,13 @@ from app.pipeline.ela_ghost import (
     blend_overlay,
     ghost_alpha,
     ghost_map,
+    too_large,
 )
+from app.pipeline.stage0_preprocess import preprocess_bytes
+
+# EXIF 방향 태그 번호
+# 1. 테스트 JPEG 에 방향(1~8)을 넣을 때 씀 → Stage 0 이 이 값대로 돌린 original_rgb 를 만듦
+TAG_ORIENTATION = 0x0112
 
 
 # 사진 같은 텍스처 만들기
@@ -200,20 +209,39 @@ def test_blend_shape_mismatch_raises():
         blend_overlay(np.zeros((32, 32, 3), np.uint8), np.zeros((16, 32), np.uint8))
 
 
+# 12. 반복 무늬: 블록 절반 이상이 같은 무늬면 MAD=0 → 그 품질은 빼서 반복 아닌 텍스처가 통째로 칠해지지 않음
+#     (검토 때 쓴 합성 사진: 16px 무늬 반복 62.5% + 일반 텍스처 37.5%, q90 → 고치기 전 텍스처 100% 칠해짐)
+def test_repeated_pattern_not_painted():
+    rng = np.random.default_rng(0)
+    tile = np.clip(cv2.GaussianBlur(rng.normal(128, 50, (16, 16, 3)).astype(np.float32), (0, 0), 1), 0, 255).astype(np.uint8)
+    img = np.tile(tile, (32, 32, 1))  # 512×512 반복 무늬
+    img[:, 320:] = np.clip(
+        cv2.GaussianBlur(rng.normal(128, 50, (512, 192, 3)).astype(np.float32), (0, 0), 1.2), 0, 255
+    ).astype(np.uint8)  # 오른쪽 37.5% 는 일반 텍스처
+    stored = _roundtrip(img, 90)
+    alpha = ghost_alpha(ghost_map(stored, is_jpeg=True), *stored.shape[:2])
+    assert (alpha[:, 320:] > 0).mean() < 0.05
+    assert (alpha > 0).mean() < 0.05
+
+
+# 13. 24MP 초과 판정: 가로×세로 > 24,000,000 이면 True (딱 24,000,000 은 계산함)
+#     → ghost_map 도 None (메모리 없이 만든 큰 배열 뷰로 확인)
+def test_too_large_boundary():
+    assert not too_large(4000, 6000)                   # 24,000,000 → 계산
+    assert too_large(4000, 6001)                       # 24,004,000 → 건너뜀
+    assert too_large(6000, 4001)
+    big = np.broadcast_to(np.zeros((1, 1, 3), np.uint8), (4000, 6001, 3))  # 실제 메모리는 3바이트
+    assert big.shape[0] * big.shape[1] > GHOST_MAX_PIXELS
+    assert ghost_map(big, is_jpeg=True) is None
+
+
 # ── Stage 2 연결 (analyze_forensics 의 ghost_out_path) ─────────────────
-
-from dataclasses import astuple  # noqa: E402
-
-from app.pipeline import stage2_forensics as s2  # noqa: E402
-from app.pipeline.stage0_preprocess import preprocess_bytes  # noqa: E402
-
-TAG_ORIENTATION = 0x0112
-
 
 # 편집 사진(q70 조각 + q92 저장)의 JPEG 바이트 (방향 태그 선택)
 # 1. 픽셀은 "파일에 저장된 방향" 그대로 → orientation=6 이면 화면에서는 시계 방향 90도로 돌아 보임
-def _spliced_jpeg(orientation: int | None = None) -> tuple[bytes, np.ndarray]:
-    img = _texture(256, 384, 20)
+# 2. 기본 크기 260×390 은 16 배수가 아님 → 오른쪽·아래 가장자리(투명) 처리도 같이 확인
+def _spliced_jpeg(orientation: int | None = None, h: int = 260, w: int = 390) -> tuple[bytes, np.ndarray]:
+    img = _texture(h, w, 20)
     low = _roundtrip(img, 70)
     edited = img.copy()
     edited[64:160, 32:128] = low[64:160, 32:128]
@@ -244,7 +272,7 @@ def _numbers(r: s2.ForensicsResult) -> tuple:
             r.fft_delta, r.fft_detail, r.ela_delta, r.ela_detail, r.ela_active_area_ratio)
 
 
-# 12. JPEG → ghost 이미지 저장(원본과 같은 크기) + ELA·FFT 수치는 ghost 없이 부른 것과 완전히 같음
+# 14. JPEG → ghost 이미지 저장(원본과 같은 크기) + ELA·FFT 수치는 ghost 없이 부른 것과 완전히 같음
 def test_stage2_saves_ghost_and_keeps_numbers(tmp_path):
     raw, mask = _spliced_jpeg()
     pre = preprocess_bytes(raw)
@@ -257,19 +285,22 @@ def test_stage2_saves_ghost_and_keeps_numbers(tmp_path):
     assert _redness(shown, mask) > _redness(shown, ~mask) + 20  # 붙인 곳이 칠해짐
 
 
-# 13. 세로 사진(Orientation 6): ghost 이미지가 화면 방향(original_rgb)과 같은 크기, 칠한 위치도 화면 방향으로 돌아감
-def test_stage2_ghost_follows_orientation(tmp_path):
-    raw, mask = _spliced_jpeg(orientation=6)
+# 15. EXIF 방향 1~8 (뒤집힌 방향 2·4·5·7 포함): ghost 이미지가 화면 방향(original_rgb)과 같은 크기,
+#     칠한 위치도 화면 방향으로 돌아감 (16 배수가 아닌 크기 → 가장자리 포함)
+#     → 기대 위치 = stage2 _TO_DISPLAY[방향](저장 방향 마스크), 방향 1 은 그대로
+@pytest.mark.parametrize("orientation", [1, 2, 3, 4, 5, 6, 7, 8])
+def test_stage2_ghost_follows_orientation(tmp_path, orientation):
+    raw, mask = _spliced_jpeg(orientation=orientation)
     pre = preprocess_bytes(raw)
-    assert pre.original_rgb.shape[:2] == (384, 256)  # Stage 0 이 세로로 돌림
+    shown_mask = s2._TO_DISPLAY[orientation](mask) if orientation != 1 else mask
+    assert pre.original_rgb.shape[:2] == shown_mask.shape  # Stage 0 이 같은 방향으로 돌림
     r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
     shown = _read_rgb(r.ghost_image_path)
     assert shown.shape == pre.original_rgb.shape
-    shown_mask = np.rot90(mask, k=-1)  # 방향 6 = 시계 방향 90도 (stage2 _TO_DISPLAY[6])
     assert _redness(shown, shown_mask) > _redness(shown, ~shown_mask) + 20
 
 
-# 14. JPEG 이 아닌 원본(PNG·무손실 WEBP·손실 WEBP) → ghost 계산 안 함, 파일도 없음
+# 16. JPEG 이 아닌 원본(PNG·무손실 WEBP·손실 WEBP) → ghost 계산 안 함, 파일도 없음
 @pytest.mark.parametrize("fmt,kwargs,mime", [
     ("PNG", {}, "image/png"),
     ("WEBP", {"lossless": True}, "image/webp"),
@@ -284,7 +315,7 @@ def test_stage2_non_jpeg_no_ghost(tmp_path, fmt, kwargs, mime):
     assert not (tmp_path / "ghost.jpg").exists()
 
 
-# 15. ghost 계산·저장이 예외를 내도 analyze_forensics 는 예외 없음 + 수치 그대로 + 이미지 없음
+# 17. ghost 계산·저장이 예외를 내도 analyze_forensics 는 예외 없음 + 수치 그대로 + 이미지 없음
 @pytest.mark.parametrize("target", ["ghost_map", "blend_overlay"])
 def test_stage2_ghost_failure_is_isolated(tmp_path, monkeypatch, target):
     raw, _ = _spliced_jpeg()
@@ -301,8 +332,26 @@ def test_stage2_ghost_failure_is_isolated(tmp_path, monkeypatch, target):
     assert not (tmp_path / "ghost.jpg").exists()
 
 
-# 16. 이상한 입력(작은 사진·잘못된 배열)도 예외 없이 None
+# 18. 이상한 입력(작은 사진·잘못된 배열)도 예외 없이 None + ghost 파일도 안 생김
 @pytest.mark.parametrize("arr", [np.zeros((40, 40, 3), np.uint8), np.zeros((128, 128), np.uint8), np.zeros((0, 0, 3), np.uint8)])
 def test_stage2_odd_inputs_no_ghost(tmp_path, arr):
     r = s2.analyze_forensics(arr, b"\xff\xd8\xff", "image/jpeg", tmp_path / "ela.png", tmp_path / "ghost.jpg")
     assert r.ghost_image_path is None
+    assert not (tmp_path / "ghost.jpg").exists()
+
+
+# 19. 24MP 초과 JPEG → ghost 만 건너뜀: 계산 함수를 부르지 않고 info 로그 + None + 파일 없음
+#     → ELA·FFT 는 analyze_forensics 에서 따로 계산되므로 여기서는 _safe_ghost 만 직접 확인 (큰 배열은 메모리 없는 뷰)
+def test_stage2_large_photo_skips_ghost(tmp_path, monkeypatch, caplog):
+    big = np.broadcast_to(np.zeros((1, 1, 3), np.uint8), (6001, 4000, 3))
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("24MP 초과인데 ghost 를 계산함")
+
+    monkeypatch.setattr(s2.ela_ghost, "ghost_map", must_not_run)
+    with caplog.at_level(logging.INFO, logger=s2.logger.name):
+        out = s2._safe_ghost(big, b"\xff\xd8\xff", "image/jpeg", tmp_path / "ghost.jpg")
+    assert out is None
+    assert not (tmp_path / "ghost.jpg").exists()
+    assert any(rec.levelno == logging.INFO and "건너뜀" in rec.getMessage() for rec in caplog.records)
+    assert not any(rec.levelno >= logging.WARNING for rec in caplog.records)  # 실패가 아니라 경고 로그 없음
