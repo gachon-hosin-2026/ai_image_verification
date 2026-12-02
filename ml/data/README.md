@@ -36,7 +36,6 @@ data/
 ## 실제 유통 경로 테스트셋 만들기 (팀 전원)
 
 `03_augment.py` 의 변형은 흉내일 뿐이라, 실제 경로를 거친 이미지로 따로 확인합니다.
-1. `raw/own/` 의 이미지를 실제로 카카오톡 전송 → 받은 쪽에서 저장
-2. 인스타그램 업로드 → 다운로드 / 휴대폰 화면 캡처
-3. `raw/own_routes/kakao/`, `raw/own_routes/capture/` 처럼 경로별 폴더에 모으기
-4. 파일 이름은 원본과 같게 유지 (같은 group_id 로 묶기 위해)
+촬영 규칙·생성기 배정·카톡/캡처 방법·파일 이름은 **[docs/test-set-guide.md](../../docs/test-set-guide.md)** 를 따릅니다.
+- 원본은 `raw/own/`, 경로별 버전은 `raw/own_routes/kakao/`, `raw/own_routes/capture/` 에 같은 파일 이름으로
+- 이 세트는 **학습·메타 분류기·기준값 조정에 쓰지 않음** (평가 전용)
