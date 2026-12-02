@@ -43,12 +43,19 @@ GHOST_EPS = 1e-6
 GHOST_Z_MAX = 10.0
 
 # 화면 표시 기준
-# 1. z < 4 는 투명(원본 그대로), 4~8 사이는 점점 진하게, 8 이상은 가장 진하게 (불투명도 최대 0.6 → 원본이 비쳐 보임)
-#    → 편집 없는 사진에서 z≥4 블록 1.4%, z≥2 는 15.5% 라 2 는 너무 많이 칠해짐 (저장소 밖 측정)
-# 2. 색은 빨강 계열 한 가지 → "색이 진한 곳 = 의심" 으로 읽힘
-# 3. 표시용이라 수치·판정에는 영향 없음
-GHOST_Z_LOW = 4.0
+# 1. z ≥ 3 인 블록 중 8방향(상하좌우·대각선)으로 이어진 덩어리가 8블록 이상인 것만 칠함, 나머지는 투명(원본 그대로)
+#    → 혼자 튀는 블록(점)은 지우고 "영역" 만 남김 (저장소 밖 측정, 폰·줌 사진)
+#      편집 영역 색칠 4.9% → 7.8% / 편집 없는 사진 칠해진 비율 0.53% → 0.27% (z≥4 하나씩 칠하던 방식 대비)
+#    → 3×3 중앙값으로 매끄럽게 하는 방식은 신호가 0.1% 로 사라져서 안 씀
+# 2. 칠하는 블록은 불투명도 0.35 에서 시작해 z 가 8 이상이면 0.6 (사이는 직선)
+#    → 예전 방식(z 4~8 을 0~0.6)은 실제 편집 블록 대부분이 z 4~5 라 0.15 안팎으로 거의 안 보였음
+#    → 최대 0.6 이라 칠한 곳도 원본이 비쳐 보임
+# 3. 색은 빨강 계열 한 가지 → "색이 진한 곳 = 의심" 으로 읽힘
+# 4. 표시용이라 수치·판정에는 영향 없음
+GHOST_Z_LOW = 3.0
 GHOST_Z_HIGH = 8.0
+GHOST_MIN_REGION = 8
+GHOST_ALPHA_MIN = 0.35
 GHOST_ALPHA_MAX = 0.6
 GHOST_COLOR = (255, 32, 32)
 
@@ -131,13 +138,16 @@ def _ghost_score(diffs: np.ndarray) -> np.ndarray:
 
 
 # 의심 점수 지도 → 픽셀 불투명도 (H, W) uint8 (0~255)
-# 1. z ≤ GHOST_Z_LOW 는 0(투명), GHOST_Z_HIGH 이상은 GHOST_ALPHA_MAX × 255, 사이는 직선으로
-# 2. 블록 한 칸을 16×16 픽셀로 그대로 키움(nearest) → 블록 경계가 보여 "어느 블록" 인지 알 수 있음
-# 3. 16 배수 밖 오른쪽·아래 가장자리는 0 → 크기는 항상 (h, w) = 점수를 계산한 배열과 같은 방향·크기
+# 1. 칠할 블록 = z ≥ GHOST_Z_LOW 이고 8방향 연결 덩어리 크기 ≥ GHOST_MIN_REGION (_paint_mask)
+# 2. 칠할 블록 불투명도 = GHOST_ALPHA_MIN ~ GHOST_ALPHA_MAX (z 가 GHOST_Z_LOW → GHOST_Z_HIGH 일 때 직선), 나머지 0(투명)
+# 3. 블록 한 칸을 16×16 픽셀로 그대로 키움(nearest) → 블록 경계가 보여 "어느 블록" 인지 알 수 있음
+# 4. 16 배수 밖 오른쪽·아래 가장자리는 0 → 크기는 항상 (h, w) = 점수를 계산한 배열과 같은 방향·크기
+# 5. 덩어리는 점수 지도 방향과 상관없음 (8방향 연결은 회전·뒤집기해도 같음) → 저장 방향에서 계산해 돌려도 결과가 같음
 def ghost_alpha(score: np.ndarray, h: int, w: int) -> np.ndarray:
+    z = np.nan_to_num(score.astype(np.float32), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
     span = GHOST_Z_HIGH - GHOST_Z_LOW
-    level = np.clip((np.nan_to_num(score.astype(np.float32)) - GHOST_Z_LOW) / span, 0.0, 1.0)
-    blocks = np.rint(level * (GHOST_ALPHA_MAX * 255.0)).astype(np.uint8)
+    level = GHOST_ALPHA_MIN + (GHOST_ALPHA_MAX - GHOST_ALPHA_MIN) * np.clip((z - GHOST_Z_LOW) / span, 0.0, 1.0)
+    blocks = np.where(_paint_mask(z), np.rint(level * 255.0), 0).astype(np.uint8)
 
     alpha = np.zeros((h, w), dtype=np.uint8)
     bh, bw = blocks.shape
@@ -146,6 +156,20 @@ def ghost_alpha(score: np.ndarray, h: int, w: int) -> np.ndarray:
         ch, cw = min(h, big.shape[0]), min(w, big.shape[1])
         alpha[:ch, :cw] = big[:ch, :cw]
     return alpha
+
+
+# 칠할 블록 표시 (bh, bw) bool
+# 1. z ≥ GHOST_Z_LOW 인 블록을 cv2.connectedComponentsWithStats(8방향 연결)로 덩어리로 묶음
+# 2. 덩어리 블록 수(CC_STAT_AREA) ≥ GHOST_MIN_REGION 인 덩어리만 True → 혼자 튀는 블록·작은 점은 안 칠함
+# 3. 빈 지도·1줄 지도도 예외 없이 처리 (cv2 는 2차원 uint8 만 받아서 크기 0 이면 바로 전부 False)
+def _paint_mask(z: np.ndarray) -> np.ndarray:
+    hot = (z >= GHOST_Z_LOW).astype(np.uint8)
+    if hot.size == 0 or not hot.any():
+        return hot.astype(bool)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(hot, connectivity=8)
+    keep = stats[:, cv2.CC_STAT_AREA] >= GHOST_MIN_REGION
+    keep[0] = False  # 0번 라벨 = 배경 (z < GHOST_Z_LOW)
+    return keep[labels]
 
 
 # 원본 위에 의심 색 덮기 → (H, W, 3) uint8 RGB (불투명)

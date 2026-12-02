@@ -42,7 +42,8 @@ DL_NEUTRAL_PROB = 0.5
 # 1. 분석 결과(수치·판정·이미지)가 바뀌는 변경을 하면 1 씩 올림 → 예전 버전으로 저장된 캐시는 쓰지 않고 다시 분석
 # 2. 1 = EXIF 회전 보정 + Mock 에서 실제 단계 연결 + ELA 저장 방향 계산 (feat/frontend-real-stages)
 # 3. 2 = ELA 의심 영역 지도(ghost_url) 추가 (feat/forensics-ela-ghost, 점수·수치는 그대로)
-PIPELINE_VERSION = 2
+# 4. 3 = 의심 영역 지도 표시 방식 변경 (z≥3 · 8블록 이상 덩어리만 · 최소 불투명도 0.35, 점수·수치는 그대로)
+PIPELINE_VERSION = 3
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)

@@ -11,7 +11,9 @@ from PIL import Image
 
 from app.pipeline.ela_ghost import (
     GHOST_ALPHA_MAX,
+    GHOST_ALPHA_MIN,
     GHOST_BLOCK,
+    GHOST_MIN_REGION,
     GHOST_Z_HIGH,
     GHOST_Z_LOW,
     GHOST_Z_MAX,
@@ -117,22 +119,73 @@ def test_extreme_inputs_finite(arr):
     assert score.min() >= 0 and score.max() <= GHOST_Z_MAX
 
 
-# 6. ghost_alpha: 크기 (h, w), Z_LOW 이하 0 / Z_HIGH 이상 최대, 16 배수 밖 가장자리 0
+# 6. ghost_alpha: 크기 (h, w), 칠하는 덩어리는 Z_LOW 에서 최소 불투명도 · Z_HIGH 이상 최대, 16 배수 밖 가장자리 0
 def test_alpha_levels_and_edges():
-    score = np.array([[0.0, GHOST_Z_LOW, GHOST_Z_HIGH, GHOST_Z_MAX]], dtype=np.float32)
-    alpha = ghost_alpha(score, 20, 70)  # 블록 1×4 = 16×64 픽셀 + 가장자리
-    assert alpha.shape == (20, 70) and alpha.dtype == np.uint8
-    top = round(GHOST_ALPHA_MAX * 255)
-    assert alpha[0, 0] == 0 and alpha[0, 16] == 0
-    assert alpha[0, 32] == top and alpha[0, 48] == top
-    assert (alpha[16:, :] == 0).all() and (alpha[:, 64:] == 0).all()
+    score = np.zeros((2, 6), dtype=np.float32)  # 블록 2×6 = 32×96 픽셀 + 가장자리
+    score[:, 0] = 2.9                            # Z_LOW 바로 아래 → 덩어리에서 빠짐
+    score[:, 1] = GHOST_Z_LOW                    # 2×5 = 10블록 덩어리 (열 1~5)
+    score[:, 2] = (GHOST_Z_LOW + GHOST_Z_HIGH) / 2
+    score[:, 3] = GHOST_Z_HIGH
+    score[:, 4:] = GHOST_Z_MAX
+    alpha = ghost_alpha(score, 40, 100)
+    assert alpha.shape == (40, 100) and alpha.dtype == np.uint8
+    low, top = round(GHOST_ALPHA_MIN * 255), round(GHOST_ALPHA_MAX * 255)
+    assert alpha[0, 0] == 0
+    assert alpha[0, 16] == low
+    assert abs(int(alpha[0, 32]) - round((GHOST_ALPHA_MIN + GHOST_ALPHA_MAX) / 2 * 255)) <= 1
+    assert alpha[0, 48] == top and alpha[0, 64] == top and alpha[20, 80] == top
+    assert (alpha[32:, :] == 0).all() and (alpha[:, 96:] == 0).all()
 
 
-# 7. blend_overlay: 원본과 같은 크기, 불투명도 0 인 곳은 원본 픽셀 그대로, 칠한 곳은 빨강이 늘어남
+# 7. 덩어리 규칙: z ≥ Z_LOW 라도 8방향 연결 덩어리가 GHOST_MIN_REGION(8) 블록 미만이면 안 칠함
+#    → 7블록 줄·혼자 튀는 블록은 투명 / 대각선으로만 이어진 8블록은 한 덩어리라 칠함
+def test_alpha_small_regions_not_painted():
+    score = np.zeros((12, 20), dtype=np.float32)
+    score[1, 1:1 + GHOST_MIN_REGION - 1] = GHOST_Z_MAX       # 가로 7블록 → 안 칠함
+    score[5, 15] = GHOST_Z_MAX                                # 혼자 1블록 → 안 칠함
+    for i in range(GHOST_MIN_REGION):                         # 대각선 8블록 → 칠함
+        score[3 + i, 2 + i] = GHOST_Z_HIGH
+    alpha = ghost_alpha(score, 12 * GHOST_BLOCK, 20 * GHOST_BLOCK)
+    painted = alpha[::GHOST_BLOCK, ::GHOST_BLOCK] > 0         # 블록당 한 픽셀
+    assert not painted[1].any()
+    assert not painted[5, 15]
+    assert all(painted[3 + i, 2 + i] for i in range(GHOST_MIN_REGION))
+    assert painted.sum() == GHOST_MIN_REGION
+
+
+# 8. 실제 흐름(ghost_map → ghost_alpha): 붙인 영역은 대부분 칠해지고, 편집 없는 사진은 거의 안 칠해짐
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_alpha_paints_spliced_region(seed):
+    stored, mask = _spliced(seed)
+    alpha = ghost_alpha(ghost_map(stored, is_jpeg=True), *stored.shape[:2])
+    painted = alpha[::GHOST_BLOCK, ::GHOST_BLOCK] > 0
+    assert painted[mask].mean() > 0.8
+    assert painted[~mask].mean() < 0.02
+
+
+@pytest.mark.parametrize("seed,quality", [(10, 92), (11, 85), (12, 75), (13, 95)])
+def test_alpha_clean_photo_mostly_unpainted(seed, quality):
+    stored = _roundtrip(_texture(384, 512, seed), quality)
+    alpha = ghost_alpha(ghost_map(stored, is_jpeg=True), *stored.shape[:2])
+    assert (alpha > 0).mean() < 0.01  # 칠해진 픽셀 비율 1% 미만 (저장소 밖 측정: 실제 사진 0.27%)
+
+
+# 9. ghost_alpha: 빈 지도·NaN·Inf 도 예외 없이 처리
+@pytest.mark.parametrize("score", [
+    np.zeros((0, 0), np.float32),
+    np.full((4, 4), np.nan, np.float32),
+    np.full((4, 4), np.inf, np.float32),  # Inf → Z_MAX 로 보고 16블록 덩어리라 칠함
+])
+def test_alpha_odd_scores(score):
+    alpha = ghost_alpha(score, 70, 70)
+    assert alpha.shape == (70, 70) and alpha.dtype == np.uint8
+
+
+# 10. blend_overlay: 원본과 같은 크기, 불투명도 0 인 곳은 원본 픽셀 그대로, 칠한 곳은 빨강이 늘어남
 def test_blend_keeps_unmarked_pixels():
     rgb = _texture(600, 130, 6)  # 512행 조각 경계를 넘는 크기
     score = np.zeros((600 // GHOST_BLOCK, 130 // GHOST_BLOCK), np.float32)
-    score[2:4, 1:3] = GHOST_Z_MAX
+    score[2:5, 1:4] = GHOST_Z_MAX  # 3×3 = 9블록 덩어리 (8 이상이라 칠함)
     alpha = ghost_alpha(score, *rgb.shape[:2])
     out = blend_overlay(rgb, alpha)
     assert out.shape == rgb.shape and out.dtype == np.uint8
@@ -141,7 +194,7 @@ def test_blend_keeps_unmarked_pixels():
     assert out[marked][:, 0].astype(int).mean() > rgb[marked][:, 0].astype(int).mean()
 
 
-# 8. blend_overlay: 크기가 다르면 예외 (부르는 쪽이 잡아서 이미지 없음 처리)
+# 11. blend_overlay: 크기가 다르면 예외 (부르는 쪽이 잡아서 이미지 없음 처리)
 def test_blend_shape_mismatch_raises():
     with pytest.raises(ValueError):
         blend_overlay(np.zeros((32, 32, 3), np.uint8), np.zeros((16, 32), np.uint8))
@@ -191,7 +244,7 @@ def _numbers(r: s2.ForensicsResult) -> tuple:
             r.fft_delta, r.fft_detail, r.ela_delta, r.ela_detail, r.ela_active_area_ratio)
 
 
-# 9. JPEG → ghost 이미지 저장(원본과 같은 크기) + ELA·FFT 수치는 ghost 없이 부른 것과 완전히 같음
+# 12. JPEG → ghost 이미지 저장(원본과 같은 크기) + ELA·FFT 수치는 ghost 없이 부른 것과 완전히 같음
 def test_stage2_saves_ghost_and_keeps_numbers(tmp_path):
     raw, mask = _spliced_jpeg()
     pre = preprocess_bytes(raw)
@@ -204,7 +257,7 @@ def test_stage2_saves_ghost_and_keeps_numbers(tmp_path):
     assert _redness(shown, mask) > _redness(shown, ~mask) + 20  # 붙인 곳이 칠해짐
 
 
-# 10. 세로 사진(Orientation 6): ghost 이미지가 화면 방향(original_rgb)과 같은 크기, 칠한 위치도 화면 방향으로 돌아감
+# 13. 세로 사진(Orientation 6): ghost 이미지가 화면 방향(original_rgb)과 같은 크기, 칠한 위치도 화면 방향으로 돌아감
 def test_stage2_ghost_follows_orientation(tmp_path):
     raw, mask = _spliced_jpeg(orientation=6)
     pre = preprocess_bytes(raw)
@@ -216,7 +269,7 @@ def test_stage2_ghost_follows_orientation(tmp_path):
     assert _redness(shown, shown_mask) > _redness(shown, ~shown_mask) + 20
 
 
-# 11. JPEG 이 아닌 원본(PNG·무손실 WEBP·손실 WEBP) → ghost 계산 안 함, 파일도 없음
+# 14. JPEG 이 아닌 원본(PNG·무손실 WEBP·손실 WEBP) → ghost 계산 안 함, 파일도 없음
 @pytest.mark.parametrize("fmt,kwargs,mime", [
     ("PNG", {}, "image/png"),
     ("WEBP", {"lossless": True}, "image/webp"),
@@ -231,7 +284,7 @@ def test_stage2_non_jpeg_no_ghost(tmp_path, fmt, kwargs, mime):
     assert not (tmp_path / "ghost.jpg").exists()
 
 
-# 12. ghost 계산·저장이 예외를 내도 analyze_forensics 는 예외 없음 + 수치 그대로 + 이미지 없음
+# 15. ghost 계산·저장이 예외를 내도 analyze_forensics 는 예외 없음 + 수치 그대로 + 이미지 없음
 @pytest.mark.parametrize("target", ["ghost_map", "blend_overlay"])
 def test_stage2_ghost_failure_is_isolated(tmp_path, monkeypatch, target):
     raw, _ = _spliced_jpeg()
@@ -248,7 +301,7 @@ def test_stage2_ghost_failure_is_isolated(tmp_path, monkeypatch, target):
     assert not (tmp_path / "ghost.jpg").exists()
 
 
-# 13. 이상한 입력(작은 사진·잘못된 배열)도 예외 없이 None
+# 16. 이상한 입력(작은 사진·잘못된 배열)도 예외 없이 None
 @pytest.mark.parametrize("arr", [np.zeros((40, 40, 3), np.uint8), np.zeros((128, 128), np.uint8), np.zeros((0, 0, 3), np.uint8)])
 def test_stage2_odd_inputs_no_ghost(tmp_path, arr):
     r = s2.analyze_forensics(arr, b"\xff\xd8\xff", "image/jpeg", tmp_path / "ela.png", tmp_path / "ghost.jpg")
