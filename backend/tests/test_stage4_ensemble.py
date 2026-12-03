@@ -1,0 +1,125 @@
+# Stage 4 메타 분류기 불러오기·점수 계산 테스트
+# 1. 진짜 분류기 대신 가짜 분류기(dl_human_prob 를 그대로 실사 확률로 냄)와 작은 XGBoost 를 씀
+# 2. 실행: backend 폴더에서 python -m pytest tests/test_stage4_ensemble.py -q
+import math
+
+import joblib
+import numpy as np
+import pytest
+
+from app.pipeline import stage4_ensemble as s4
+from app.schemas.analysis import Grade
+
+FEATURES = {
+    "dl_human_prob": 0.9,
+    "fft_hf_ratio": 0.14,
+    "fft_slope": -1.85,
+    "ela_mean": 4.2,
+    "ela_std": 18.4,
+    "ela_top5_concentration": 0.22,
+    "meta_status_code": 0.0,
+}
+
+
+# 가짜 분류기: 실사 확률 = 첫 번째 피처(dl_human_prob)
+# classes 순서를 바꿔서 "실사 열" 을 classes_ 로 찾는지 확인
+class FakeModel:
+    def __init__(self, classes=(0, 1)):
+        self.classes_ = np.array(classes)
+
+    def predict_proba(self, x):
+        p = np.asarray(x, dtype=np.float64)[:, 0]
+        cols = {1: p, 0: 1 - p}
+        return np.stack([cols[int(c)] for c in self.classes_], axis=1)
+
+
+def _save(tmp_path, model, features=s4.FEATURE_ORDER, name="meta_xgb.joblib"):
+    path = tmp_path / name
+    joblib.dump({"model": model, "features": list(features), "info": {"name": "test"}}, path)
+    return path
+
+
+# ── 불러오기 ──────────────────────────────────────────
+
+def test_load_missing_file(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        s4.load_meta_classifier(tmp_path / "none.joblib")
+
+
+def test_load_rejects_bare_model(tmp_path):
+    path = tmp_path / "bare.joblib"
+    joblib.dump(FakeModel(), path)
+    with pytest.raises(ValueError):
+        s4.load_meta_classifier(path)
+
+
+def test_load_rejects_feature_order_mismatch(tmp_path):
+    swapped = list(s4.FEATURE_ORDER)
+    swapped[0], swapped[1] = swapped[1], swapped[0]
+    with pytest.raises(ValueError, match="순서"):
+        s4.load_meta_classifier(_save(tmp_path, FakeModel(), swapped))
+
+
+def test_load_rejects_model_without_real_class(tmp_path):
+    with pytest.raises(ValueError, match="실사"):
+        s4.load_meta_classifier(_save(tmp_path, FakeModel(classes=(0, 2))))
+
+
+def test_load_ok(tmp_path):
+    clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
+    assert clf.real_index == 1 and clf.info["name"] == "test"
+
+
+# ── 점수 계산 ──────────────────────────────────────────
+
+@pytest.mark.parametrize("classes", [(0, 1), (1, 0)])
+@pytest.mark.parametrize("p, score, grade", [
+    (0.9, 90, Grade.SAFE_LIKELY_REAL),
+    (0.6, 60, Grade.CAUTION_EDITED_OR_RECOMPRESSED),
+    (0.3, 30, Grade.WARNING_AI_SUSPECTED),
+    (0.1, 10, Grade.DANGER_HIGHLY_LIKELY_AI),
+])
+def test_score_direction(tmp_path, classes, p, score, grade):
+    # 높을수록 실사: 실사 확률 p → 점수 p×100 (classes_ 순서와 상관없이)
+    clf = s4.load_meta_classifier(_save(tmp_path, FakeModel(classes)))
+    r = s4.compute_score({**FEATURES, "dl_human_prob": p}, clf)
+    assert r.authenticity_score == score and r.grade == grade
+
+
+@pytest.mark.parametrize("p, score", [(1.7, 100), (-0.4, 0)])
+def test_score_clipped(tmp_path, p, score):
+    clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
+    assert s4.compute_score({**FEATURES, "dl_human_prob": p}, clf).authenticity_score == score
+
+
+def test_missing_feature_raises(tmp_path):
+    clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
+    with pytest.raises(KeyError):
+        s4.compute_score({k: v for k, v in FEATURES.items() if k != "ela_std"}, clf)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf])
+def test_non_finite_feature_raises(tmp_path, bad):
+    clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
+    with pytest.raises(ValueError):
+        s4.compute_score({**FEATURES, "ela_mean": bad}, clf)
+
+
+def test_extra_features_ignored(tmp_path):
+    clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
+    assert s4.compute_score({**FEATURES, "unused": 1.0}, clf).authenticity_score == 90
+
+
+# ── 진짜 XGBoost (08_train_meta.py 가 저장하는 것과 같은 형식) ──────────────
+
+def test_xgboost_roundtrip(tmp_path):
+    xgb = pytest.importorskip("xgboost")
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(400, len(s4.FEATURE_ORDER))).astype(np.float32)
+    y = (x[:, 0] > 0).astype(int)  # 첫 피처가 클수록 실사
+    model = xgb.XGBClassifier(n_estimators=20, max_depth=2).fit(x, y)
+
+    clf = s4.load_meta_classifier(_save(tmp_path, model))
+    high = s4.compute_score({**FEATURES, "dl_human_prob": 2.0}, clf).authenticity_score
+    low = s4.compute_score({**FEATURES, "dl_human_prob": -2.0}, clf).authenticity_score
+    assert 0 <= low < 50 < high <= 100

@@ -87,9 +87,9 @@ async def lifespan(app: FastAPI):
         try:
             models.onnx_session = stage3_model.load_model(MODELS_DIR / settings.ONNX_MODEL_FILE)
             models.meta_classifier = stage4_ensemble.load_meta_classifier(MODELS_DIR / settings.META_CLASSIFIER_FILE)
-            logger.info("✅ ONNX / XGBoost 모델 로드 완료")
-        except (NotImplementedError, FileNotFoundError, OSError) as e:
-            # 모델이 없어도 서버는 켜짐. 대신 분석 요청에는 503
+            logger.info("✅ ONNX / 메타 분류기 로드 완료")
+        except (NotImplementedError, FileNotFoundError, OSError, ValueError) as e:
+            # 모델이 없거나 형식이 달라도 서버는 켜짐. 대신 분석 요청에는 503
             logger.warning("⚠️ 모델 로드 실패: %s", e)
     app.state.models = models
     yield

@@ -22,7 +22,9 @@ ml/
 │   ├── 03_augment.py           # 카톡·캡처·재압축·업스케일 변형 생성
 │   ├── 04_extract_features.py  # 백본 피처 한 번만 뽑아 저장 (CPU 가능)
 │   ├── 05_train_head.py        # 헤드 학습 + 평가 + results.csv 기록
-│   └── 06_export_onnx.py       # 백본+헤드 → backend 용 detector.onnx
+│   ├── 06_export_onnx.py       # 백본+헤드 → backend 용 detector.onnx
+│   ├── 07_meta_features.py     # backend Stage 0~3 코드로 Stage 4 입력 7개 계산 (세트 B·C·D)
+│   └── 08_train_meta.py        # Stage 4 메타 분류기 학습·평가 → meta_xgb.joblib
 ├── data/                   # ⚠️ 이미지는 Git 에 올리지 않음
 │   ├── README.md           #   데이터 받는 곳·폴더 배치
 │   └── manifests/          #   세트별 파일 목록 CSV (이것만 커밋)
@@ -66,6 +68,14 @@ python scripts/05_train_head.py --config configs/exp000_baseline.yaml
 # 6. 서비스용 ONNX 내보내기 (가장 좋은 실험 하나만)
 python scripts/06_export_onnx.py --config configs/exp000_baseline.yaml
 #   → artifacts/exp000_baseline/detector.onnx 를 backend/models/ 에 복사
+
+# 7~8. Stage 4 메타 분류기 (backend 패키지 필요: pip install -r ../backend/requirements.txt)
+#   6 에서 만든 detector.onnx 로 세트 B·C·D 의 Stage 1~3 수치 계산 → B 로 학습, C·D 로 평가
+python scripts/07_meta_features.py --manifest data/manifests/augmented.csv \
+  --onnx artifacts/exp000_baseline/detector.onnx --out artifacts/meta/exp000/features.csv
+python scripts/08_train_meta.py --features artifacts/meta/exp000/features.csv --name meta_exp000
+#   → artifacts/meta_exp000/meta_xgb.joblib 를 backend/models/ 에 복사
+#   → 출력의 "딥러닝만" 줄보다 "메타" 줄이 나아야 쓸 의미가 있음
 ```
 
 ## 압축 편향 맞추기 (`--jpeg-match`)
@@ -132,12 +142,14 @@ python scripts/03_augment.py --manifest data/manifests/normalized_jpeg96.csv \
 
 | 항목 | 현재 backend | 이 폴더 |
 |---|---|---|
-| 모델 입력 | 원본 가운데 256 자르기 → 224 BICUBIC 리사이즈, ImageNet 정규화 (`stage3_model.py` `prepare_input`) | `02_normalize --size 256` + 설정 `input_mode: resize` 와 같은 방식 |
+| 모델 입력 | 짧은 변 288 로 축소 → 가운데 256 → 224 BICUBIC, ImageNet 정규화 (`stage3_model.py` `prepare_input`) | exp004~exp013 (`00_prepare_debias.py`) 규칙 |
 | 모델 출력 | 실사 확률 0~1 | `06_export_onnx.py` 가 실사 확률 1개를 출력 |
 | 파일 이름 | `backend/models/detector.onnx` | 같은 이름으로 내보냄 |
+| 메타 분류기 | `backend/models/meta_xgb.joblib`, 입력 순서 `stage4_ensemble.FEATURE_ORDER` | `07`·`08` 이 backend 코드를 그대로 import 해서 같은 순서로 학습·저장 |
 
 - Stage 0 의 `model_tensor`(전체를 224 로 축소)는 학습 방식과 달라서 Stage 3 가 쓰지 않음
-- 자르는 크기·순서가 다른 모델(예: exp005 는 짧은 변 288 → 가운데 256 → 224)을 서비스에 넣으면 **같은 PR 에서** `stage3_model.py` 의 `prepare_input` 을 고치세요.
+- 자르는 크기·순서가 다른 모델을 서비스에 넣으면 **같은 PR 에서** `stage3_model.py` 의 `prepare_input` 을 고치세요.
+- `detector.onnx` 를 바꾸면 메타 분류기도 그 모델로 07·08 을 다시 돌려야 함 (`dl_human_prob` 분포가 달라짐)
 
 ## Git 에 올리지 않는 것
 
