@@ -20,6 +20,7 @@ pillow>=10.3
 opencv-python-headless>=4.9
 pyyaml>=6.0
 tqdm>=4.66
+pillow-heif>=0.18        # (선택) inspect_images.py 에서 아이폰 HEIC 원본 읽기
 
 # ── 내보내기 ──
 onnx>=1.16
