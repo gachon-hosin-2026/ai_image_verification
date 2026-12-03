@@ -1,0 +1,5 @@
+name,onnx,variant,kind,group,n,correct,mean_p_real,auc_vs_real
+openfake_reddit_exp003,exp003_jpeg96/detector.onnx,orig,all,전체,1199,0.5713,0.1721,0.602
+openfake_reddit_exp003,exp003_jpeg96/detector.onnx,orig,ai,reddit,600,0.8983,0.1036,0.602
+openfake_reddit_exp003,exp003_jpeg96/detector.onnx,orig,real,openfake-reddit-image:reddit,487,0.2505,0.2472,
+openfake_reddit_exp003,exp003_jpeg96/detector.onnx,orig,real,openfake-reddit-video:reddit,112,0.2143,0.2123,
