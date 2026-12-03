@@ -25,7 +25,8 @@ class Settings(BaseSettings):
 
     # Mock 모드에서 딥러닝(Stage 3) 진짜로 돌리기
     # 1. true 이고 models/ 에 ONNX_MODEL_FILE 이 있으면 Mock 결과의 딥러닝 줄·실사 확률·히트맵이 실제 모델 값이 됨 (점수는 계속 Mock)
-    # 2. ⚠️ 기본은 꺼 둠: 지금 모델(PR #18)은 크기·JPEG 압축 편향으로 판정이 반대로 나옴 → 재학습 모델이 오면 .env 에서 켬
+    # 2. 기본은 꺼 둠 (Git 에는 모델 파일이 없어서): 재학습 모델(exp013, ml/experiments/reports/exp013.md)의 detector.onnx 를
+    #    models/ 에 넣었으면 .env 에서 true 로 켬. 예전 모델(PR #18, exp002)은 편향으로 판정이 반대라 쓰지 않음
     MOCK_STAGE3: bool = False
 
     # 비어 있으면 backend/app.db (SQLite) 사용
