@@ -116,6 +116,31 @@ python scripts/03_augment.py --manifest data/manifests/normalized_jpeg96.csv \
 설정 파일에 `eval_manifest` 를 넣으면 **학습은 `manifest`, 평가는 `eval_manifest`** 로 합니다.
 세트(A/B/C/D)는 같은 `base.csv` 에서 나온 manifest 끼리는 똑같이 나뉘므로 누수가 생기지 않습니다.
 
+## 서비스 경로 그대로 시험하기 (`eval_service.py`)
+
+학습 코드가 아니라 **backend Stage 0·3 + `detector.onnx`** 로 실사 확률을 계산합니다. 서버가 실제로 내는 값과 같습니다.
+외부 시험 세트(세트 X)와 실환경 테스트셋([docs/test-set-guide.md](../docs/test-set-guide.md))에 씁니다. 둘 다 **학습·기준값 조정에 쓰지 않습니다.**
+
+```bash
+pip install -r ../backend/requirements.txt   # backend 코드를 import 함
+
+# OpenFake 최신 생성기 (시험 전용, 필요한 묶음만 받음)
+python scripts/00_download_openfake.py --config core --index-only            # 생성기별 장수만 보기
+python scripts/00_download_openfake.py --config core --per-model 300 --per-real 600 --max-gb 12
+python scripts/00_download_openfake.py --config reddit --per-model 600 --per-real 600 --max-gb 4
+python scripts/eval_service.py --manifest data/manifests/openfake_core.csv \
+  --onnx artifacts/exp013_ensemble/detector.onnx --name openfake_core_exp013 --variants orig,jpeg75,sns
+
+# 실환경 테스트셋 (드라이브 testset/ 을 data/raw/testset 에 받은 뒤)
+python scripts/eval_service.py --fieldtest-dir data/raw/testset \
+  --onnx artifacts/exp013_ensemble/detector.onnx --name fieldtest_exp013
+```
+
+- 결과: `experiments/eval/<name>.csv` (커밋) = 생성기별 AI 잡은 비율, 실사 출처별 맞힌 비율, 생성기별 AUC
+- 변형: `orig` 그대로 / `jpeg75` 같은 크기 재압축 / `sns` 50% 축소 + JPEG 75 (서버 재압축 테스트와 같음)
+- OpenFake core 의 실사 중 `imagenet` 은 학습 데이터(Tiny-GenImage 실사)와 같은 출처라 점수가 좋게 나올 수 있음 → `docci` 를 같이 볼 것
+- 플랫폼(중고거래 앱·메신저)이 사진을 어떻게 바꾸는지는 `inspect_images.py --dir <폴더>` 로 형식·크기·JPEG 품질·EXIF 를 확인
+
 ## 세트 규칙 (데이터 누수 방지)
 
 | 세트 | 비율 | 용도 |

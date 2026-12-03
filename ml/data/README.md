@@ -28,6 +28,7 @@ data/
 | 학습 (대안) | DRAGON | 확산 모델 25종, Hugging Face 에서 일부만 받기 |
 | 일반화 (세트 D) | Synthbuster + RAISE-1k 실사 | 12.4GB, 압축 손상이 없는 원본이라 변형 실험에 적합 |
 | 실환경 경로 | 팀 자체 촬영·생성 + 실제 카톡·인스타·캡처본 | 인물 없는 사진 위주 |
+| 최신 생성기 시험 (세트 X) | OpenFake (ComplexDataLab, CC BY-NC 4.0) core/test · reddit/test | **시험 전용**. GPT Image 1.5·2, Nano Banana Pro, Midjourney 7, Flux 2 등. `00_download_openfake.py` 로 일부만 받음 |
 
 - 실사와 AI 이미지의 **주제와 개수를 비슷하게** 맞추기 (내용 차이로 구분하는 것 방지)
 - 각 데이터셋의 **라이선스를 확인**하고 보고서에 출처 명시
