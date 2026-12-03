@@ -45,8 +45,9 @@ DL_NEUTRAL_PROB = 0.5
 # 4. 3 = 의심 영역 지도 표시 방식 변경 (z≥3 · 8블록 이상 덩어리만 · 최소 불투명도 0.35, 점수·수치는 그대로)
 # 5. 4 = 의심 영역 지도 반복 무늬 보정(MAD 하한) + 24MP 초과 사진은 ghost 건너뜀 (점수·수치는 그대로)
 # 6. 5 = Stage 3 전처리를 새 규칙으로 (짧은 변 288 → 가운데 256 → 224, exp004~exp013 모델용)
+# 7. 6 = FFT 판정 2단계(-5/-3) + 기준값 0.03 → 0.015·0.0071 (feat/forensics-fft-threshold, 내역서의 감점, 문구가 바뀜)
 # ⚠️ models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
-PIPELINE_VERSION = 5
+PIPELINE_VERSION = 6
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
