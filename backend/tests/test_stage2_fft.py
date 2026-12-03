@@ -2,7 +2,7 @@
 # 1. 극단 이미지(단색·아주 작은 이미지)는 "계산 불가" 중립, 여러 크기·투명 PNG 에서 NaN·Inf 없음
 # 2. 값의 성질: 백색 노이즈는 기울기 약 0·고주파 비율 약 0.51, 1/f 노이즈(자연 사진과 비슷)는 기울기 약 -2, 흐리면 둘 다 내려감
 # 3. 큰 이미지는 가운데 1024 만 사용, 입력 배열을 바꾸지 않음, 같은 입력이면 같은 결과
-# 4. 내역서: 고주파 비율이 기준 이상이면 감점(AI 의심), 아니면 0 (특이점 없음)
+# 4. 내역서: 고주파 비율이 강한 기준 이상이면 -5, 약한 기준 이상이면 -3, 아니면 0 (특이점 없음)
 # 5. analyze_forensics 에 연결돼서 FFT 값이 채워지는지, 이상한 입력은 _safe_fft 가 중립으로 처리하는지
 # 6. 실행: backend 폴더에서 pytest tests/test_stage2_fft.py
 import io
@@ -18,9 +18,12 @@ from app.pipeline.stage2_forensics import (
     DETAIL_FFT_NORMAL,
     DETAIL_FFT_SUSPECT,
     DETAIL_FFT_UNAVAILABLE,
+    DETAIL_FFT_WEAK,
     FFT_CROP_SIZE,
     FFT_SUSPECT_DELTA,
     FFT_SUSPECT_HF_MIN,
+    FFT_WEAK_DELTA,
+    FFT_WEAK_HF_MIN,
     FftOutcome,
     _compute_fft,
     _fft_verdict,
@@ -123,9 +126,20 @@ def test_verdict_suspect_when_hf_high():
     assert _fft_verdict(0.5) == (FFT_SUSPECT_DELTA, DETAIL_FFT_SUSPECT)
 
 
+def test_verdict_weak_between_thresholds():
+    assert _fft_verdict(FFT_WEAK_HF_MIN) == (FFT_WEAK_DELTA, DETAIL_FFT_WEAK)
+    assert _fft_verdict(FFT_SUSPECT_HF_MIN - 0.001) == (FFT_WEAK_DELTA, DETAIL_FFT_WEAK)
+
+
 def test_verdict_normal_when_hf_low():
-    assert _fft_verdict(FFT_SUSPECT_HF_MIN - 0.001) == (0, DETAIL_FFT_NORMAL)
+    assert _fft_verdict(FFT_WEAK_HF_MIN - 0.001) == (0, DETAIL_FFT_NORMAL)
     assert _fft_verdict(0.0) == (0, DETAIL_FFT_NORMAL)
+
+
+def test_tiers_are_ordered():
+    # 강한 기준이 약한 기준보다 높고 감점도 더 커야 단계가 의미 있음
+    assert 0 < FFT_WEAK_HF_MIN < FFT_SUSPECT_HF_MIN < 1
+    assert FFT_SUSPECT_DELTA < FFT_WEAK_DELTA < 0
 
 
 def test_delta_follows_verdict():
