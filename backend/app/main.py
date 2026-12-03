@@ -50,7 +50,7 @@ rate_limiter = RateLimiter(settings.RATE_LIMIT_PER_MIN)
 
 # Mock 모드에서 딥러닝 모델(Stage 3) 불러오기 → 세션 또는 None
 # 1. USE_MOCK_PIPELINE=true 이고 MOCK_STAGE3=true 일 때만 models_dir/ONNX_MODEL_FILE 을 불러옴 → 기본(꺼짐)이면 None
-#    (지금 모델은 편향으로 판정이 반대라 기본은 꺼 둠, config.py MOCK_STAGE3 설명)
+#    (Git 에는 모델 파일이 없어서 기본은 꺼 둠, config.py MOCK_STAGE3 설명)
 # 2. 파일 없음·형식 오류 등 어떤 실패든 경고 로그만 남기고 None → 서버는 정상으로 켜지고 Mock 그대로 동작
 # 3. 메타 분류기(Stage 4)는 Mock 에서 불러오지 않음 / Production 모델 로드는 lifespan 의 다른 갈래에서 그대로
 def _load_mock_stage3(cfg: Settings, models_dir: Path) -> Any:

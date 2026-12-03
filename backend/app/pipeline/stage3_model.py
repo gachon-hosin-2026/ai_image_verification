@@ -1,5 +1,5 @@
 # Stage 3 — 딥러닝 추론 + 히트맵 코드 (내역서 "딥러닝 시각 패턴 분석" 줄)
-# 1. 원본을 학습 때와 똑같이 잘라서(가운데 256 → 224) ONNX 모델에 넣고 "실사일 확률"을 구함
+# 1. 원본을 학습 때와 똑같이 줄이고 잘라서(짧은 변 288 → 가운데 256 → 224) ONNX 모델에 넣고 "실사일 확률"을 구함
 # 2. 모델의 조각별 실사 확률(patch_map)로 "AI 패턴이 보인 곳" 히트맵을 원본 위에 겹쳐 저장함
 # 3. 모델은 서버 시작 때 load_model() 로 한 번만 불러옴. 요청마다 불러오면 매우 느려짐
 # 4. 모델 파일은 ml/scripts/06_export_onnx.py 로 만든 detector.onnx (backend/models/, Git 에는 안 올림)
@@ -20,11 +20,14 @@ from app.pipeline.stage0_preprocess import IMAGENET_MEAN, IMAGENET_STD
 logger = logging.getLogger(__name__)
 
 # ── 입력 설정 (학습 코드와 반드시 같아야 함. 다르면 확률이 학습 때와 달라짐) ──────────────
-# 1. ml/scripts/02_normalize.py --size 256 : 원본 가운데 256×256 을 잘라냄 (작으면 확대 후 자름)
-# 2. ml/backbones.py load_image(resize)    : 256 → 224 로 BICUBIC 리사이즈
+# 학습 데이터(ml/scripts/00_prepare_debias.py)는 실사·AI 모두 짧은 변을 256~320 으로 줄인 뒤 아래 2~3 을 거침
+# 1. 짧은 변이 288(학습 범위 256~320 의 가운데)보다 크면 288 로 축소 (LANCZOS) — 폰 사진처럼 큰 사진도 전체의 89% 를 봄
+#    짧은 변이 256 보다 작으면 256 으로 확대 (BICUBIC, ml/scripts/02_normalize.py 와 같음)
+# 2. 가운데 256×256 자르기 (02_normalize --size 256) → 224 로 BICUBIC 리사이즈 (ml/backbones.py load_image)
 # 3. 그다음 ImageNet 평균/표준편차 정규화 (CLIP 정규화로 바꾸는 건 ONNX 안에서 함)
 # ⚠️ Stage 0 의 model_tensor(원본 전체를 224 로 축소)는 학습 방식과 달라서 쓰지 않음
-#    큰 사진을 통째로 줄이면 생성 흔적이 지워져서 확률이 크게 틀어짐
+# ⚠️ 예전 규칙(원본 가운데 256 을 그대로 자름)은 exp002 까지의 모델용. exp004 부터(현재 exp013) 는 이 규칙
+RESIZE_SHORT = 288
 CROP_SIZE = 256
 INPUT_SIZE = 224
 
@@ -110,7 +113,7 @@ def run_model(
 
 
 # 원본 → 모델 입력 (1, 3, 224, 224) + 모델이 본 영역 (left, top, right, bottom, 원본 좌표)
-# 1. 짧은 변이 256 보다 작으면 짧은 변을 256 으로 확대 (02_normalize 와 같은 BICUBIC)
+# 1. 짧은 변이 288 보다 크면 288 로 축소 (LANCZOS), 256 보다 작으면 256 으로 확대 (BICUBIC)
 # 2. 가운데 256×256 자르기 → 224 로 BICUBIC 리사이즈 → 0~1 → ImageNet 정규화
 # 3. 원본이 이상하면 (None, None)
 def prepare_input(original_rgb: np.ndarray) -> tuple[np.ndarray | None, tuple[int, int, int, int] | None]:
@@ -120,7 +123,10 @@ def prepare_input(original_rgb: np.ndarray) -> tuple[np.ndarray | None, tuple[in
     img = Image.fromarray(arr.astype(np.uint8, copy=False), "RGB")
     w0, h0 = img.size
     scale = 1.0
-    if min(w0, h0) < CROP_SIZE:
+    if min(w0, h0) > RESIZE_SHORT:
+        scale = RESIZE_SHORT / min(w0, h0)
+        img = img.resize((max(1, round(w0 * scale)), max(1, round(h0 * scale))), Image.LANCZOS)
+    elif min(w0, h0) < CROP_SIZE:
         scale = CROP_SIZE / min(w0, h0)
         img = img.resize((max(CROP_SIZE, round(w0 * scale)), max(CROP_SIZE, round(h0 * scale))), Image.BICUBIC)
     w, h = img.size
@@ -131,7 +137,7 @@ def prepare_input(original_rgb: np.ndarray) -> tuple[np.ndarray | None, tuple[in
     x = (x - IMAGENET_MEAN) / IMAGENET_STD
     x = x.transpose(2, 0, 1)[None].astype(np.float32)
 
-    # 확대했다면 원본 좌표로 되돌림 (히트맵 위치용)
+    # 줄이거나 키웠다면 원본 좌표로 되돌림 (히트맵 위치용)
     box = (
         int(left / scale), int(top / scale),
         min(w0, int(math.ceil((left + CROP_SIZE) / scale))), min(h0, int(math.ceil((top + CROP_SIZE) / scale))),
@@ -150,7 +156,7 @@ def dl_verdict(p_real: float) -> tuple[int, str]:
 
 # 히트맵 이미지 저장
 # 1. 원본을 긴 변 1024 이하로 줄임 (표시용)
-# 2. 모델이 본 영역(가운데 정사각형) 밖은 어둡게, 안에는 "AI 패턴 정도" = 1 - 조각별 실사 확률 을 색으로 겹침
+# 2. 모델이 본 영역(가운데 정사각형, 큰 사진은 짧은 변의 약 89%) 밖은 어둡게, 안에는 "AI 패턴 정도" = 1 - 조각별 실사 확률 을 색으로 겹침
 #    (빨강 = AI 패턴이 강하게 보인 곳, 파랑 = 실사 패턴) · 색 기준은 0~1 고정이라 실사 사진은 대부분 파랗게 나옴
 # 3. patch_map 이 없으면 영역 표시만 하고 "NO HEATMAP" 글자를 넣음
 def write_heatmap(

@@ -119,12 +119,17 @@ def test_verdict_handles_bad_values():
 # ── 전처리: 학습 코드와 같아야 함 ──────────────────────────
 
 def _train_reference(rgb: np.ndarray) -> np.ndarray:
-    # ml/scripts/02_normalize.center_square(256) → PNG 저장(무손실) → ml/backbones.load_image(resize 224) → ImageNet 정규화
+    # ml 평가 도구의 서버 규칙(v288)과 같은 순서를 따로 구현:
+    # 짧은 변 288 로 축소(LANCZOS) / 256 보다 작으면 256 으로 확대(BICUBIC) → 가운데 256 → 224(BICUBIC) → ImageNet 정규화
     img = Image.fromarray(rgb, "RGB")
     w, h = img.size
-    if min(w, h) < 256:
+    if min(w, h) > 288:
+        s = 288 / min(w, h)
+        img = img.resize((max(1, round(w * s)), max(1, round(h * s))), Image.Resampling.LANCZOS)
+        w, h = img.size
+    elif min(w, h) < 256:
         s = 256 / min(w, h)
-        img = img.resize((max(256, round(w * s)), max(256, round(h * s))), Image.BICUBIC)
+        img = img.resize((max(256, round(w * s)), max(256, round(h * s))), Image.Resampling.BICUBIC)
         w, h = img.size
     left, top = (w - 256) // 2, (h - 256) // 2
     img = img.crop((left, top, left + 256, top + 256)).resize((224, 224), Image.Resampling.BICUBIC)
@@ -132,7 +137,7 @@ def _train_reference(rgb: np.ndarray) -> np.ndarray:
     return x.transpose(2, 0, 1)[None]
 
 
-@pytest.mark.parametrize("shape", [(3000, 4000), (480, 640), (200, 150), (256, 256), (1080, 1920)])
+@pytest.mark.parametrize("shape", [(3000, 4000), (480, 640), (200, 150), (256, 256), (288, 300), (1080, 1920), (4000, 6000)])
 def test_prepare_input_matches_training_pipeline(shape):
     rng = np.random.default_rng(0)
     rgb = rng.integers(0, 256, (*shape, 3), dtype=np.uint8)
@@ -143,13 +148,16 @@ def test_prepare_input_matches_training_pipeline(shape):
     assert 0 <= l < r <= shape[1] and 0 <= t < b <= shape[0]
 
 
-def test_prepare_input_uses_center_crop_not_whole_image():
-    # 큰 사진의 가운데만 하얗고 나머지는 검정 → 가운데를 잘랐다면 입력이 전부 하얀색
+def test_prepare_input_shrinks_before_center_crop():
+    # 큰 사진: 짧은 변 288 로 줄인 뒤 가운데 256 → 원본 짧은 변의 약 89%(256/288)를 봄 (예전처럼 가운데 256 픽셀만 보지 않음)
+    # 가장자리 3% 만 검정, 안쪽 94% 는 하양 → 줄이고 잘랐다면 입력이 거의 하얀색
     rgb = _img(2000, 2000, 0)
-    rgb[872:1128, 872:1128] = 255
-    x, _ = s3.prepare_input(rgb)
+    rgb[60:1940, 60:1940] = 255
+    x, box = s3.prepare_input(rgb)
     white = (1.0 - IMAGENET_MEAN) / IMAGENET_STD
-    np.testing.assert_allclose(x[0].mean(axis=(1, 2)), white, atol=1e-3)
+    np.testing.assert_allclose(x[0].mean(axis=(1, 2)), white, atol=2e-2)
+    l, t, r, b = box
+    assert (r - l) == pytest.approx(2000 * 256 / 288, abs=8) and (b - t) == pytest.approx(2000 * 256 / 288, abs=8)
 
 
 def test_falls_back_to_model_tensor_when_original_is_broken(session, tmp_path):
