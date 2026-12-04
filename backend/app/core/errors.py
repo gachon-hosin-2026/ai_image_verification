@@ -25,6 +25,7 @@ class ErrorCode(str, Enum):
     RATE_LIMITED = "RATE_LIMITED"
     NOT_IMPLEMENTED = "NOT_IMPLEMENTED"
     MODEL_NOT_READY = "MODEL_NOT_READY"
+    SERVER_BUSY = "SERVER_BUSY"
     INTERNAL_ERROR = "INTERNAL_ERROR"
     NOT_FOUND = "NOT_FOUND"
     METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
@@ -46,6 +47,7 @@ ERROR_STATUS: dict[ErrorCode, int] = {
     ErrorCode.RATE_LIMITED: 429,
     ErrorCode.NOT_IMPLEMENTED: 501,
     ErrorCode.MODEL_NOT_READY: 503,
+    ErrorCode.SERVER_BUSY: 503,
     ErrorCode.INTERNAL_ERROR: 500,
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.METHOD_NOT_ALLOWED: 405,
@@ -67,6 +69,7 @@ _DEFAULT_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.RATE_LIMITED: "요청이 너무 많습니다. 잠시 후 다시 시도하세요.",
     ErrorCode.NOT_IMPLEMENTED: "아직 구현되지 않은 기능입니다.",
     ErrorCode.MODEL_NOT_READY: "AI 모델이 준비되지 않았습니다.",
+    ErrorCode.SERVER_BUSY: "지금 분석 요청이 많습니다. 잠시 후 다시 시도하세요.",
     ErrorCode.INTERNAL_ERROR: INTERNAL_ERROR_MESSAGE,
 }
 
@@ -75,12 +78,14 @@ _DEFAULT_MESSAGES: dict[ErrorCode, str] = {
 # 1. code 는 필수 키워드 인자 → 빠뜨리면 raise 하는 자리에서 TypeError 로 바로 터짐 (조용히 400 으로 넘어가지 않음)
 # 2. status_code 는 ERROR_STATUS 에서 꺼냄 → 코드와 상태가 어긋날 수 없음
 # 3. main.py 의 전역 핸들러가 {"error_code", "message"} 로 바꿔서 응답
+# 4. headers: 응답에 붙일 헤더 (예: 503 SERVER_BUSY 의 Retry-After)
 class AppError(Exception):
-    def __init__(self, message: str, *, code: ErrorCode):
+    def __init__(self, message: str, *, code: ErrorCode, headers: dict[str, str] | None = None):
         super().__init__(message)
         self.message = message
         self.code = ErrorCode(code)
         self.status_code = ERROR_STATUS[self.code]
+        self.headers = headers
 
 
 # 오류 응답 JSON 만들기

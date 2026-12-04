@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     ACCESS_KEY: str = ""
     RATE_LIMIT_PER_MIN: int = 20
 
+    # 동시 분석 수 제한 (core/concurrency.py)
+    # 1. MAX_CONCURRENT_ANALYSES: 동시에 돌리는 분석 수. 나머지는 줄 서서 기다림. 0 이면 제한 없음
+    #    → 서버 vCPU 수 정도가 알맞음 (부하 테스트: 동시 요청 1개당 메모리 약 100MB)
+    # 2. MAX_QUEUED_ANALYSES: 기다리는 요청 최대 수. 넘으면 503 SERVER_BUSY. 0 이면 제한 없음
+    MAX_CONCURRENT_ANALYSES: int = 4
+    MAX_QUEUED_ANALYSES: int = 16
+
     MAX_UPLOAD_MB: int = 20
     URL_FETCH_TIMEOUT_SEC: float = 10.0
 
