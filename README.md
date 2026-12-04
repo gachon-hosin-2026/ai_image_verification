@@ -22,9 +22,9 @@ git clone https://github.com/gachon-hosin-2026/ai_image_verification.git
 
 ### 🧠 AI·포렌식 분석을 만들어요
 위 "개발" 과 같이 실행한 뒤 `backend/app/pipeline/` 에서 작업합니다.
-- Stage 0~3 은 구현 완료, **남은 것은 Stage 4 (`stage4_ensemble.py`) · Stage 5 `decide_scope` (`stage5_report.py`) 의 `TODO`**
+- Stage 0~4 코드는 구현 완료, **남은 것은 Stage 5 `decide_scope` (`stage5_report.py`) 의 `TODO`** 와 Stage 4 분류기 파일(`models/meta_xgb.joblib`, `ml/scripts/07·08` 로 학습)
 - Mock 모드에서도 Stage 1·2 는 실제로 계산됨. 딥러닝(Stage 3)까지 실제로 보려면 `backend\.env` 에 `MOCK_STAGE3=true` + `backend\models\detector.onnx`
-- `USE_MOCK_PIPELINE=false` (실제 모드)는 Stage 4·5 가 구현된 뒤에 동작합니다
+- `USE_MOCK_PIPELINE=false` (실제 모드)는 Stage 5 구현 + `models/meta_xgb.joblib` 이 있어야 동작합니다
 - 테스트: `backend` 폴더에서 `.venv\Scripts\python -m pytest`
 
 ### 🛠 공용 서버를 관리해요 (태연)
