@@ -1,0 +1,6 @@
+time,label,cpu,logical_cores,model_file,vus,duration,images,reqs,rps,ok_rate,med_ms,p95_ms,max_ms,server_mem_peak_mb,server_mem_idle_mb,server_cpu_avg
+2026-12-04T17:11:38,hosun-pc-exp013,"Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",16,detector.onnx (1216MB),1,60s,24,48,0.74,1,948,3643,4866,1832,1355,21.2
+2026-12-04T17:12:42,hosun-pc-exp013,"Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",16,detector.onnx (1216MB),2,60s,24,83,1.31,1,1126,3730,5999,1982,1355,36.9
+2026-12-04T17:13:46,hosun-pc-exp013,"Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",16,detector.onnx (1216MB),4,60s,24,106,1.66,1,1828,6409,8898,2250,1355,50.5
+2026-12-04T17:14:50,hosun-pc-exp013,"Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",16,detector.onnx (1216MB),8,60s,24,123,1.93,1,3253,9675,13369,2521,1355,65.5
+2026-12-04T17:16:00,hosun-pc-exp013,"Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",16,detector.onnx (1216MB),16,60s,24,133,1.94,1,6819,14626,23476,3044,1355,68.5
