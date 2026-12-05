@@ -47,8 +47,9 @@ DL_NEUTRAL_PROB = 0.5
 # 6. 5 = Stage 3 전처리를 새 규칙으로 (짧은 변 288 → 가운데 256 → 224, exp004~exp013 모델용)
 # 7. 6 = FFT 판정 2단계(-5/-3) + 기준값 0.03 → 0.015·0.0071 (feat/forensics-fft-threshold, 내역서의 감점, 문구가 바뀜)
 # 8. 7 = 실제 모드 Stage 4 dl 방식(딥러닝 점수 + 메타데이터 가감점) + Stage 5 조작 범위 판정 (feat/stage4-5-demo)
+# 9. 8 = 의심 영역 지도에 DQ 결합 (그림만 바뀜, 점수·수치 그대로)
 # ⚠️ models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
-PIPELINE_VERSION = 7
+PIPELINE_VERSION = 8
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
