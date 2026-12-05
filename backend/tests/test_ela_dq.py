@@ -3,6 +3,7 @@
 #    → "q75 로 저장된 사진에 압축 안 한 다른 사진 조각을 붙이고 q92 로 저장" 하면 붙인 블록 z 가 높아야 함
 # 2. 실행: backend 폴더에서 python -m pytest tests/test_ela_dq.py -q
 # 3. 뒤쪽 "Stage 2 결합" 절은 stage2_forensics._safe_ghost 의 결합 분기(DQ 있음·없음·실패·크기 다름, 방향 6)를 확인
+# 4. 마지막 "보류 칸 결합" 절은 ela_ghost.combined_alpha 의 칸별 기준(보류 칸 ghost ≥ 3 / 나머지 결합 ≥ 4)을 확인
 import io
 import logging
 
@@ -26,6 +27,7 @@ from app.pipeline.ela_ghost import (
     GHOST_Z_MAX,
     _paint_mask,
     combine_dq,
+    combined_alpha,
     ghost_alpha,
     ghost_map,
 )
@@ -288,20 +290,29 @@ def _numbers(r: s2.ForensicsResult) -> tuple:
             r.fft_delta, r.fft_detail, r.ela_delta, r.ela_detail, r.ela_active_area_ratio)
 
 
-# ghost_alpha 를 감싸 어떤 기준(z_low)으로 불렸는지 기록 → 결합 분기를 탔는지 확인
+# ghost_alpha·combined_alpha 를 감싸 어느 쪽이 불렸는지 기록 → 결합 분기를 탔는지 확인
+# 1. ghost 만: (z_low, min_region) / 결합: COMBINED
+COMBINED = "combined"
+
+
 def _spy_alpha(monkeypatch) -> list:
     calls = []
-    real = s2.ela_ghost.ghost_alpha
+    real_ghost, real_combined = s2.ela_ghost.ghost_alpha, s2.ela_ghost.combined_alpha
 
-    def spy(score, h, w, z_low=GHOST_Z_LOW, min_region=GHOST_MIN_REGION):
+    def spy_ghost(score, h, w, z_low=GHOST_Z_LOW, min_region=GHOST_MIN_REGION):
         calls.append((z_low, min_region))
-        return real(score, h, w, z_low=z_low, min_region=min_region)
+        return real_ghost(score, h, w, z_low=z_low, min_region=min_region)
 
-    monkeypatch.setattr(s2.ela_ghost, "ghost_alpha", spy)
+    def spy_combined(ghost_z, dq, hold, h, w):
+        calls.append(COMBINED)
+        return real_combined(ghost_z, dq, hold, h, w)
+
+    monkeypatch.setattr(s2.ela_ghost, "ghost_alpha", spy_ghost)
+    monkeypatch.setattr(s2.ela_ghost, "combined_alpha", spy_combined)
     return calls
 
 
-# 12. DQ 있음(실제 계산): 결합 기준(4·8)으로 칠함 + 조각이 칠해짐 + ELA·FFT 수치는 ghost 없이 부른 것과 같음
+# 12. DQ 있음(실제 계산): 결합 기준(combined_alpha)으로 칠함 + 조각이 칠해짐 + ELA·FFT 수치는 ghost 없이 부른 것과 같음
 def test_stage2_combined_paints_splice(tmp_path, monkeypatch):
     raw, mask = _web_spliced_jpeg()
     assert dq_z(raw) is not None
@@ -309,7 +320,7 @@ def test_stage2_combined_paints_splice(tmp_path, monkeypatch):
     pre = preprocess_bytes(raw)
     without = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
     r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "b_ghost.jpg")
-    assert calls == [(GHOST_DQ_Z_LOW, GHOST_DQ_MIN_REGION)]
+    assert calls == [COMBINED]
     assert _numbers(r) == _numbers(without)
     shown = _read_rgb(r.ghost_image_path)
     assert shown.shape == pre.original_rgb.shape
@@ -326,7 +337,7 @@ def test_stage2_uses_dq_map(tmp_path, monkeypatch):
     fake = np.zeros_like(base)
     fake[16:22, 22:30] = DQ_Z_MAX                                    # 48블록, 조각과 떨어진 곳
     assert not _paint_mask(base)[16:22, 22:30].any()                # ghost 만으로는 이 자리를 안 칠함
-    monkeypatch.setattr(s2.ela_dq, "dq_z", lambda b: fake)
+    monkeypatch.setattr(s2.ela_dq, "dq_map", lambda b: (fake, np.zeros(fake.shape, bool)))
     r = s2.analyze_forensics(stored, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
     region = np.zeros(stored.shape[:2], bool)
     region[16 * GHOST_BLOCK:22 * GHOST_BLOCK, 22 * GHOST_BLOCK:30 * GHOST_BLOCK] = True
@@ -345,9 +356,9 @@ def test_stage2_falls_back_to_ghost_only(tmp_path, monkeypatch, caplog, case):
     def fake(_raw):
         if case == "error":
             raise RuntimeError("일부러 낸 오류")
-        return None if case == "none" else np.zeros((3, 3), np.float32)
+        return None if case == "none" else (np.zeros((3, 3), np.float32), np.zeros((3, 3), bool))
 
-    monkeypatch.setattr(s2.ela_dq, "dq_z", fake)
+    monkeypatch.setattr(s2.ela_dq, "dq_map", fake)
     calls = _spy_alpha(monkeypatch)
     with caplog.at_level(logging.INFO, logger=s2.logger.name):
         r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
@@ -369,7 +380,7 @@ def test_stage2_png_never_calls_dq(tmp_path, monkeypatch):
     def must_not_run(_raw):
         raise AssertionError("PNG 인데 DQ 를 계산함")
 
-    monkeypatch.setattr(s2.ela_dq, "dq_z", must_not_run)
+    monkeypatch.setattr(s2.ela_dq, "dq_map", must_not_run)
     arr = _texture(256, 256, 32)
     buf = io.BytesIO()
     Image.fromarray(arr).save(buf, format="PNG")
@@ -387,7 +398,7 @@ def test_stage2_combined_follows_orientation(tmp_path, monkeypatch, orientation)
     shown_mask = s2._TO_DISPLAY[orientation](mask)
     assert pre.original_rgb.shape[:2] == shown_mask.shape == (512, 384)
     r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
-    assert calls == [(GHOST_DQ_Z_LOW, GHOST_DQ_MIN_REGION)]
+    assert calls == [COMBINED]
     shown = _read_rgb(r.ghost_image_path)
     assert shown.shape == pre.original_rgb.shape
     assert _redness(shown, shown_mask) > _redness(shown, ~shown_mask) + 20
@@ -585,3 +596,107 @@ def test_luma_decode_matches_old(kwargs, gray):
     assert new is not None
     np.testing.assert_array_equal(new[0], old[0])
     np.testing.assert_array_equal(new[1], old[1])
+
+
+# ── 보류 칸 결합 (ela_ghost.combined_alpha) ─────────────────
+
+# 칸 (r, c) 의 왼쪽 위 픽셀 불투명도
+def _cell(alpha: np.ndarray, r: int, c: int) -> int:
+    return int(alpha[r * GHOST_BLOCK, c * GHOST_BLOCK])
+
+
+# 29. 칸별 기준 경계: 보류 칸은 ghost z 3 칠함 / 2.9 안 칠함, 나머지 칸은 결합 4 칠함 / 3.9 안 칠함
+#     (각 경우 3×3 = 9칸 덩어리라 덩어리 기준 8 은 넘음)
+@pytest.mark.parametrize("held,ghost,dq,painted", [
+    (True, 3.0, 0.0, True), (True, 2.9, 0.0, False), (True, 2.9, 10.0, False),
+    (False, 4.0, 4.0, True), (False, 3.9, 3.9, False), (False, 8.0, 0.0, True), (False, 7.8, 0.0, False),
+])
+def test_combined_alpha_thresholds(held, ghost, dq, painted):
+    g = np.zeros((8, 8), np.float32)
+    d = np.zeros((8, 8), np.float32)
+    hold = np.zeros((8, 8), bool)
+    g[2:5, 2:5], d[2:5, 2:5], hold[2:5, 2:5] = ghost, dq, held
+    a = combined_alpha(g, d, hold, 8 * GHOST_BLOCK, 8 * GHOST_BLOCK)
+    assert (_cell(a, 3, 3) > 0) == painted
+    assert _cell(a, 0, 0) == 0
+
+
+# 30. 덩어리는 보류 칸·결합 칸을 합쳐서 셈: 보류 4칸(ghost 3) + 결합 4칸(결합 4) 이 붙으면 8칸이라 칠함
+#     → 따로 떨어뜨리면 4칸씩이라 둘 다 안 칠함
+def test_combined_alpha_joint_region():
+    def run(gap: int) -> np.ndarray:
+        g = np.zeros((6, 12), np.float32)
+        d = np.zeros((6, 12), np.float32)
+        hold = np.zeros((6, 12), bool)
+        g[1:3, 1:3], hold[1:3, 1:3] = 3.0, True                   # 보류 4칸
+        c0 = 3 + gap
+        g[1:3, c0:c0 + 2] = d[1:3, c0:c0 + 2] = 4.0               # 결합 4칸
+        return combined_alpha(g, d, hold, 6 * GHOST_BLOCK, 12 * GHOST_BLOCK)
+
+    together, apart = run(0), run(2)
+    assert _cell(together, 1, 1) > 0 and _cell(together, 1, 3) > 0
+    assert not apart.any()
+
+
+# 31. 불투명도 시작점도 칸마다: 보류 칸 z 3 = GHOST_ALPHA_MIN, 결합 칸 4 = GHOST_ALPHA_MIN, z ≥ 8 = GHOST_ALPHA_MAX
+def test_combined_alpha_opacity_per_cell():
+    g = np.zeros((4, 8), np.float32)
+    d = np.zeros((4, 8), np.float32)
+    hold = np.zeros((4, 8), bool)
+    g[:, :4], hold[:, :4] = GHOST_Z_LOW, True
+    g[:, 4:6] = d[:, 4:6] = GHOST_DQ_Z_LOW
+    g[:, 6:] = d[:, 6:] = GHOST_Z_HIGH
+    a = combined_alpha(g, d, hold, 4 * GHOST_BLOCK, 8 * GHOST_BLOCK)
+    assert _cell(a, 0, 0) == round(GHOST_ALPHA_MIN * 255)
+    assert _cell(a, 0, 4) == round(GHOST_ALPHA_MIN * 255)
+    assert _cell(a, 0, 7) == round(GHOST_ALPHA_MAX * 255)
+
+
+# 32. 모든 칸 보류 = ghost 만 쓸 때 그림 / 보류 없음 = 예전 결합(평균 4·8) 그림 (무작위 지도, NaN·Inf 포함)
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_combined_alpha_extremes_match_simple_rules(seed):
+    rng = np.random.default_rng(seed)
+    g = rng.gamma(1.5, 1.6, (20, 27)).astype(np.float32)
+    d = rng.gamma(1.5, 1.6, (20, 27)).astype(np.float32)
+    g[3, 4], g[5, 6], d[7, 8] = np.nan, np.inf, -np.inf
+    h, w = 20 * GHOST_BLOCK + 7, 27 * GHOST_BLOCK + 3
+    np.testing.assert_array_equal(combined_alpha(g, np.zeros_like(d), np.ones(g.shape, bool), h, w), ghost_alpha(g, h, w))
+    np.testing.assert_array_equal(
+        combined_alpha(g, d, np.zeros(g.shape, bool), h, w),
+        ghost_alpha(combine_dq(g, d), h, w, z_low=GHOST_DQ_Z_LOW, min_region=GHOST_DQ_MIN_REGION),
+    )
+
+
+# 33. 지도 크기가 다르면 ValueError (보류 표시·DQ 지도 둘 다)
+def test_combined_alpha_shape_mismatch():
+    z = np.zeros((4, 4), np.float32)
+    with pytest.raises(ValueError):
+        combined_alpha(z, z, np.zeros((4, 5), bool), 64, 64)
+    with pytest.raises(ValueError):
+        combined_alpha(z, np.zeros((5, 4), np.float32), np.zeros((4, 4), bool), 64, 64)
+
+
+# 34. dq_map = (dq_z 와 같은 z, 보류 표시) → 보류 칸 z 는 0, 크기 같음, 계산 안 되면 None
+def test_dq_map_matches_dq_z():
+    raw = _jpeg(_host_with_patch(384, 384, 64, 65, slice(128, 256), slice(128, 256)), 92)
+    out = ela_dq.dq_map(raw)
+    assert out is not None
+    z, hold = out
+    assert hold.dtype == bool and hold.shape == z.shape
+    np.testing.assert_array_equal(z, dq_z(raw))
+    assert not z[hold].any()
+    assert ela_dq.dq_map(b"") is None
+
+
+# 35. Stage 2: DQ 가 모든 칸을 보류하면 결합 분기를 타도 DQ 없을 때와 같은 그림
+def test_stage2_all_held_equals_ghost_only(tmp_path, monkeypatch):
+    raw, _ = _web_spliced_jpeg()
+    pre = preprocess_bytes(raw)
+    monkeypatch.setattr(s2.ela_dq, "dq_map", lambda b: None)
+    plain = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a.png", tmp_path / "a.jpg")
+    shape = ghost_map(pre.original_rgb, True).shape
+    monkeypatch.setattr(s2.ela_dq, "dq_map", lambda b: (np.zeros(shape, np.float32), np.ones(shape, bool)))
+    calls = _spy_alpha(monkeypatch)
+    held = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b.png", tmp_path / "b.jpg")
+    assert calls == [COMBINED]
+    np.testing.assert_array_equal(_read_rgb(held.ghost_image_path), _read_rgb(plain.ghost_image_path))

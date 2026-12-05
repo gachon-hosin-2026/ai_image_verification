@@ -55,6 +55,7 @@ DQ_Z_MAX = 10.0
 # 근거 부족 칸 판단 보류 (이슈 #54)
 # 1. 16×16 칸마다 쓴 주파수에서 0 아닌 k(범위 안) 개수를 셈 → DQ_MIN_NONZERO(4) 미만이면 그 칸은 판단 보류
 #    → 보류 칸은 중앙값·MAD 계산에서 빼고 z = 0 / 모든 칸이 보류면 지도 전체가 0 (None 아님)
+#    → 보류 표시는 dq_map 이 z 와 함께 돌려줌 → stage2 결합에서 보류 칸은 ghost 기준으로만 판단 (ela_ghost.combined_alpha)
 # 2. 이유: 배경이 흐린 사진은 칸 대부분이 계수 0 개라 S = 0 이 중앙값·MAD 를 차지함
 #    → 질감이 있는 칸이 전부 "유독 작은 S" 로 z 가 크게 나왔음 (저장소 밖 측정: 편집 없는 Lightroom 사진 5.89% 칠함 → 0%)
 # 3. 저장소 밖 측정 (결합 z≥4·8 기준): 칠해진 깨끗한 사진 5/69 → 4/69, 편집 칠함 25.3% → 23.4%,
@@ -99,13 +100,14 @@ _FREQ_COLS = np.array([j for _, j in DQ_ZIGZAG])
 _RGB_COMPONENT_IDS = (ord("R"), ord("G"), ord("B"))
 
 
-# DQ 의심 점수 지도 (진입점)
-# 1. 입력: 원본 파일 바이트. 출력: (h//16, w//16) float32, 0~DQ_Z_MAX → 클수록 "다른 블록과 압축 흔적이 다름"
+# DQ 의심 점수 지도 + 판단 보류 칸 (진입점, stage2 결합이 부름)
+# 1. 입력: 원본 파일 바이트. 출력: (z, hold)
+#    → z = (h//16, w//16) float32, 0~DQ_Z_MAX → 클수록 "다른 블록과 압축 흔적이 다름"
+#    → hold = 같은 크기 bool, True = 0 아닌 계수가 적어(DQ_MIN_NONZERO 미만) 판단 보류한 칸 (그 칸 z = 0, 중앙값·MAD 에도 안 들어감)
 # 2. None: JPEG 아님 / 밝기 표가 없음 / CMYK·RGB 그대로 저장 등 YCbCr·흑백이 아닌 JPEG / 짧은 변 < 64 / 흔적을 찾지 못함
 #    → 이 경우들은 경고 없이 조용히 None (계산 대상이 아닐 뿐 실패가 아님)
 # 3. 어떤 예외도 밖으로 던지지 않음 → 경고 로그 + None (부르는 쪽은 ghost 만으로 그림)
-# 4. 0 아닌 계수가 적은 칸(DQ_MIN_NONZERO 미만)은 판단 보류 → z = 0, 중앙값·MAD 에도 안 들어감
-def dq_z(raw_bytes: bytes) -> np.ndarray | None:
+def dq_map(raw_bytes: bytes) -> tuple[np.ndarray, np.ndarray] | None:
     try:
         decoded = _decode_y(raw_bytes)
         if decoded is None:
@@ -116,10 +118,18 @@ def dq_z(raw_bytes: bytes) -> np.ndarray | None:
         if scored is None:
             return None
         s8, nonzero8 = scored
-        return _robust_z(_to_grid16(s8), _hold_mask(_to_grid16(nonzero8)))
+        hold = _hold_mask(_to_grid16(nonzero8))
+        return _robust_z(_to_grid16(s8), hold), hold
     except Exception:
         logger.warning("DQ 지도 계산 실패 (ghost 만 사용)", exc_info=True)
         return None
+
+
+# DQ 의심 점수 지도만 → (h//16, w//16) float32 또는 None
+# 1. dq_map 의 z 만 돌려줌 (보류 칸은 z = 0) → 지도만 볼 때(테스트·저장소 밖 측정) 쓰는 짧은 이름
+def dq_z(raw_bytes: bytes) -> np.ndarray | None:
+    out = dq_map(raw_bytes)
+    return None if out is None else out[0]
 
 
 # JPEG 바이트 → (밝기 Y (H, W) uint8, 밝기 양자화 표 q2 (8, 8) float64) 또는 None
