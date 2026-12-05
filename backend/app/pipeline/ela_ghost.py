@@ -7,6 +7,8 @@
 # 5. stage2_forensics 를 import 하지 않음 → 순환 import 없음 (stage2 가 이 파일을 부르기만 함)
 # 6. 실측 (Windows): 12MP 약 1.3초·추가 약 100MB / 60MP 10.4초(방향 1)~12.7초(방향 6)·추가 약 0.40GB
 #    → 화면 표시 전용인데 Stage 2 시간을 2배 넘게 늘려서 24MP 초과는 건너뜀 (GHOST_MAX_PIXELS)
+# 7. DQ(이중 압축 흔적) 점수와 합치는 combine_dq·GHOST_DQ_* 기준도 여기 둠 (이슈 #54, DQ 계산은 ela_dq.py)
+#    → 결합 여부는 stage2 _ghost_alpha_with_dq 가 정함
 from __future__ import annotations
 
 import io
@@ -73,6 +75,8 @@ GHOST_COLOR = (255, 32, 32)
 # 1. 결합 점수 = (ghost z + DQ z) / 2 (combine_dq) → z ≥ 4 인 블록 중 8방향 덩어리 8블록 이상만 칠함
 #    → 저장소 밖 측정(평균 결합): z≥4·8블록 = 편집 칠함 25%·정밀도 76%·편집 없는 사진 0.32%
 #      / z≥3·16블록 = 30.5%·72%·0.41% → 덜 칠하되 칠한 곳이 맞는 쪽을 고름 (표시 전용·단정하지 않는 화면이라)
+#    → DQ 근거 부족 칸 보류(ela_dq.DQ_MIN_NONZERO)를 넣은 뒤 같은 측정: 23.4%·79.2%·0.23%
+#      (편집 없는 사진 69장 중 칠해진 사진 4장, 예전 ghost 만 쓰던 규칙은 11장)
 # 2. DQ 가 없을 때(None·크기 다름·실패)는 위의 GHOST_Z_LOW·GHOST_MIN_REGION 그대로
 # 3. 불투명도는 z 가 GHOST_DQ_Z_LOW → GHOST_Z_HIGH 일 때 GHOST_ALPHA_MIN → GHOST_ALPHA_MAX (직선)
 GHOST_DQ_Z_LOW = 4.0

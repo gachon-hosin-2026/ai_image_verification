@@ -244,6 +244,7 @@ def _safe_ela(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, ela_out_pat
 #    → DQ 가 있고 크기가 같으면 결합 점수 + GHOST_DQ_Z_LOW·GHOST_DQ_MIN_REGION 기준
 #    → DQ 없음(None)·크기 다름·실패면 ghost 점수 + 지금 기준(GHOST_Z_LOW·GHOST_MIN_REGION) → 이미지는 계속 만들어짐
 #    → DQ 도 파일에 저장된 방향이라 ghost 점수와 같은 방향 → 아래 화면 방향 회전이 그대로 맞음 (12MP 실측 약 0.35초·추가 최대 85MB)
+#    → 24MP 초과(5번)·ghost 점수 None 이면 DQ 도 계산하지 않음 (그림 자체가 없음)
 def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path: Path) -> Path | None:
     try:
         if not _is_rgb_uint8(original_rgb):
@@ -283,6 +284,8 @@ def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path:
 # 1. JPEG 이면 _safe_dq 로 DQ 점수를 구함 → ghost 점수와 크기가 같을 때만 combine_dq 평균 + GHOST_DQ_* 기준
 # 2. 크기가 다르면 info 로그 후 ghost 만 (Pillow 디코드 크기와 Stage 0 배열 크기가 다른 드문 파일)
 # 3. 나머지(DQ None·실패·JPEG 아님)는 ghost 만 + 지금 기준 → 예전과 같은 그림
+# 4. DQ 가 판단 보류한 칸(ela_dq.DQ_MIN_NONZERO, z = 0)도 평균에 그대로 들어감 → 그 칸의 결합 점수는 ghost z 의 절반
+#    → DQ 지도가 전부 0(모든 칸 보류)이어도 결합 분기를 탐 (ghost z ≥ 8 인 곳만 칠해짐)
 def _ghost_alpha_with_dq(score: np.ndarray, raw_bytes: bytes, is_jpeg: bool, h: int, w: int) -> np.ndarray:
     dq = _safe_dq(raw_bytes) if is_jpeg else None
     if dq is not None and dq.shape == score.shape:

@@ -63,13 +63,20 @@ def _decode(raw: bytes) -> np.ndarray:
         return np.array(img.convert("RGB"))
 
 
-# 편집 사진 만들기: q75 로 저장된 사진 + 압축 안 한 다른 텍스처 조각(16 배수 정렬) → 전체 q92 저장
+# 편집 사진 배열 만들기: q75 로 저장했다 읽은 바탕 + 압축 안 한 다른 텍스처 조각 (저장은 부르는 쪽, 보통 q92)
 # 1. 바탕은 q75 → q92 두 번 양자화, 조각은 q92 한 번 → 조각만 주기 무늬가 없음
-# 2. 돌려주는 mask = 붙인 16×16 블록 위치
+# 2. rows·cols = 조각 위치 (바탕과 조각 텍스처의 같은 자리를 바꿔 넣음)
+def _host_with_patch(h: int, w: int, seed: int, donor_seed: int, rows: slice, cols: slice) -> np.ndarray:
+    host = _decode(_jpeg(_texture(h, w, seed), 75))
+    host[rows, cols] = _texture(h, w, donor_seed)[rows, cols]
+    return host
+
+
+# 편집 사진 JPEG 바이트: _host_with_patch(정사각형, 조각 16 배수 정렬) → 전체 q92 저장
+# 1. 돌려주는 mask = 붙인 16×16 블록 위치
 def _spliced(seed: int, size: int = 384, top: int = 128, side: int = 128) -> tuple[bytes, np.ndarray]:
-    host = _decode(_jpeg(_texture(size, size, seed), 75))
-    donor = _texture(size, size, seed + 100)
-    host[top:top + side, top:top + side] = donor[top:top + side, top:top + side]
+    box = slice(top, top + side)
+    host = _host_with_patch(size, size, seed, seed + 100, box, box)
     mask = np.zeros((size // GHOST_BLOCK, size // GHOST_BLOCK), dtype=bool)
     b0, b1 = top // GHOST_BLOCK, (top + side) // GHOST_BLOCK
     mask[b0:b1, b0:b1] = True
@@ -99,8 +106,7 @@ def test_single_save_nothing_to_paint(seed):
 # 3. 출력 크기 = (h//16, w//16) (16 배수 아닌 크기·세로 사진 포함), float32·유한값·0~DQ_Z_MAX
 @pytest.mark.parametrize("h,w", [(384, 384), (260, 390), (391, 263)])
 def test_output_shape_and_range(h, w):
-    host = _decode(_jpeg(_texture(h, w, 5), 75))
-    host[64:160, 32:128] = _texture(h, w, 6)[64:160, 32:128]
+    host = _host_with_patch(h, w, 5, 6, slice(64, 160), slice(32, 128))
     z = dq_z(_jpeg(host, 92))
     assert z is not None
     assert z.shape == (h // GHOST_BLOCK, w // GHOST_BLOCK)
@@ -109,14 +115,14 @@ def test_output_shape_and_range(h, w):
     assert z.min() >= 0.0 and z.max() <= DQ_Z_MAX
 
 
-# 흑백(L) JPEG 도 밝기 그대로 씀
+# 3-1. 흑백(L) JPEG (양자화 표가 밝기 1개뿐) 도 밝기 그대로 씀
 def test_grayscale_jpeg_supported():
-    host = _decode(_jpeg(_texture(384, 384, 7), 75))
-    host[128:256, 128:256] = _texture(384, 384, 8)[128:256, 128:256]
-    gray = cv2.cvtColor(host, cv2.COLOR_RGB2GRAY)
-    buf = io.BytesIO()
-    Image.fromarray(gray).save(buf, format="JPEG", quality=92)
-    z = dq_z(buf.getvalue())
+    box = slice(128, 256)
+    gray = cv2.cvtColor(_host_with_patch(384, 384, 7, 8, box, box), cv2.COLOR_RGB2GRAY)
+    raw = _jpeg(gray, 92)
+    with Image.open(io.BytesIO(raw)) as im:
+        assert im.mode == "L" and len(im.quantization) == 1
+    z = dq_z(raw)
     assert z is not None
     assert z[8:16, 8:16].mean() > z.mean()
 
@@ -253,8 +259,7 @@ def test_combine_dq_mean_and_shape():
 # 2. 크기 384×512 (세로×가로), 조각은 저장 방향 [96:224, 64:192] (16 배수 정렬) → mask 는 픽셀 단위
 def _web_spliced_jpeg(orientation: int | None = None) -> tuple[bytes, np.ndarray]:
     h, w = 384, 512
-    host = _decode(_jpeg(_texture(h, w, 30), 75))
-    host[96:224, 64:192] = _texture(h, w, 31)[96:224, 64:192]
+    host = _host_with_patch(h, w, 30, 31, slice(96, 224), slice(64, 192))
     mask = np.zeros((h, w), dtype=bool)
     mask[96:224, 64:192] = True
     exif = Image.Exif()
@@ -424,10 +429,44 @@ def test_robust_z_all_held_and_default():
 
 # 20. 실제 사진: 배경이 단색(계수 없음)인 넓은 영역 + q75→q92 질감 + 새 조각 → 단색 칸은 z = 0, 조각은 여전히 높음
 def test_flat_background_not_scored():
-    host = _decode(_jpeg(_texture(384, 384, 40), 75))
-    host[:, 192:] = 128                                   # 오른쪽 절반 단색 → 계수 0 개 (판단 보류)
-    host[64:192, 32:160] = _texture(384, 384, 41)[64:192, 32:160]
+    host = _host_with_patch(384, 384, 40, 41, slice(64, 192), slice(32, 160))
+    host[:, 192:] = 128                                   # 오른쪽 절반 단색 → 계수 0 개 (판단 보류), 조각과 안 겹침
     z = dq_z(_jpeg(host, 92))
     assert z is not None
     assert (z[:, 12:] == 0).all()
     assert z[4:12, 2:10].mean() > z[:, :12][~np.pad(np.ones((8, 8), bool), ((4, 12), (2, 2)))].mean() + 3
+
+
+# ── 경계 입력 (JPEG 저장 방식·크기) ─────────────────
+
+# 21. 프로그레시브 JPEG: 계수·양자화 표가 기본(baseline)과 같으므로 DQ 지도도 같음
+def test_progressive_matches_baseline():
+    host = _host_with_patch(384, 384, 50, 51, slice(128, 256), slice(128, 256))
+    base = dq_z(_jpeg(host, 92))
+    prog_raw = _jpeg(host, 92, progressive=True)
+    with Image.open(io.BytesIO(prog_raw)) as im:
+        assert im.info.get("progressive") or im.info.get("progression")
+    prog = dq_z(prog_raw)
+    assert base is not None and prog is not None
+    np.testing.assert_array_equal(prog, base)
+
+
+# 22. 색 샘플링 4:4:4·4:2:0: 밝기(Y) 채널은 같으므로 DQ 지도도 같음 (Pillow subsampling 0 = 4:4:4, 2 = 4:2:0)
+def test_chroma_subsampling_does_not_change_map():
+    host = _host_with_patch(384, 384, 52, 53, slice(128, 256), slice(128, 256))
+    z444 = dq_z(_jpeg(host, 92, subsampling=0))
+    z420 = dq_z(_jpeg(host, 92, subsampling=2))
+    assert z444 is not None and z420 is not None
+    np.testing.assert_array_equal(z444, z420)
+
+
+# 23. 가로·세로가 8·16 배수가 아닌 작은 크기: 예외 없이 None 이거나 (h//16, w//16) 크기의 유한한 0~DQ_Z_MAX
+#     → 끝의 8 배수 밖 픽셀·홀수 블록 줄은 버려짐 (ghost 점수와 같은 격자)
+@pytest.mark.parametrize("h,w", [(64, 64), (67, 131), (100, 73), (129, 257), (263, 391)])
+def test_odd_sizes(h, w):
+    host = _host_with_patch(h, w, 54, 55, slice(16, 48), slice(16, 48))
+    z = dq_z(_jpeg(host, 92))
+    if z is not None:
+        assert z.shape == (h // GHOST_BLOCK, w // GHOST_BLOCK)
+        assert z.dtype == np.float32
+        assert np.isfinite(z).all() and z.min() >= 0.0 and z.max() <= DQ_Z_MAX
