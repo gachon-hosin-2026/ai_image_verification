@@ -27,7 +27,8 @@ DQ_N_FREQ = len(DQ_ZIGZAG)
 
 # 첫 양자화 값(q1) 추정 설정
 # 1. DQ_Q1_MAX: q1 후보 1..40 (q2 와 같은 값은 무늬가 없어 제외) → 보통 JPEG 품질 범위의 저주파 양자화 값을 덮음
-# 2. DQ_K_MAX: 양자화된 계수 k 는 |k| ≤ 80 만 셈 → 범위 밖은 히스토그램·블록 점수 모두 0 (끝 칸에 몰아넣지 않음)
+# 2. DQ_K_MAX: 양자화된 계수 k 는 |k| ≤ 80 만 셈 → 범위 밖은 ±81 표시 칸에 모은 뒤 히스토그램·블록 점수에서 0 으로 처리
+#    (±80 칸에 섞지 않음 → 폰 원본처럼 q2 가 작은 사진에서 끝 칸이 부풀지 않음)
 # 3. DQ_MIX: 우도 = 0.8·n(k) + 0.2 → n(k)=0 인 칸에 계수가 조금 있어도 log 가 −∞ 로 가지 않음
 # 4. DQ_GAIN_MIN: 계수 하나당 평균 로그 우도(무늬 없음 대비 이득)가 0.01 미만이면 그 주파수는 안 씀
 # 5. DQ_MIN_COEFS: 그 주파수의 0 아닌 계수가 200 개 미만이면 표본 부족 → 안 씀
@@ -87,15 +88,21 @@ def _dct_matrix() -> np.ndarray:
     return c.astype(np.float32)
 
 
+# 계산에 쓰는 고정 배열 (모듈을 불러올 때 한 번만 만듦)
+# 1. _C8·_C8T: DCT 행렬과 그 전치 (float32) → _chunk_k 에서 C·B·Cᵀ 로 블록마다 곱함
+# 2. _FREQ_ROWS·_FREQ_COLS: DQ_ZIGZAG 의 행·열 번호 배열 → 8×8 계수에서 15 칸을 한 번에 꺼내고 q2 에서 같은 칸을 고름
+# 3. _RGB_COMPONENT_IDS: 성분 번호 'R'·'G'·'B' (82, 71, 66) → RGB 그대로 저장한 JPEG 알아보기 (_stored_as_rgb)
 _C8 = _dct_matrix()
 _C8T = np.ascontiguousarray(_C8.T)
 _FREQ_ROWS = np.array([i for i, _ in DQ_ZIGZAG])
 _FREQ_COLS = np.array([j for _, j in DQ_ZIGZAG])
+_RGB_COMPONENT_IDS = (ord("R"), ord("G"), ord("B"))
 
 
 # DQ 의심 점수 지도 (진입점)
 # 1. 입력: 원본 파일 바이트. 출력: (h//16, w//16) float32, 0~DQ_Z_MAX → 클수록 "다른 블록과 압축 흔적이 다름"
-# 2. None: JPEG 아님 / 밝기 표가 없음 / CMYK 등 YCbCr·흑백이 아닌 JPEG / 짧은 변 < 64 / 흔적을 찾지 못함
+# 2. None: JPEG 아님 / 밝기 표가 없음 / CMYK·RGB 그대로 저장 등 YCbCr·흑백이 아닌 JPEG / 짧은 변 < 64 / 흔적을 찾지 못함
+#    → 이 경우들은 경고 없이 조용히 None (계산 대상이 아닐 뿐 실패가 아님)
 # 3. 어떤 예외도 밖으로 던지지 않음 → 경고 로그 + None (부르는 쪽은 ghost 만으로 그림)
 # 4. 0 아닌 계수가 적은 칸(DQ_MIN_NONZERO 미만)은 판단 보류 → z = 0, 중앙값·MAD 에도 안 들어감
 def dq_z(raw_bytes: bytes) -> np.ndarray | None:
@@ -116,29 +123,57 @@ def dq_z(raw_bytes: bytes) -> np.ndarray | None:
 
 
 # JPEG 바이트 → (밝기 Y (H, W) uint8, 밝기 양자화 표 q2 (8, 8) float64) 또는 None
-# 1. Pillow 의 quantization[0] = 밝기 표, 자연 순서(행 우선) 64 개
-# 2. draft("YCbCr", 원래 크기) → 색 변환 없이 YCbCr 그대로 디코드. 그 뒤 mode 가 YCbCr·L 이 아니면(CMYK·Adobe RGB 등) None
-#    → 크기가 바뀌었으면(축소 디코드) 격자가 어긋나므로 None
-# 3. 파일에 저장된 방향 그대로 (EXIF 회전 안 함) → JPEG 8×8 격자와 맞음
+# 1. 계산하는 것은 YCbCr(Pillow mode RGB)·흑백(L) JPEG 만 → CMYK·YCCK 는 None
+#    → RGB 그대로 저장한 JPEG(_stored_as_rgb)도 None: 첫 성분이 밝기가 아니고, draft 뒤 디코드가 실패해 경고가 쌓였음
+# 2. 양자화 표는 첫 성분(밝기)이 쓰는 표 번호로 고름 (_luma_table) → 정보가 없거나 이상하면 None
+# 3. draft("L", 원래 크기) → YCbCr 사진도 색 변환 없이 밝기 성분만 디코드 (YCbCr 전체를 디코드해 Y 를 꺼낸 것과 같은 값)
+#    → 3채널 디코드보다 빠르고 메모리가 적음. 크기가 바뀌었거나(축소 디코드) mode 가 L 이 아니면 None
+# 4. 파일에 저장된 방향 그대로 (EXIF 회전 안 함) → JPEG 8×8 격자와 맞음
 def _decode_y(raw_bytes: bytes) -> tuple[np.ndarray, np.ndarray] | None:
     if not raw_bytes:
         return None
     with Image.open(io.BytesIO(raw_bytes)) as im:
-        if im.format != "JPEG":
-            return None
-        table = (getattr(im, "quantization", None) or {}).get(0)
-        if table is None or len(table) != 64:
+        if im.format != "JPEG" or im.mode not in ("RGB", "L"):
             return None
         size = im.size
         if min(size) < DQ_MIN_SIDE:
             return None
-        im.draft("YCbCr", size)
-        if im.size != size or im.mode not in ("YCbCr", "L"):
+        if im.mode == "RGB" and _stored_as_rgb(im):
             return None
-        plane = im.getchannel(0) if im.mode == "YCbCr" else im
-        y = np.asarray(plane, dtype=np.uint8)
-    q2 = np.asarray(table, dtype=np.float64).reshape(8, 8)
+        q2 = _luma_table(im)
+        if q2 is None:
+            return None
+        im.draft("L", size)
+        if im.size != size or im.mode != "L":
+            return None
+        y = np.asarray(im, dtype=np.uint8)
     return y, q2
+
+
+# RGB 를 YCbCr 로 바꾸지 않고 그대로 저장한 JPEG 인지
+# 1. Adobe APP14 의 transform = 0, 또는 성분 번호가 'R'·'G'·'B' 면 True (libjpeg 가 이 둘로 RGB 저장을 알아봄)
+#    → 이런 파일은 첫 성분이 R 이라 밝기 DQ 가 아니고, draft 뒤 디코드가 실패함 → _decode_y 가 조용히 None
+def _stored_as_rgb(im: Image.Image) -> bool:
+    if "adobe" in im.info and im.info.get("adobe_transform") == 0:
+        return True
+    layer = getattr(im, "layer", None) or []
+    return tuple(c[0] for c in layer if c) == _RGB_COMPONENT_IDS
+
+
+# 밝기 성분이 쓰는 양자화 표 → (8, 8) float64 또는 None
+# 1. Pillow 의 im.layer = 성분마다 (번호, 가로 샘플, 세로 샘플, 양자화 표 번호) → 첫 성분(밝기)의 표 번호로 quantization 에서 꺼냄
+#    → 보통 사진은 0 번 표라 예전(quantization[0])과 같음. 밝기에 다른 번호를 쓰는 드문 인코더도 맞는 표를 씀
+# 2. layer 가 없거나·모양이 이상하거나·그 번호의 표가 없거나·64 개가 아니면 None
+# 3. Pillow quantization 은 자연 순서(행 우선) 64 개
+def _luma_table(im: Image.Image) -> np.ndarray | None:
+    layer = getattr(im, "layer", None)
+    tables = getattr(im, "quantization", None) or {}
+    if not layer or not isinstance(layer[0], (tuple, list)) or len(layer[0]) != 4:
+        return None
+    table = tables.get(layer[0][3])
+    if table is None or len(table) != 64:
+        return None
+    return np.asarray(table, dtype=np.float64).reshape(8, 8)
 
 
 # 밝기 Y → (8×8 블록 점수 S8 float32, 0 아닌 k 개수 int16) 각 (H//8, W//8), 또는 None(흔적을 찾지 못함)

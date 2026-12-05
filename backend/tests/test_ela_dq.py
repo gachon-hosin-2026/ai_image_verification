@@ -124,7 +124,10 @@ def test_grayscale_jpeg_supported():
         assert im.mode == "L" and len(im.quantization) == 1
     z = dq_z(raw)
     assert z is not None
-    assert z[8:16, 8:16].mean() > z.mean()
+    mask = np.zeros(z.shape, dtype=bool)
+    mask[8:16, 8:16] = True                               # 붙인 조각 블록 (128~256 픽셀)
+    assert z[mask].mean() >= GHOST_DQ_Z_LOW               # 테스트 1 과 같은 기준
+    assert z[mask].mean() > z[~mask].mean() + 5
 
 
 # PNG·CMYK JPEG 바이트
@@ -460,13 +463,125 @@ def test_chroma_subsampling_does_not_change_map():
     np.testing.assert_array_equal(z444, z420)
 
 
-# 23. 가로·세로가 8·16 배수가 아닌 작은 크기: 예외 없이 None 이거나 (h//16, w//16) 크기의 유한한 0~DQ_Z_MAX
-#     → 끝의 8 배수 밖 픽셀·홀수 블록 줄은 버려짐 (ghost 점수와 같은 격자)
-@pytest.mark.parametrize("h,w", [(64, 64), (67, 131), (100, 73), (129, 257), (263, 391)])
-def test_odd_sizes(h, w):
+# 23-1. 8×8 블록이 DQ_MIN_COEFS(200) 개 미만인 작은 사진 → 어떤 주파수도 표본 200 개를 못 채워 항상 None
+#       (짧은 변은 64 이상이라 크기 검사로 걸러지는 것이 아님, 8·16 배수가 아닌 크기 포함)
+@pytest.mark.parametrize("h,w", [(64, 64), (67, 131), (100, 73), (96, 96)])
+def test_small_sizes_have_no_map(h, w):
+    assert (h // 8) * (w // 8) < ela_dq.DQ_MIN_COEFS
+    host = _host_with_patch(h, w, 54, 55, slice(16, 48), slice(16, 48))
+    assert dq_z(_jpeg(host, 92)) is None
+
+
+# 23-2. 가로·세로가 8·16 배수가 아닌 크기(세로·가로 사진 모두)에서 지도가 나옴
+#       → (h//16, w//16) 크기의 유한한 0~DQ_Z_MAX, 끝의 8 배수 밖 픽셀·홀수 블록 줄은 버려짐 (ghost 점수와 같은 격자)
+#       → 붙인 조각([16:48, 16:48] = 16칸 블록 1~2 줄·열)이 나머지보다 뚜렷이 높음
+@pytest.mark.parametrize("h,w", [(129, 257), (136, 200), (200, 136), (263, 391)])
+def test_odd_sizes_have_map(h, w):
     host = _host_with_patch(h, w, 54, 55, slice(16, 48), slice(16, 48))
     z = dq_z(_jpeg(host, 92))
-    if z is not None:
-        assert z.shape == (h // GHOST_BLOCK, w // GHOST_BLOCK)
-        assert z.dtype == np.float32
-        assert np.isfinite(z).all() and z.min() >= 0.0 and z.max() <= DQ_Z_MAX
+    assert z is not None
+    assert z.shape == (h // GHOST_BLOCK, w // GHOST_BLOCK)
+    assert z.dtype == np.float32
+    assert np.isfinite(z).all() and z.min() >= 0.0 and z.max() <= DQ_Z_MAX
+    mask = np.zeros(z.shape, dtype=bool)
+    mask[1:3, 1:3] = True
+    assert z[mask].mean() > z[~mask].mean() + 5
+
+
+# ── 디코드 (RGB 그대로 저장한 JPEG · 밝기 표 번호 · 밝기만 디코드) ─────────────────
+
+# RGB 를 YCbCr 로 바꾸지 않고 그대로 저장한 JPEG (Pillow keep_rgb → Adobe transform 0 + 성분 번호 R·G·B)
+def _rgb_stored_jpeg() -> bytes:
+    host = _host_with_patch(384, 384, 60, 61, slice(128, 256), slice(128, 256))
+    return _jpeg(host, 92, keep_rgb=True)
+
+
+# 24. RGB 그대로 저장한 JPEG → dq_z 는 경고 없이 None
+def test_rgb_stored_jpeg_quietly_none(caplog):
+    raw = _rgb_stored_jpeg()
+    with Image.open(io.BytesIO(raw)) as im:
+        assert im.info.get("adobe_transform") == 0
+        assert ela_dq._stored_as_rgb(im)
+    with caplog.at_level(logging.WARNING):
+        assert dq_z(raw) is None
+    assert not caplog.records
+
+
+# 25. RGB 그대로 저장한 JPEG 의 Stage 0 → Stage 2 전체 경로: 경고·traceback 없이 ghost 만으로 그림이 만들어짐
+def test_rgb_stored_jpeg_full_path(tmp_path, monkeypatch, caplog):
+    raw = _rgb_stored_jpeg()
+    calls = _spy_alpha(monkeypatch)
+    with caplog.at_level(logging.WARNING):
+        pre = preprocess_bytes(raw)
+        r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    assert not [rec for rec in caplog.records if rec.levelno >= logging.WARNING]
+    assert r.ghost_image_path == tmp_path / "ghost.jpg" and (tmp_path / "ghost.jpg").exists()
+    assert calls == [(GHOST_Z_LOW, GHOST_MIN_REGION)]           # DQ 없음 → ghost 만 + 지금 규칙
+
+
+# 가짜 Pillow 이미지 (info·layer·quantization 만) → _stored_as_rgb·_luma_table 분기 확인용
+class _FakeJpeg:
+    def __init__(self, layer=None, quantization=None, info=None):
+        self.layer = layer
+        self.quantization = quantization or {}
+        self.info = info or {}
+
+
+_YCC_LAYER = [(1, 2, 2, 0), (2, 1, 1, 1), (3, 1, 1, 1)]
+_TABLE_A = list(range(1, 65))
+_TABLE_B = list(range(101, 165))
+
+
+# 26. RGB 그대로 저장 판별: Adobe transform 0 또는 성분 번호 R·G·B 면 True, 보통 YCbCr·Adobe transform 1 은 False
+@pytest.mark.parametrize("fake,expected", [
+    (_FakeJpeg(layer=[(82, 1, 1, 0), (71, 1, 1, 0), (66, 1, 1, 0)]), True),
+    (_FakeJpeg(layer=_YCC_LAYER, info={"adobe": 100, "adobe_transform": 0}), True),
+    (_FakeJpeg(layer=_YCC_LAYER, info={"adobe": 100, "adobe_transform": 1}), False),
+    (_FakeJpeg(layer=_YCC_LAYER), False),
+    (_FakeJpeg(layer=None), False),
+])
+def test_stored_as_rgb(fake, expected):
+    assert ela_dq._stored_as_rgb(fake) is expected
+
+
+# 27. 밝기 표 고르기: 첫 성분의 표 번호로 고름 (1 번을 쓰면 1 번 표), 정보가 없거나 이상하면 None
+@pytest.mark.parametrize("fake,expected", [
+    (_FakeJpeg(layer=_YCC_LAYER, quantization={0: _TABLE_A, 1: _TABLE_B}), _TABLE_A),
+    (_FakeJpeg(layer=[(1, 2, 2, 1), (2, 1, 1, 0), (3, 1, 1, 0)], quantization={0: _TABLE_A, 1: _TABLE_B}), _TABLE_B),
+    (_FakeJpeg(layer=None, quantization={0: _TABLE_A}), None),
+    (_FakeJpeg(layer=[], quantization={0: _TABLE_A}), None),
+    (_FakeJpeg(layer=[(1, 2, 2)], quantization={0: _TABLE_A}), None),
+    (_FakeJpeg(layer=[(1, 2, 2, 3)], quantization={0: _TABLE_A}), None),
+    (_FakeJpeg(layer=_YCC_LAYER, quantization={0: _TABLE_A[:63]}), None),
+])
+def test_luma_table(fake, expected):
+    out = ela_dq._luma_table(fake)
+    if expected is None:
+        assert out is None
+    else:
+        np.testing.assert_array_equal(out, np.asarray(expected, np.float64).reshape(8, 8))
+
+
+# 예전 디코드 방식 (YCbCr 전체 디코드 → 0 번 채널, 표는 quantization[0]) → 새 방식과 값이 같아야 함
+def _old_decode_y(raw: bytes) -> tuple[np.ndarray, np.ndarray]:
+    with Image.open(io.BytesIO(raw)) as im:
+        table = im.quantization[0]
+        im.draft("YCbCr", im.size)
+        plane = im.getchannel(0) if im.mode == "YCbCr" else im
+        return np.asarray(plane, dtype=np.uint8), np.asarray(table, np.float64).reshape(8, 8)
+
+
+# 28. 밝기만 디코드(draft L) = 예전 YCbCr 디코드의 Y 와 픽셀·표까지 같음 (색 샘플링·프로그레시브·흑백, 홀수 크기)
+@pytest.mark.parametrize("kwargs,gray", [
+    ({}, False), ({"subsampling": 0}, False), ({"subsampling": 1}, False), ({"progressive": True}, False), ({}, True),
+])
+def test_luma_decode_matches_old(kwargs, gray):
+    arr = _host_with_patch(263, 391, 62, 63, slice(32, 96), slice(32, 96))
+    if gray:
+        arr = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+    raw = _jpeg(arr, 88, **kwargs)
+    new = ela_dq._decode_y(raw)
+    old = _old_decode_y(raw)
+    assert new is not None
+    np.testing.assert_array_equal(new[0], old[0])
+    np.testing.assert_array_equal(new[1], old[1])
