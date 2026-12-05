@@ -1,10 +1,12 @@
 // 세부 지표 카드 (딥러닝·FFT·ELA·EXIF 원시 수치)
 // 1. 발표·디버깅용으로 백엔드 metrics 값을 그대로 보여주고, 각 수치 아래에 한 줄 뜻풀이를 붙임
 // 2. 준비 안 된 단계(서버 /health 의 stages 가 false)의 수치는 숫자 대신 "구현 안됨" → 가짜 값을 실제 수치로 오해하지 않게
+// 3. 준비 여부는 결과 기준(resultStageReady) → 예전 Mock 기록을 실제 모드 서버에서 열면 실사 확률은 "구현 안됨"
+//    → mock 은 Home 이 넘겨줌(기록이면 그 기록을 만든 때의 모드), 없으면 지금 서버 모드
 // TODO: AI 팀이 각 지표의 정상 범위를 정하면, 범위를 벗어난 값에 색을 입히기
 "use client";
 
-import { notReadyLabel, stageReady } from "@/lib/stages";
+import { isMock, notReadyLabel, resultStageReady } from "@/lib/stages";
 import type { AnalysisResult, StageKey } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { Card, CardFooter, Stage } from "../ui";
@@ -35,15 +37,16 @@ function metaMeaning(code: number): string {
   return "중립";
 }
 
-export function MetricsCard({ result }: { result: AnalysisResult }) {
+export function MetricsCard({ result, mock: mockProp }: { result: AnalysisResult; mock?: boolean }) {
   const { health } = useHealth();
+  const mock = mockProp ?? isMock(health);
   const m = result.metrics;
   return (
     <Card>
       <Stage className="items-stretch p-5">
         <div className="grid w-full grid-cols-2 content-center gap-2">
           {ROWS.map((r) => {
-            const ready = stageReady(health, r.stage);
+            const ready = resultStageReady(health, r.stage, mock);
             const isDl = r.key === "dl_human_prob";
             return (
               <div key={r.key} className={`rounded-stage bg-inset p-3.5 ${isDl ? "col-span-2" : ""}`}>

@@ -90,8 +90,10 @@ export function ScoreCard({
             </Pill>
             <span className="inline-flex h-8 items-center gap-2 rounded-full border border-line px-3.5 text-[13px] text-muted">
               <span className="size-2 rounded-full" style={{ background: mock ? "var(--color-faint)" : scope.color }} />
-              조작 범위 · <span className={mock ? "" : "text-text"}>{scope.label}</span>
-              {mock && " (임시)"}
+              <span>
+                조작 범위 · <span className={mock ? "" : "text-text"}>{scope.label}</span>
+                {mock && " (임시)"}
+              </span>
             </span>
             {mock && <Pill color="var(--color-muted)">임시 점수 (AI 모델 연결 전)</Pill>}
           </motion.div>

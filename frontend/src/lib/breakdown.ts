@@ -8,10 +8,18 @@ import type { BreakdownItem } from "./types";
 // 1. 끝에 있을 때만 → 문구 중간의 괄호(예: "(부분 편집 의심)")는 참고 표시로 보지 않음
 const REFERENCE_TAIL = /\(참고, [^)]*\)$/;
 
-// 점수에 더하지 않은 "참고" 줄인지
-// 1. dl 방식의 FFT·ELA 줄, EXIF 중립 문구 중 "(참고, 중립)" 으로 끝나는 줄 → 화면에서 ±0 대신 "참고" 알약
+// 문구가 "(참고, …)" 로 끝나는 0점 줄인지
+// 1. dl 방식의 FFT·ELA 줄이 해당. EXIF 중립 문구도 "(참고, 중립)" 으로 끝날 수 있음
+//    → 화면에서 "참고" 알약을 붙일지는 줄 위치까지 보는 isReferenceRow 로 정함
 export function isReference(b: BreakdownItem | undefined): boolean {
   return !!b && b.delta === 0 && REFERENCE_TAIL.test(b.detail);
+}
+
+// 화면에서 "참고" 로 보여줄 줄인지 (i = 내역서 줄 번호)
+// 1. FFT(2번째)·ELA(3번째) 줄만 → 순서는 lib/stages.ts 의 BREAKDOWN_STAGES 와 같음
+// 2. EXIF 줄은 문구가 "(참고, 중립)" 으로 끝나도 점수에 들어가는 줄이라 일반 줄(±0)로 보여줌
+export function isReferenceRow(b: BreakdownItem | undefined, i: number): boolean {
+  return (i === 1 || i === 2) && isReference(b);
 }
 
 // dl 점수 방식(실제 모드) 내역서인지

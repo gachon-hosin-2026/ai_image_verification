@@ -14,12 +14,13 @@ import { ArrowRight, Repeat2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { recompressTest } from "@/lib/api";
-import { fmtDelta, hasSignal, isDlMode, isReference } from "@/lib/breakdown";
+import { fmtDelta, hasSignal, isDlMode, isReferenceRow } from "@/lib/breakdown";
 import { GRADE_INFO, SCOPE_INFO } from "@/lib/grade";
 import { BREAKDOWN_STAGES, isMock, notReadyLabel, stageReady } from "@/lib/stages";
 import type { AnalysisResult, Health, RecompressResult, Scope } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { ActionButton, Card, CardFooter, Stage } from "../ui";
+import { SignalDot } from "./BreakdownCard";
 
 // 점수 하나 (원본 / 재압축 후)
 // 1. mock 이면 등급 색 대신 회색 + 등급 이름 뒤에 "(임시)" → 가짜 점수를 실제 판정으로 오해하지 않게
@@ -45,6 +46,7 @@ function Score({ label, score, grade, mock }: { label: string; score: number; gr
 // 3. 준비 안 된 단계는 숫자 대신 회색 "구현 안됨" (서버 상태 확인 전이면 "확인 중")
 // 4. 실제 모드(dl 점수 방식) 내역서면 점수 카드·점수 근거와 같은 규칙
 //    → FFT·ELA 참고 줄: "±0 → ±0" 대신 "참고" 알약, 문구가 바뀌었을 때만 강조, 문구에 "의심" 이 있으면 주의 색 점
+//    → EXIF 줄은 문구가 "(참고, 중립)" 으로 끝나도 점수에 들어가는 일반 줄 (isReferenceRow)
 //    → 딥러닝 줄: 가감점 화살표 아래에 "실사 확률 93% → 81%" → 재압축이 모델 판단을 얼마나 바꿨는지 바로 보임
 function StageChanges({ original, recompressed, health }: { original: AnalysisResult; recompressed: AnalysisResult; health: Health | null }) {
   const dlMode = isDlMode(recompressed.breakdown);
@@ -53,7 +55,7 @@ function StageChanges({ original, recompressed, health }: { original: AnalysisRe
       {recompressed.breakdown.map((after, i) => {
         const before = original.breakdown[i];
         const ready = stageReady(health, BREAKDOWN_STAGES[i]);
-        const reference = dlMode && isReference(after);
+        const reference = dlMode && isReferenceRow(after, i);
         const signal = reference && hasSignal(after.detail);
         const dlRow = dlMode && BREAKDOWN_STAGES[i] === "dl";
         const changed = ready && !!before && (before.delta !== after.delta || before.detail !== after.detail);
@@ -64,7 +66,7 @@ function StageChanges({ original, recompressed, health }: { original: AnalysisRe
           >
             <div className="flex items-baseline justify-between gap-3 text-[13px]">
               <span className={`flex items-center gap-1.5 ${ready ? (changed ? "text-text" : "text-muted") : "text-faint"}`}>
-                {ready && signal && <span className="size-1.5 shrink-0 rounded-full bg-caution" aria-label="의심 신호" />}
+                {ready && signal && <SignalDot />}
                 {after.factor}
               </span>
               {!ready ? (
@@ -142,7 +144,7 @@ export function RecompressCard({ result, originMock }: { result: AnalysisResult;
               <Score label="재압축 후" score={data.recompressed_score} grade={data.recompressed.grade} mock={mock} />
             </div>
             <span className="lift mt-4 inline-flex h-7 items-center rounded-full bg-chip-on px-3 font-mono text-[12px]">
-              변화 {data.score_diff > 0 ? `+${data.score_diff}` : data.score_diff}점{(mock || before) && " (임시)"}
+              변화 {fmtDelta(data.score_diff)}점{(mock || before) && " (임시)"}
             </span>
             {staleOrigin && <p className="mt-3 text-center text-[12px] text-caution">예전 임시 결과라 비교가 정확하지 않아요</p>}
             <ScopeChange before={data.original.manipulation_scope} after={data.recompressed.manipulation_scope} mock={mock || before} />

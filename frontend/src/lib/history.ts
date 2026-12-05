@@ -3,16 +3,17 @@
 // 2. 브라우저마다 따로 저장됨 (팀원끼리 공유 안 됨)
 // 3. 사진 출처(source_type)도 같이 저장. 예전에 저장된 기록에는 없을 수 있어 선택 항목(?)으로 둠 → 없으면 화면에서 생략
 // 4. 분석한 때의 서버 모드(mode)도 같이 저장 → 공용 서버를 실제 모드로 바꾼 뒤에도 Mock 때 기록은 "(임시)" 로 보임
-//    → 예전 기록에는 mode 가 없음 → 없으면 Mock(임시)로 봄 (localStorage 형식·키는 그대로라 예전 기록도 읽힘)
+//    → 예전 기록에는 mode 가 없음 → 내역서 형식으로 정함 (localStorage 형식·키는 그대로라 예전 기록도 읽힘)
 // TODO: 백엔드에 GET /api/v1/analyses 목록 API 가 생기면 이 파일 대신 서버 기록을 불러오도록 교체
 import type { SourceType } from "./sources";
+import { isDlMode } from "./breakdown";
 import type { AnalysisResult, Health } from "./types";
 
 export interface HistoryItem {
   result: AnalysisResult;
   source: string; // 파일 이름 또는 URL
   source_type?: SourceType; // 2단계에서 고른 사진 출처
-  mode?: Health["mode"]; // 분석한 때의 서버 모드 (예전 기록엔 없음 → recordMock 이 임시로 봄)
+  mode?: Health["mode"]; // 분석한 때의 서버 모드 (예전 기록엔 없음 → recordMock 이 내역서 형식으로 정함)
   at: number;
 }
 
@@ -43,9 +44,11 @@ function write(items: HistoryItem[]) {
 }
 
 // 기록이 Mock(임시) 결과인지
-// 1. 실제 모드("production")로 저장된 기록만 진짜 판정 → 모드가 없는 예전 기록은 임시
-export function recordMock(h: Pick<HistoryItem, "mode">): boolean {
-  return h.mode !== "production";
+// 1. 모드가 저장돼 있으면 그 모드 그대로
+// 2. 모드가 없는 예전 기록은 내역서 형식으로 정함 → 실제 모드 내역서(FFT·ELA 가 "(참고, …)", lib/breakdown.ts 의 isDlMode)면 실제, 아니면 임시
+//    → 이번 변경 전에 실제 모드로 분석한 기록도 진짜 판정 색으로 보이고, Mock 기록(38점 등)은 계속 "(임시)"
+export function recordMock(h: Pick<HistoryItem, "mode" | "result">): boolean {
+  return h.mode ? h.mode !== "production" : !isDlMode(h.result.breakdown);
 }
 
 export const history = {

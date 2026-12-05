@@ -8,11 +8,14 @@
 //    → FFT·ELA "참고" 줄: ±0 대신 "참고" 알약, 막대 없음, 문구에 "의심" 이 있으면 주의 색 점 + 주의 색 문구
 //    → 딥러닝 줄: 막대 길이·숫자는 가감점, 색은 실사 확률 구간 (문구와 같은 쪽을 가리킴) + "딥러닝 점수 N = 기준 100 −M" 한 줄
 //    → 맨 아래에 "100 −7 ±0 ±0 −15 = 78" 식 → 기준 100 + 가감 = 최종 점수 가 눈으로 맞아 보임
+//    → "참고" 표시는 FFT·ELA 줄에만 (isReferenceRow). EXIF 줄은 문구가 "(참고, 중립)" 으로 끝나도 점수에 들어가는 일반 줄
+// 6. 준비 여부는 결과 기준(resultStageReady) → 예전 Mock 기록을 실제 모드 서버에서 열면 딥러닝 줄은 "기능 구현 안됨"
+// 7. 의심 신호 점·계산식은 화면 낭독기용 숨김 글자(sr-only)를 붙임 → 색 점만으로 전달되던 뜻을 소리로도 전달
 "use client";
 
 import { motion } from "motion/react";
-import { dlTierColor, fmtDelta, hasSignal, isDlMode, isReference } from "@/lib/breakdown";
-import { BREAKDOWN_STAGES, isMock, notReadyLabel, stageReady } from "@/lib/stages";
+import { dlTierColor, fmtDelta, hasSignal, isDlMode, isReferenceRow } from "@/lib/breakdown";
+import { BREAKDOWN_STAGES, isMock, notReadyLabel, resultStageReady } from "@/lib/stages";
 import type { AnalysisResult } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { Card, CardFooter, Stage } from "../ui";
@@ -32,8 +35,8 @@ export function BreakdownCard({ result, mock: mockProp }: { result: AnalysisResu
             <span className="text-text">100</span>
           </div>
           {result.breakdown.map((b, i) => {
-            const ready = stageReady(health, BREAKDOWN_STAGES[i]);
-            const reference = dlMode && isReference(b);
+            const ready = resultStageReady(health, BREAKDOWN_STAGES[i], mock);
+            const reference = dlMode && isReferenceRow(b, i);
             const signal = reference && hasSignal(b.detail);
             const dlRow = dlMode && BREAKDOWN_STAGES[i] === "dl";
             const neutral = b.delta === 0;
@@ -53,7 +56,7 @@ export function BreakdownCard({ result, mock: mockProp }: { result: AnalysisResu
               >
                 <div className="flex items-baseline justify-between gap-3">
                   <span className={`flex items-center gap-1.5 text-[14px] font-medium ${ready ? "" : "text-faint"}`}>
-                    {ready && signal && <span className="size-1.5 shrink-0 rounded-full bg-caution" aria-label="의심 신호" />}
+                    {ready && signal && <SignalDot />}
                     {b.factor}
                   </span>
                   {!ready ? (
@@ -106,15 +109,27 @@ export function BreakdownCard({ result, mock: mockProp }: { result: AnalysisResu
 // 2. 좁은 화면(360px)에서는 줄바꿈 허용 (flex-wrap)
 function SumLine({ result }: { result: AnalysisResult }) {
   return (
-    <p className="mt-1 flex flex-wrap justify-end gap-x-1.5 font-mono text-[11px] text-faint" aria-label="점수 계산식">
+    <p className="mt-1 flex flex-wrap justify-end gap-x-1.5 font-mono text-[11px] text-faint">
+      <span className="sr-only">점수 계산식:</span>
       <span className="text-muted">100</span>
-      {result.breakdown.map((b) => (
-        <span key={b.factor} className={isReference(b) ? "text-faint" : "text-muted"}>
+      {result.breakdown.map((b, i) => (
+        <span key={b.factor} className={isReferenceRow(b, i) ? "text-faint" : "text-muted"}>
           {fmtDelta(b.delta)}
         </span>
       ))}
       <span className="text-muted">= {result.authenticity_score}</span>
     </p>
+  );
+}
+
+// 의심 신호 점 (참고 줄 문구에 "의심" 이 있을 때)
+// 1. 점은 낭독기에서 숨기고(aria-hidden) 숨김 글자 "의심 신호" 를 대신 읽힘 → RecompressCard 도 같이 씀
+export function SignalDot() {
+  return (
+    <>
+      <span className="size-1.5 shrink-0 rounded-full bg-caution" aria-hidden="true" />
+      <span className="sr-only">의심 신호:</span>
+    </>
   );
 }
 
