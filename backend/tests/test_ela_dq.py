@@ -2,7 +2,9 @@
 # 1. numpy·Pillow 로 메모리에서 합성 사진을 만들어(무작위는 시드 고정) ela_dq.dq_z 를 직접 부름
 #    → "q75 로 저장된 사진에 압축 안 한 다른 사진 조각을 붙이고 q92 로 저장" 하면 붙인 블록 z 가 높아야 함
 # 2. 실행: backend 폴더에서 python -m pytest tests/test_ela_dq.py -q
+# 3. 뒤쪽 "Stage 2 결합" 절은 stage2_forensics._safe_ghost 의 결합 분기(DQ 있음·없음·실패·크기 다름, 방향 6)를 확인
 import io
+import logging
 
 import cv2
 import numpy as np
@@ -10,22 +12,32 @@ import pytest
 from PIL import Image
 
 from app.pipeline import ela_dq
+from app.pipeline import stage2_forensics as s2
 from app.pipeline.ela_dq import DQ_Z_MAX, dq_z
-from app.pipeline.ela_ghost import GHOST_BLOCK
+from app.pipeline.ela_ghost import (
+    GHOST_ALPHA_MAX,
+    GHOST_ALPHA_MIN,
+    GHOST_BLOCK,
+    GHOST_DQ_MIN_REGION,
+    GHOST_DQ_Z_LOW,
+    GHOST_MIN_REGION,
+    GHOST_Z_HIGH,
+    GHOST_Z_LOW,
+    GHOST_Z_MAX,
+    _paint_mask,
+    combine_dq,
+    ghost_alpha,
+    ghost_map,
+)
+from app.pipeline.stage0_preprocess import preprocess_bytes
 
-# 결합 칠하기 기준 (정할 것 1 결정: z ≥ 4 · 8방향 8블록 덩어리)
-# 1. DQ 단독 테스트에서 "칠할 덩어리 없음" 을 확인할 때 씀
-Z_LOW = 4.0
-MIN_REGION = 8
+# EXIF 방향 태그 번호 (test_ela_ghost 와 같음)
+TAG_ORIENTATION = 0x0112
 
 
-# z ≥ Z_LOW 인 블록이 8방향으로 MIN_REGION 개 이상 이어진 덩어리가 있는지
+# 결합 기준(z ≥ GHOST_DQ_Z_LOW · 8방향 GHOST_DQ_MIN_REGION 블록 덩어리)으로 칠할 덩어리가 있는지
 def _has_region(z: np.ndarray) -> bool:
-    hot = (z >= Z_LOW).astype(np.uint8)
-    if not hot.any():
-        return False
-    _, _, stats, _ = cv2.connectedComponentsWithStats(hot, connectivity=8)
-    return bool((stats[1:, cv2.CC_STAT_AREA] >= MIN_REGION).any())
+    return bool(_paint_mask(z, GHOST_DQ_Z_LOW, GHOST_DQ_MIN_REGION).any())
 
 
 # 사진 같은 텍스처 만들기
@@ -71,7 +83,7 @@ def test_spliced_region_scores_higher(seed):
     z = dq_z(raw)
     assert z is not None
     assert z.shape == mask.shape
-    assert z[mask].mean() >= Z_LOW
+    assert z[mask].mean() >= GHOST_DQ_Z_LOW
     assert _has_region(z)
     assert z[mask].mean() > z[~mask].mean() + 5
 
@@ -170,3 +182,204 @@ def test_n_table_shape_and_mean():
     assert n.shape == (2 * ela_dq.DQ_K_MAX + 1,)
     assert abs(n.mean() - 1.0) < 0.05
     assert (n == 0).any()
+
+
+# ── 결합 함수 (ela_ghost.combine_dq · ghost_alpha 인자) ─────────────────
+
+# 예전(#31) ghost_alpha 를 그대로 옮긴 기준 구현 → 기본값 호출 결과가 이것과 픽셀까지 같아야 함
+def _old_ghost_alpha(score: np.ndarray, h: int, w: int) -> np.ndarray:
+    z = np.nan_to_num(score.astype(np.float32), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
+    span = GHOST_Z_HIGH - GHOST_Z_LOW
+    level = GHOST_ALPHA_MIN + (GHOST_ALPHA_MAX - GHOST_ALPHA_MIN) * np.clip((z - GHOST_Z_LOW) / span, 0.0, 1.0)
+    hot = (z >= GHOST_Z_LOW).astype(np.uint8)
+    paint = hot.astype(bool)
+    if hot.size and hot.any():
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(hot, connectivity=8)
+        keep = stats[:, cv2.CC_STAT_AREA] >= GHOST_MIN_REGION
+        keep[0] = False
+        paint = keep[labels]
+    blocks = np.where(paint, np.rint(level * 255.0), 0).astype(np.uint8)
+    alpha = np.zeros((h, w), dtype=np.uint8)
+    if blocks.size:
+        big = np.repeat(np.repeat(blocks, GHOST_BLOCK, axis=0), GHOST_BLOCK, axis=1)
+        ch, cw = min(h, big.shape[0]), min(w, big.shape[1])
+        alpha[:ch, :cw] = big[:ch, :cw]
+    return alpha
+
+
+# 9. ghost_alpha 기본값 = 예전 결과와 픽셀까지 같음 (무작위 점수 지도 여러 개, NaN·Inf 포함)
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_ghost_alpha_default_unchanged(seed):
+    rng = np.random.default_rng(seed)
+    score = rng.gamma(1.5, 1.6, (20, 27)).astype(np.float32)
+    score[3, 4], score[5, 6], score[7, 8] = np.nan, np.inf, -np.inf
+    h, w = 20 * GHOST_BLOCK + 7, 27 * GHOST_BLOCK + 3
+    np.testing.assert_array_equal(ghost_alpha(score, h, w), _old_ghost_alpha(score, h, w))
+
+
+# 10. z_low·min_region 인자: 같은 점수라도 기준을 올리면 덜 칠하고, 덩어리 기준을 올리면 작은 덩어리는 안 칠함
+def test_ghost_alpha_threshold_args():
+    score = np.zeros((12, 12), np.float32)
+    score[1:4, 1:4] = 3.5          # 9블록, z 3.5 → 기본(3) 칠함 / 결합 기준(4) 안 칠함
+    score[6:9, 6:9] = 5.0          # 9블록, z 5
+    h = w = 12 * GHOST_BLOCK
+    a_default = ghost_alpha(score, h, w)
+    a_dq = ghost_alpha(score, h, w, z_low=GHOST_DQ_Z_LOW, min_region=GHOST_DQ_MIN_REGION)
+    a_big = ghost_alpha(score, h, w, z_low=GHOST_DQ_Z_LOW, min_region=16)
+    px = lambda r, c: (r * GHOST_BLOCK + 1, c * GHOST_BLOCK + 1)  # noqa: E731
+    assert a_default[px(2, 2)] > 0 and a_dq[px(2, 2)] == 0
+    assert a_dq[px(7, 7)] > 0 and a_big[px(7, 7)] == 0
+    # 결합 기준의 불투명도 시작점도 z_low 기준: z = 4 → GHOST_ALPHA_MIN
+    edge = np.full((4, 4), GHOST_DQ_Z_LOW, np.float32)
+    a_edge = ghost_alpha(edge, 4 * GHOST_BLOCK, 4 * GHOST_BLOCK, z_low=GHOST_DQ_Z_LOW, min_region=GHOST_DQ_MIN_REGION)
+    assert a_edge[0, 0] == round(GHOST_ALPHA_MIN * 255)
+
+
+# 11. combine_dq = 두 z 평균 (NaN·Inf 정리, 0~GHOST_Z_MAX), 크기가 다르면 ValueError
+def test_combine_dq_mean_and_shape():
+    g = np.array([[0, 4, 10], [np.nan, np.inf, 2]], np.float32)
+    d = np.array([[8, 4, 10], [6, 0, -np.inf]], np.float32)
+    out = combine_dq(g, d)
+    assert out.dtype == np.float32
+    np.testing.assert_allclose(out, [[4, 4, 10], [3, 5, 1]])
+    with pytest.raises(ValueError):
+        combine_dq(np.zeros((2, 3), np.float32), np.zeros((3, 2), np.float32))
+
+
+# ── Stage 2 결합 (_safe_ghost → _ghost_alpha_with_dq) ─────────────────
+
+# 결합 테스트용 JPEG: q75 로 저장된 바탕 + 압축 안 한 다른 텍스처 조각 → q92 저장 (방향 태그 선택)
+# 1. 픽셀은 "파일에 저장된 방향" 그대로 → orientation=6 이면 화면에서는 시계 방향 90도로 돌아 보임
+# 2. 크기 384×512 (세로×가로), 조각은 저장 방향 [96:224, 64:192] (16 배수 정렬) → mask 는 픽셀 단위
+def _web_spliced_jpeg(orientation: int | None = None) -> tuple[bytes, np.ndarray]:
+    h, w = 384, 512
+    host = _decode(_jpeg(_texture(h, w, 30), 75))
+    host[96:224, 64:192] = _texture(h, w, 31)[96:224, 64:192]
+    mask = np.zeros((h, w), dtype=bool)
+    mask[96:224, 64:192] = True
+    exif = Image.Exif()
+    if orientation is not None:
+        exif[TAG_ORIENTATION] = orientation
+    return _jpeg(host, 92, exif=exif.tobytes()), mask
+
+
+# 저장된 ghost 이미지 → RGB 배열
+def _read_rgb(path) -> np.ndarray:
+    with Image.open(path) as img:
+        return np.array(img.convert("RGB"))
+
+
+# 빨강이 얼마나 더해졌는지 (R − G 평균)
+def _redness(arr: np.ndarray, mask: np.ndarray) -> float:
+    return float(arr[mask][:, 0].astype(int).mean() - arr[mask][:, 1].astype(int).mean())
+
+
+# ELA·FFT 수치·판정 칸만 모은 튜플 → DQ 결합과 상관없이 같아야 함
+def _numbers(r: s2.ForensicsResult) -> tuple:
+    return (r.fft_hf_ratio, r.fft_slope, r.ela_mean, r.ela_std, r.ela_top5_concentration,
+            r.fft_delta, r.fft_detail, r.ela_delta, r.ela_detail, r.ela_active_area_ratio)
+
+
+# ghost_alpha 를 감싸 어떤 기준(z_low)으로 불렸는지 기록 → 결합 분기를 탔는지 확인
+def _spy_alpha(monkeypatch) -> list:
+    calls = []
+    real = s2.ela_ghost.ghost_alpha
+
+    def spy(score, h, w, z_low=GHOST_Z_LOW, min_region=GHOST_MIN_REGION):
+        calls.append((z_low, min_region))
+        return real(score, h, w, z_low=z_low, min_region=min_region)
+
+    monkeypatch.setattr(s2.ela_ghost, "ghost_alpha", spy)
+    return calls
+
+
+# 12. DQ 있음(실제 계산): 결합 기준(4·8)으로 칠함 + 조각이 칠해짐 + ELA·FFT 수치는 ghost 없이 부른 것과 같음
+def test_stage2_combined_paints_splice(tmp_path, monkeypatch):
+    raw, mask = _web_spliced_jpeg()
+    assert dq_z(raw) is not None
+    calls = _spy_alpha(monkeypatch)
+    pre = preprocess_bytes(raw)
+    without = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
+    r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "b_ghost.jpg")
+    assert calls == [(GHOST_DQ_Z_LOW, GHOST_DQ_MIN_REGION)]
+    assert _numbers(r) == _numbers(without)
+    shown = _read_rgb(r.ghost_image_path)
+    assert shown.shape == pre.original_rgb.shape
+    assert _redness(shown, mask) > _redness(shown, ~mask) + 20
+
+
+# 13. DQ 가 정해 준 위치를 칠함 (가짜 DQ 지도: ghost 가 거의 0 인 곳에 z=10 → 평균 5 ≥ 4)
+#     → 결합 점수가 실제로 그림에 쓰이는지 위치로 확인
+def test_stage2_uses_dq_map(tmp_path, monkeypatch):
+    raw, _ = _web_spliced_jpeg()
+    pre = preprocess_bytes(raw)
+    stored = pre.original_rgb
+    base = ghost_map(stored, True)
+    fake = np.zeros_like(base)
+    fake[16:22, 22:30] = DQ_Z_MAX                                    # 48블록, 조각과 떨어진 곳
+    assert not _paint_mask(base)[16:22, 22:30].any()                # ghost 만으로는 이 자리를 안 칠함
+    monkeypatch.setattr(s2.ela_dq, "dq_z", lambda b: fake)
+    r = s2.analyze_forensics(stored, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    region = np.zeros(stored.shape[:2], bool)
+    region[16 * GHOST_BLOCK:22 * GHOST_BLOCK, 22 * GHOST_BLOCK:30 * GHOST_BLOCK] = True
+    shown = _read_rgb(r.ghost_image_path)
+    assert _redness(shown, region) > _redness(shown, ~region) + 20
+
+
+# 14. DQ 없음(None)·실패(예외)·크기 다름 → 지금 규칙(z ≥ 3·8블록)으로 ghost 만, 이미지는 그대로 만들어짐
+#     실패는 경고 로그, 크기 다름은 info 로그. ELA·FFT 수치는 그대로
+@pytest.mark.parametrize("case", ["none", "error", "shape"])
+def test_stage2_falls_back_to_ghost_only(tmp_path, monkeypatch, caplog, case):
+    raw, mask = _web_spliced_jpeg()
+    pre = preprocess_bytes(raw)
+    normal = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
+
+    def fake(_raw):
+        if case == "error":
+            raise RuntimeError("일부러 낸 오류")
+        return None if case == "none" else np.zeros((3, 3), np.float32)
+
+    monkeypatch.setattr(s2.ela_dq, "dq_z", fake)
+    calls = _spy_alpha(monkeypatch)
+    with caplog.at_level(logging.INFO, logger=s2.logger.name):
+        r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
+    assert calls == [(GHOST_Z_LOW, GHOST_MIN_REGION)]
+    assert r.ghost_image_path == tmp_path / "ghost.jpg"
+    assert (tmp_path / "ghost.jpg").exists()
+    assert _numbers(r) == _numbers(normal)
+    warnings = [rec for rec in caplog.records if rec.levelno >= logging.WARNING]
+    if case == "error":
+        assert any("DQ 지도 계산 실패" in rec.getMessage() for rec in warnings)
+    else:
+        assert not warnings
+    if case == "shape":
+        assert any(rec.levelno == logging.INFO and "ghost 만 사용" in rec.getMessage() for rec in caplog.records)
+
+
+# 15. JPEG 이 아니면 DQ 를 부르지 않음 (PNG 는 ghost 도 None 이라 그림 자체가 없음)
+def test_stage2_png_never_calls_dq(tmp_path, monkeypatch):
+    def must_not_run(_raw):
+        raise AssertionError("PNG 인데 DQ 를 계산함")
+
+    monkeypatch.setattr(s2.ela_dq, "dq_z", must_not_run)
+    arr = _texture(256, 256, 32)
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, format="PNG")
+    r = s2.analyze_forensics(arr, buf.getvalue(), "image/png", tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    assert r.ghost_image_path is None
+
+
+# 16. 세로 사진(EXIF 방향 6): 결합 분기로 칠하고, 칠한 위치가 화면 방향(시계 90도)으로 돌아간 조각 위치와 맞음
+#     → 다른 방향(1~8 전체)도 같은 회전 표를 쓰므로 대표로 6 과 뒤집기 포함인 5 를 확인
+@pytest.mark.parametrize("orientation", [6, 5])
+def test_stage2_combined_follows_orientation(tmp_path, monkeypatch, orientation):
+    raw, mask = _web_spliced_jpeg(orientation=orientation)
+    calls = _spy_alpha(monkeypatch)
+    pre = preprocess_bytes(raw)
+    shown_mask = s2._TO_DISPLAY[orientation](mask)
+    assert pre.original_rgb.shape[:2] == shown_mask.shape == (512, 384)
+    r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    assert calls == [(GHOST_DQ_Z_LOW, GHOST_DQ_MIN_REGION)]
+    shown = _read_rgb(r.ghost_image_path)
+    assert shown.shape == pre.original_rgb.shape
+    assert _redness(shown, shown_mask) > _redness(shown, ~shown_mask) + 20

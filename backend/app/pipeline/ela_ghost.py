@@ -69,6 +69,15 @@ GHOST_ALPHA_MIN = 0.35
 GHOST_ALPHA_MAX = 0.6
 GHOST_COLOR = (255, 32, 32)
 
+# DQ(이중 압축 흔적, ela_dq.py) 결합 시 화면 표시 기준 (이슈 #54)
+# 1. 결합 점수 = (ghost z + DQ z) / 2 (combine_dq) → z ≥ 4 인 블록 중 8방향 덩어리 8블록 이상만 칠함
+#    → 저장소 밖 측정(평균 결합): z≥4·8블록 = 편집 칠함 25%·정밀도 76%·편집 없는 사진 0.32%
+#      / z≥3·16블록 = 30.5%·72%·0.41% → 덜 칠하되 칠한 곳이 맞는 쪽을 고름 (표시 전용·단정하지 않는 화면이라)
+# 2. DQ 가 없을 때(None·크기 다름·실패)는 위의 GHOST_Z_LOW·GHOST_MIN_REGION 그대로
+# 3. 불투명도는 z 가 GHOST_DQ_Z_LOW → GHOST_Z_HIGH 일 때 GHOST_ALPHA_MIN → GHOST_ALPHA_MAX (직선)
+GHOST_DQ_Z_LOW = 4.0
+GHOST_DQ_MIN_REGION = 8
+
 # 섞기 조각 크기
 # 1. 512행씩 나눠 원본과 색을 섞음 → uint16 임시 배열이 조각 크기로 묶여 큰 사진도 메모리가 적게 듦
 _BLEND_ROWS = 512
@@ -157,17 +166,36 @@ def _ghost_score(diffs: np.ndarray) -> np.ndarray:
     return out
 
 
+# ghost 점수와 DQ 점수 결합 → (bh, bw) float32 = 두 z 의 평균 (이슈 #54)
+# 1. 둘 다 저장 방향 16×16 격자 (h//16, w//16) 라 같은 칸끼리 평균 → 한쪽만 튀는 블록은 절반으로 줄어 덜 칠해짐
+# 2. 크기가 다르면 ValueError (부르는 쪽 stage2 는 크기가 같을 때만 부름)
+# 3. NaN·Inf 는 0 / GHOST_Z_MAX 로 바꾼 뒤 평균 → 결과도 0~GHOST_Z_MAX
+def combine_dq(ghost_z: np.ndarray, dq_z: np.ndarray) -> np.ndarray:
+    if ghost_z.shape != dq_z.shape:
+        raise ValueError(f"ghost 점수 {ghost_z.shape} 와 DQ 점수 {dq_z.shape} 크기가 다름")
+    g = np.nan_to_num(ghost_z.astype(np.float32), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
+    d = np.nan_to_num(dq_z.astype(np.float32), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
+    return np.clip((g + d) * 0.5, 0.0, GHOST_Z_MAX).astype(np.float32)
+
+
 # 의심 점수 지도 → 픽셀 불투명도 (H, W) uint8 (0~255)
-# 1. 칠할 블록 = z ≥ GHOST_Z_LOW 이고 8방향 연결 덩어리 크기 ≥ GHOST_MIN_REGION (_paint_mask)
-# 2. 칠할 블록 불투명도 = GHOST_ALPHA_MIN ~ GHOST_ALPHA_MAX (z 가 GHOST_Z_LOW → GHOST_Z_HIGH 일 때 직선), 나머지 0(투명)
+# 1. 칠할 블록 = z ≥ z_low 이고 8방향 연결 덩어리 크기 ≥ min_region (_paint_mask)
+#    → 기본값(GHOST_Z_LOW·GHOST_MIN_REGION) = ghost 만 쓸 때 규칙. DQ 결합 때는 GHOST_DQ_* 를 넘김
+# 2. 칠할 블록 불투명도 = GHOST_ALPHA_MIN ~ GHOST_ALPHA_MAX (z 가 z_low → GHOST_Z_HIGH 일 때 직선), 나머지 0(투명)
 # 3. 블록 한 칸을 16×16 픽셀로 그대로 키움(nearest) → 블록 경계가 보여 "어느 블록" 인지 알 수 있음
 # 4. 16 배수 밖 오른쪽·아래 가장자리는 0 → 크기는 항상 (h, w) = 점수를 계산한 배열과 같은 방향·크기
 # 5. 덩어리는 점수 지도 방향과 상관없음 (8방향 연결은 회전·뒤집기해도 같음) → 저장 방향에서 계산해 돌려도 결과가 같음
-def ghost_alpha(score: np.ndarray, h: int, w: int) -> np.ndarray:
+def ghost_alpha(
+    score: np.ndarray,
+    h: int,
+    w: int,
+    z_low: float = GHOST_Z_LOW,
+    min_region: int = GHOST_MIN_REGION,
+) -> np.ndarray:
     z = np.nan_to_num(score.astype(np.float32), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
-    span = GHOST_Z_HIGH - GHOST_Z_LOW
-    level = GHOST_ALPHA_MIN + (GHOST_ALPHA_MAX - GHOST_ALPHA_MIN) * np.clip((z - GHOST_Z_LOW) / span, 0.0, 1.0)
-    blocks = np.where(_paint_mask(z), np.rint(level * 255.0), 0).astype(np.uint8)
+    span = max(GHOST_Z_HIGH - z_low, 1e-6)
+    level = GHOST_ALPHA_MIN + (GHOST_ALPHA_MAX - GHOST_ALPHA_MIN) * np.clip((z - z_low) / span, 0.0, 1.0)
+    blocks = np.where(_paint_mask(z, z_low, min_region), np.rint(level * 255.0), 0).astype(np.uint8)
 
     alpha = np.zeros((h, w), dtype=np.uint8)
     bh, bw = blocks.shape
@@ -179,16 +207,17 @@ def ghost_alpha(score: np.ndarray, h: int, w: int) -> np.ndarray:
 
 
 # 칠할 블록 표시 (bh, bw) bool
-# 1. z ≥ GHOST_Z_LOW 인 블록을 cv2.connectedComponentsWithStats(8방향 연결)로 덩어리로 묶음
-# 2. 덩어리 블록 수(CC_STAT_AREA) ≥ GHOST_MIN_REGION 인 덩어리만 True → 혼자 튀는 블록·작은 점은 안 칠함
+# 1. z ≥ z_low 인 블록을 cv2.connectedComponentsWithStats(8방향 연결)로 덩어리로 묶음
+# 2. 덩어리 블록 수(CC_STAT_AREA) ≥ min_region 인 덩어리만 True → 혼자 튀는 블록·작은 점은 안 칠함
+#    → 기본값은 ghost 만 쓸 때 기준(GHOST_Z_LOW·GHOST_MIN_REGION), DQ 결합 때는 GHOST_DQ_* 를 넘김
 # 3. 빈 지도·1줄 지도도 예외 없이 처리 (cv2 는 2차원 uint8 만 받아서 크기 0 이면 바로 전부 False)
-def _paint_mask(z: np.ndarray) -> np.ndarray:
-    hot = (z >= GHOST_Z_LOW).astype(np.uint8)
+def _paint_mask(z: np.ndarray, z_low: float = GHOST_Z_LOW, min_region: int = GHOST_MIN_REGION) -> np.ndarray:
+    hot = (z >= z_low).astype(np.uint8)
     if hot.size == 0 or not hot.any():
         return hot.astype(bool)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(hot, connectivity=8)
-    keep = stats[:, cv2.CC_STAT_AREA] >= GHOST_MIN_REGION
-    keep[0] = False  # 0번 라벨 = 배경 (z < GHOST_Z_LOW)
+    keep = stats[:, cv2.CC_STAT_AREA] >= min_region
+    keep[0] = False  # 0번 라벨 = 배경 (z < z_low)
     return keep[labels]
 
 
