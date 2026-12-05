@@ -5,6 +5,8 @@
 // 3. 서버가 보낸 한국어 오류 메시지(message → 없으면 detail)를 그대로 Error 로 던짐. 화면은 그 메시지를 보여주기만 하면 됨
 //    → 백엔드 오류 형식이 {error_code, message} 로 바뀌어도, 지금 {detail} 이어도 그대로 동작
 //    → 429(요청 너무 많음)는 Retry-After 헤더로 "N초 후 다시" 안내 (헤더가 없으면 "잠시 후")
+//    → 503 SERVER_BUSY(동시 분석 대기 줄이 꽉 참)도 같은 방식으로 "N초 후 다시" 안내 → 화면의 [다시 시도] 가 그대로 붙음
+//    → 503 MODEL_NOT_READY 등 나머지는 서버 문구 그대로
 // 4. 저장된 접근 키를 모든 요청에 X-Access-Key 헤더로 붙임. 401 이면 AuthError 로 구분해서 던짐
 import { accessKey } from "./accessKey";
 import type { AnalysisResult, Health, RecompressResult, UserLabel } from "./types";
@@ -33,6 +35,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     if (res.status === 429) throw new Error(tooManyMessage(res.headers.get("Retry-After")));
+    if (res.status === 503 && errorCode(body) === "SERVER_BUSY") throw new Error(busyMessage(res.headers.get("Retry-After")));
     const message = errorMessage(body) ?? `요청 실패 (HTTP ${res.status})`;
     if (res.status === 401) throw new AuthError(message);
     throw new Error(message);
@@ -51,12 +54,29 @@ function errorMessage(body: unknown): string | null {
   return null;
 }
 
-// 429(요청 너무 많음) 안내 문구
-// 1. Retry-After 가 초 단위 숫자면 "N초 후", 없거나 이상하면 "잠시 후" → 사용자가 언제 다시 할지 알 수 있음
-function tooManyMessage(retryAfter: string | null): string {
+// 서버 오류 본문에서 오류 코드 꺼내기 ({error_code, message} 형식일 때만, 아니면 null)
+function errorCode(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const { error_code } = body as { error_code?: unknown };
+  return typeof error_code === "string" ? error_code : null;
+}
+
+// Retry-After 헤더 → "N초 후" / "잠시 후"
+// 1. 초 단위 숫자면 "N초 후", 없거나 이상하면 "잠시 후" → 사용자가 언제 다시 할지 알 수 있음
+function retryWhen(retryAfter: string | null): string {
   const seconds = retryAfter ? Number.parseInt(retryAfter, 10) : NaN;
-  const when = Number.isFinite(seconds) && seconds > 0 ? `${seconds}초 후` : "잠시 후";
-  return `요청이 많습니다. ${when} 다시 시도해 주세요.`;
+  return Number.isFinite(seconds) && seconds > 0 ? `${seconds}초 후` : "잠시 후";
+}
+
+// 429(요청 너무 많음) 안내 문구
+function tooManyMessage(retryAfter: string | null): string {
+  return `요청이 많습니다. ${retryWhen(retryAfter)} 다시 시도해 주세요.`;
+}
+
+// 503 SERVER_BUSY(분석 대기 줄이 꽉 참) 안내 문구
+// 1. 429 와 구분되게 "분석 요청" 이라고 씀 → 내 요청이 너무 잦은 게 아니라 서버가 바쁜 것임을 알 수 있음
+function busyMessage(retryAfter: string | null): string {
+  return `지금 분석 요청이 많습니다. ${retryWhen(retryAfter)} 다시 시도해 주세요.`;
 }
 
 const json = (data: unknown): RequestInit => ({

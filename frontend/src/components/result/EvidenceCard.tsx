@@ -6,13 +6,18 @@
 // 3. 이미지 주소는 백엔드가 준 /static/results/... 경로에 서버 주소를 붙여서 사용, 오른쪽 아이콘은 지금 탭 이미지를 새 창으로 엶
 // 4. [의심 영역] 탭은 서버가 ghost_url 을 줬을 때만 보임 (JPEG 원본만 계산 → PNG·WEBP·예전 기록은 탭 없음)
 //    → 고른 탭이 없어지면(다른 결과로 바뀜) 첫 탭으로 돌아감
+// 5. 실제 결과(mock 아님)이고 조작 범위가 "부분 편집 의심"(LOCAL_EDIT_SUSPECTED)이고 [의심 영역] 탭이 있으면 그 탭으로 처음 열림
+//    → 점수 카드의 "부분 편집 의심" 과 증거 화면이 바로 이어짐. 탭이 없으면(PNG 등) 지금처럼 ELA 비교로 열림
+//    → Mock 결과는 조작 범위가 가짜라서 ELA 비교로 열림
+// 6. 탭 준비 여부는 결과 기준(resultStageReady) → 예전 Mock 기록을 실제 모드 서버에서 열면 Grad-CAM 탭은 "기능 구현 안됨"
+//    → mock 은 Home 이 넘겨줌(기록이면 그 기록을 만든 때의 모드), 없으면 지금 서버 모드
 "use client";
 
 import { Download } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { assetUrl } from "@/lib/api";
-import { notReadyLabel, stageReady } from "@/lib/stages";
+import { isMock, notReadyLabel, resultStageReady } from "@/lib/stages";
 import type { AnalysisResult, Health, StageKey } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { ActionButton, Card, CardFooter, Stage } from "../ui";
@@ -41,13 +46,14 @@ const TABS: {
   { key: "original", label: "원본", desc: "업로드한 이미지 그대로", src: "original_url", compare: false },
 ];
 
-export function EvidenceCard({ result }: { result: AnalysisResult }) {
+export function EvidenceCard({ result, mock: mockProp }: { result: AnalysisResult; mock?: boolean }) {
   const { health } = useHealth();
-  const [tabKey, setTabKey] = useState(TABS[0].key);
+  const mock = mockProp ?? isMock(health);
+  const [tabKey, setTabKey] = useState(() => firstTab(result, mock));
   // 이미지 주소가 있는 탭만 (지금은 ghost_url 이 없을 때 [의심 영역] 탭만 빠짐)
   const tabs = TABS.filter((t) => Boolean(result.visual_artifacts[t.src]));
   const tab = tabs.find((t) => t.key === tabKey) ?? tabs[0];
-  const ready = stageReady(health, tab.stage);
+  const ready = resultStageReady(health, tab.stage, mock);
   const originalSrc = assetUrl(result.visual_artifacts.original_url);
   const src = assetUrl(result.visual_artifacts[tab.src] ?? "");
   const shortLabel = tab.label.replace(" 비교", "");
@@ -95,6 +101,13 @@ export function EvidenceCard({ result }: { result: AnalysisResult }) {
       </div>
     </Card>
   );
+}
+
+// 처음 열 탭 고르기
+// 1. 실제 결과 + 부분 편집 의심 + 의심 영역 지도가 있으면 "ghost", 아니면 첫 탭(ELA 비교)
+// 2. 카드가 결과마다 새로 그려지므로(Home 의 key) 처음 한 번만 정하면 됨
+function firstTab(result: AnalysisResult, mock: boolean): string {
+  return !mock && result.manipulation_scope === "LOCAL_EDIT_SUSPECTED" && result.visual_artifacts.ghost_url ? "ghost" : TABS[0].key;
 }
 
 // 준비 안 된 탭 안내 화면

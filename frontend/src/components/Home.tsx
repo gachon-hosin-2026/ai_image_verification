@@ -4,14 +4,21 @@
 // 3. 결과 카드는 상단 칩(전체/점수/근거/검증)으로 걸러볼 수 있고, 카드 위에 출처별 해석 도움말 한 줄을 보여줌
 // 4. 오류가 나면 [다시 시도] 로 같은 파일·URL·출처로 다시 요청. 401 이면 키 입력칸을 띄우고 저장하면 자동으로 다시 시도
 // 5. 홈 상자(좁은 화면은 본문 맨 위 로고)·'새 이미지 분석' 을 누르면 처음 1단계로 돌아감. 요청 번호(runId)로 늦게 온 응답이 화면을 덮어쓰지 않게 함
+// 6. 결과가 Mock(임시)인지(resultMock)는 그 결과를 만든 때의 서버 모드로 정함 → 결과 카드(점수·증거·근거·지표·재압축)에 mock 으로 넘김
+//    → 새 분석은 응답을 받은 때의 모드로 기록에 저장, 기록을 열면 저장된 모드(없으면 내역서 형식, lib/history.ts 의 recordMock) → 예전 Mock 기록이 실제 모드 화면에서 진짜 판정처럼 보이지 않음
+// 7. 결과를 새로 보여줄 때마다(새 분석·기록 열기) shownSeq 를 올려 결과 카드 key 에 붙임
+//    → 같은 analysis_id(캐시·같은 기록 다시 열기)여도 카드를 새로 그림 → 시각 증거 기본 탭 등이 그 결과 기준으로 다시 정해짐
+//    → key 가 analysis_id 만이면 사라지는 중인 카드가 그대로 다시 쓰여 예전에 고른 탭이 남을 수 있음 (AnimatePresence)
 "use client";
 
 import { Info, RotateCcw, TriangleAlert, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AuthError, analyzeImage, analyzeUrl, assetUrl } from "@/lib/api";
-import { history, type HistoryItem } from "@/lib/history";
+import { history, recordMock, type HistoryItem } from "@/lib/history";
 import { findSource, type SourceType } from "@/lib/sources";
+import { isDlMode } from "@/lib/breakdown";
+import { isMock } from "@/lib/stages";
 import type { AnalysisResult } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { AccessKeyBox } from "./AccessKeyBox";
@@ -73,7 +80,14 @@ export function Home() {
   const [filter, setFilter] = useState<Filter>("all");
   const [stepsKey, setStepsKey] = useState(0);
   const items = useSyncExternalStore(history.subscribe, history.getSnapshot, history.getServerSnapshot);
-  const { offline } = useHealth();
+  const { health, offline } = useHealth();
+  const [resultMock, setResultMock] = useState(true); // 지금 보이는 결과가 Mock(임시)인지
+  const [shownSeq, setShownSeq] = useState(0); // 결과를 보여준 횟수 (카드 key 용)
+  // 응답을 받은 때의 서버 모드를 읽으려고 최신 health 를 ref 에 둠 (start 는 요청을 보낸 때의 값을 들고 있어서)
+  const healthRef = useRef(health);
+  useEffect(() => {
+    healthRef.current = health;
+  }, [health]);
 
   const [blob, setBlob] = useState<FilePreview | null>(null);
   const runId = useRef(0); // 지금 화면이 기다리는 요청 번호
@@ -114,9 +128,13 @@ export function Home() {
     } else setBlob(null);
     try {
       const r = await (job.kind === "file" ? analyzeImage(job.file, consent) : analyzeUrl(job.url, consent));
-      history.add(r, label, job.source);
+      // 서버 상태를 아직 못 받았으면(첫 확인 전) 내역서 형식으로 정함 → 실제 모드 결과가 임시로 저장되지 않음
+      const mock = healthRef.current ? isMock(healthRef.current) : !isDlMode(r.breakdown);
+      history.add(r, label, job.source, mock ? "mock" : "production");
       if (id !== runId.current) return;
       setResult(r);
+      setResultMock(mock);
+      setShownSeq((n) => n + 1);
       setSource(label);
       setSourceType(job.source);
       setBlob(null);
@@ -166,6 +184,8 @@ export function Home() {
     setError(null);
     setNeedKey(false);
     setResult(h.result);
+    setResultMock(recordMock(h));
+    setShownSeq((n) => n + 1);
     setSource(h.source);
     setSourceType(h.source_type);
     setPreview(assetUrl(h.result.visual_artifacts.original_url));
@@ -174,6 +194,7 @@ export function Home() {
   };
 
   const show = (f: Filter) => filter === "all" || filter === f;
+  const cardKey = result ? `${result.analysis_id}-${shownSeq}` : "";
   const hint = result ? findSource(sourceType)?.hint : undefined;
 
   return (
@@ -281,12 +302,12 @@ export function Home() {
                         }}
                       />
                     )}
-                    {result && show("score") && <ScoreCard key={`score-${result.analysis_id}`} result={result} source={source} sourceType={sourceType} />}
-                    {result && show("evidence") && <EvidenceCard key={`ev-${result.analysis_id}`} result={result} />}
-                    {result && show("evidence") && <BreakdownCard key={`bd-${result.analysis_id}`} result={result} />}
-                    {result && show("evidence") && <MetricsCard key={`mt-${result.analysis_id}`} result={result} />}
-                    {result && show("verify") && <RecompressCard key={`rc-${result.analysis_id}`} result={result} />}
-                    {result && show("verify") && <FeedbackCard key={`fb-${result.analysis_id}`} result={result} />}
+                    {result && show("score") && <ScoreCard key={`score-${cardKey}`} result={result} source={source} sourceType={sourceType} mock={resultMock} />}
+                    {result && show("evidence") && <EvidenceCard key={`ev-${cardKey}`} result={result} mock={resultMock} />}
+                    {result && show("evidence") && <BreakdownCard key={`bd-${cardKey}`} result={result} mock={resultMock} />}
+                    {result && show("evidence") && <MetricsCard key={`mt-${cardKey}`} result={result} mock={resultMock} />}
+                    {result && show("verify") && <RecompressCard key={`rc-${cardKey}`} result={result} originMock={resultMock} />}
+                    {result && show("verify") && <FeedbackCard key={`fb-${cardKey}`} result={result} />}
                   </AnimatePresence>
                 </ul>
               </>

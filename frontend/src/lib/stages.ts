@@ -19,6 +19,16 @@ export function stageReady(health: Health | null | undefined, key: StageKey | un
   return health.stages?.[key] ?? true;
 }
 
+// 결과 기준 단계 준비 여부
+// 1. 보여주는 결과가 예전 Mock 결과(resultMock)인데 지금 서버가 실제 모드면 딥러닝(dl) 단계는 준비 안 됨으로 봄
+//    → Mock 때 딥러닝 값(가짜 Grad-CAM·실사 확률·"기능 구현 안됨" 줄)이 지금 서버 기준으로 진짜처럼 보이지 않음
+// 2. 그 밖에는 stageReady 와 같음 → 새 분석·실제 모드 기록·Mock 서버 화면은 그대로
+// 3. FFT·ELA·EXIF 는 Mock 때도 실제로 계산한 값이라 그대로 보여줌
+export function resultStageReady(health: Health | null | undefined, key: StageKey | undefined, resultMock?: boolean): boolean {
+  if (resultMock && key === "dl" && health?.mode === "production") return false;
+  return stageReady(health, key);
+}
+
 // Mock 모드인지
 // 1. Mock 이면 점수가 가짜라서 화면에 "임시 점수" 로 표시 → 확인 전(null)이면 true (진짜 점수로 오해하지 않게)
 export function isMock(health: Health | null | undefined): boolean {
