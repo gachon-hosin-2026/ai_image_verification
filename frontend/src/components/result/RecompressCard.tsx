@@ -6,6 +6,8 @@
 //    → 값이 바뀐 줄은 강조, 준비 안 된 단계는 회색 "구현 안됨" → 재압축이 어느 단계 판정을 바꿨는지 바로 보임
 // 4. 응답에 원본·재압축 분석 결과 전체가 들어 있어서 백엔드 변경 없이 화면에서만 비교함
 // 5. 조작 범위가 바뀌면 점수 아래에 "조작 범위: A → B" 한 줄 (ScopeChange)
+// 6. originMock = 원본 결과를 만든 때의 모드(Home 이 넘김, 기록이면 저장된 모드). 재압축 결과는 지금 서버가 만들어서 지금 모드로 표시
+//    → 원본이 예전 Mock 결과인데 지금 서버가 실제 모드면 "예전 임시 결과라 비교가 정확하지 않아요" 한 줄 (테스트 기능은 그대로)
 "use client";
 
 import { ArrowRight, Repeat2 } from "lucide-react";
@@ -108,9 +110,11 @@ function ScopeChange({ before, after, mock }: { before: Scope; after: Scope; moc
   );
 }
 
-export function RecompressCard({ result }: { result: AnalysisResult }) {
+export function RecompressCard({ result, originMock }: { result: AnalysisResult; originMock?: boolean }) {
   const { health } = useHealth();
-  const mock = isMock(health);
+  const mock = isMock(health); // 재압축 결과 = 지금 서버가 만듦
+  const before = originMock ?? mock; // 원본 결과 = 그 결과를 만든 때의 모드
+  const staleOrigin = before && !mock;
   const [data, setData] = useState<RecompressResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,14 +137,15 @@ export function RecompressCard({ result }: { result: AnalysisResult }) {
         {data ? (
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="flex w-full flex-col items-center">
             <div className="flex items-center gap-8">
-              <Score label="원본" score={data.original_score} grade={data.original.grade} mock={mock} />
+              <Score label="원본" score={data.original_score} grade={data.original.grade} mock={before} />
               <ArrowRight className="text-faint" />
               <Score label="재압축 후" score={data.recompressed_score} grade={data.recompressed.grade} mock={mock} />
             </div>
             <span className="lift mt-4 inline-flex h-7 items-center rounded-full bg-chip-on px-3 font-mono text-[12px]">
-              변화 {data.score_diff > 0 ? `+${data.score_diff}` : data.score_diff}점{mock && " (임시)"}
+              변화 {data.score_diff > 0 ? `+${data.score_diff}` : data.score_diff}점{(mock || before) && " (임시)"}
             </span>
-            <ScopeChange before={data.original.manipulation_scope} after={data.recompressed.manipulation_scope} mock={mock} />
+            {staleOrigin && <p className="mt-3 text-center text-[12px] text-caution">예전 임시 결과라 비교가 정확하지 않아요</p>}
+            <ScopeChange before={data.original.manipulation_scope} after={data.recompressed.manipulation_scope} mock={mock || before} />
             <StageChanges original={data.original} recompressed={data.recompressed} health={health} />
             {error && <p className="mt-3 text-[12px] text-danger">{error}</p>}
           </motion.div>
