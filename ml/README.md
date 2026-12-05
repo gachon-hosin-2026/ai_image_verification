@@ -170,7 +170,7 @@ python scripts/eval_service.py --fieldtest-dir data/raw/testset \
 | 모델 입력 | 짧은 변 288 로 축소 → 가운데 256 → 224 BICUBIC, ImageNet 정규화 (`stage3_model.py` `prepare_input`) | exp004~exp013 (`00_prepare_debias.py`) 규칙 |
 | 모델 출력 | 실사 확률 0~1 | `06_export_onnx.py` 가 실사 확률 1개를 출력 |
 | 파일 이름 | `backend/models/detector.onnx` | 같은 이름으로 내보냄 |
-| 메타 분류기 | `backend/models/meta_xgb.joblib`, 입력 순서 `stage4_ensemble.FEATURE_ORDER` | `07`·`08` 이 backend 코드를 그대로 import 해서 같은 순서로 학습·저장 |
+| 메타 분류기 | `backend/models/meta_xgb.joblib`, 입력 순서 `stage4_ensemble.FEATURE_ORDER` | `07`·`08` 이 backend 코드를 그대로 import 해서 같은 순서로 학습·저장. XGBoost 는 pickle 이 아니라 XGBoost 자체 형식(`model_format: xgboost-ubj`)으로 저장 → Colab(Linux)에서 만든 파일도 Windows 서버에서 읽힘 |
 
 - Stage 0 의 `model_tensor`(전체를 224 로 축소)는 학습 방식과 달라서 Stage 3 가 쓰지 않음
 - 자르는 크기·순서가 다른 모델을 서비스에 넣으면 **같은 PR 에서** `stage3_model.py` 의 `prepare_input` 을 고치세요.

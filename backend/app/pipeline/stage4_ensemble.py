@@ -29,6 +29,9 @@ FEATURE_ORDER: tuple[str, ...] = (
 # 실사 클래스 번호 (ml/common.py LABEL_REAL 과 같음)
 LABEL_REAL = 1
 
+# 메타 분류기 파일의 model_format 값: model 칸이 XGBoost 자체 형식(UBJSON) 바이트라는 뜻 (08_train_meta.py 가 저장)
+XGB_UBJ = "xgboost-ubj"
+
 
 @dataclass
 class EnsembleResult:
@@ -59,6 +62,10 @@ def score_to_grade(score: int) -> Grade:
 # 1. 파일 형식: {"model": 분류기, "features": 피처 이름 목록, "info": 학습 정보} (08_train_meta.py 가 저장)
 # 2. 파일이 없으면 FileNotFoundError, 형식·피처 순서가 다르면 ValueError → main.py 가 잡아서 서버는 켜고 분석만 503
 # 3. predict_proba 의 어느 열이 "실사(1)" 인지 classes_ 로 찾아 둠 → 라벨 순서가 바뀌어도 점수 방향이 뒤집히지 않음
+# 4. XGBoost 는 "model_format": "xgboost-ubj" 로 XGBoost 자체 형식(바이트)을 저장 → 여기서 XGBClassifier 로 되살림
+#    → XGBoost 를 pickle 로 저장하면 OS 가 다를 때(Linux 학습 → Windows 서버) 못 읽음 (난수 상태 저장 형식 차이)
+#    → 예전 파일(model 에 분류기 객체를 그대로 넣은 것)도 같은 OS 면 그대로 읽힘
+# 5. 파일을 못 읽으면(손상·다른 OS 의 pickle·패키지 없음) ValueError → 서버는 켜지고 분석만 503
 def load_meta_classifier(path: Path) -> MetaClassifier:
     path = Path(path)
     if not path.is_file():
@@ -66,7 +73,13 @@ def load_meta_classifier(path: Path) -> MetaClassifier:
 
     import joblib
 
-    bundle = joblib.load(path)
+    try:
+        bundle = joblib.load(path)
+    except Exception as e:
+        raise ValueError(
+            f"메타 분류기 파일을 읽지 못했습니다 ({type(e).__name__}: {e}). "
+            "다른 OS 에서 저장한 XGBoost pickle 이면 최신 08_train_meta.py 로 다시 저장하세요."
+        ) from e
     if not isinstance(bundle, dict) or "model" not in bundle or "features" not in bundle:
         raise ValueError("메타 분류기 형식이 다릅니다 ({model, features, info} 필요). 08_train_meta.py 로 다시 만드세요.")
 
@@ -75,6 +88,15 @@ def load_meta_classifier(path: Path) -> MetaClassifier:
         raise ValueError(f"메타 분류기 피처 순서가 다릅니다. 파일: {features} / 서버: {FEATURE_ORDER}")
 
     model = bundle["model"]
+    if bundle.get("model_format") == XGB_UBJ:
+        from xgboost import XGBClassifier
+
+        clf = XGBClassifier()
+        try:
+            clf.load_model(bytearray(model))
+        except Exception as e:
+            raise ValueError(f"메타 분류기(XGBoost) 모델을 읽지 못했습니다: {e}") from e
+        model = clf
     if not hasattr(model, "predict_proba"):
         raise ValueError("메타 분류기에 predict_proba 가 없습니다.")
     classes = [int(c) for c in getattr(model, "classes_", [0, 1])]

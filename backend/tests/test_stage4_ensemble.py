@@ -110,16 +110,51 @@ def test_extra_features_ignored(tmp_path):
     assert s4.compute_score({**FEATURES, "unused": 1.0}, clf).authenticity_score == 90
 
 
-# ── 진짜 XGBoost (08_train_meta.py 가 저장하는 것과 같은 형식) ──────────────
+# ── 진짜 XGBoost ──────────────
 
-def test_xgboost_roundtrip(tmp_path):
+def _xgb_model():
     xgb = pytest.importorskip("xgboost")
     rng = np.random.default_rng(0)
     x = rng.normal(size=(400, len(s4.FEATURE_ORDER))).astype(np.float32)
     y = (x[:, 0] > 0).astype(int)  # 첫 피처가 클수록 실사
-    model = xgb.XGBClassifier(n_estimators=20, max_depth=2).fit(x, y)
+    return xgb.XGBClassifier(n_estimators=20, max_depth=2).fit(x, y), x
 
-    clf = s4.load_meta_classifier(_save(tmp_path, model))
+
+def _assert_direction(clf):
     high = s4.compute_score({**FEATURES, "dl_human_prob": 2.0}, clf).authenticity_score
     low = s4.compute_score({**FEATURES, "dl_human_prob": -2.0}, clf).authenticity_score
     assert 0 <= low < 50 < high <= 100
+
+
+# 예전 형식: 분류기 객체를 그대로 pickle (같은 OS 에서는 읽힘)
+def test_xgboost_pickled_object(tmp_path):
+    model, _ = _xgb_model()
+    _assert_direction(s4.load_meta_classifier(_save(tmp_path, model)))
+
+
+# 08_train_meta.py 가 저장하는 형식: XGBoost 자체 형식 바이트 → 다른 OS 에서도 읽힘, 예측값도 원래와 같음
+def test_xgboost_ubj_bundle(tmp_path):
+    model, x = _xgb_model()
+    path = tmp_path / "meta_xgb.joblib"
+    joblib.dump({"model": bytes(model.get_booster().save_raw("ubj")), "model_format": s4.XGB_UBJ,
+                 "features": list(s4.FEATURE_ORDER), "info": {"name": "test"}}, path)
+    clf = s4.load_meta_classifier(path)
+    assert clf.real_index == 1
+    np.testing.assert_allclose(clf.model.predict_proba(x), model.predict_proba(x), rtol=1e-6)
+    _assert_direction(clf)
+
+
+def test_xgboost_ubj_broken_bytes(tmp_path):
+    pytest.importorskip("xgboost")
+    path = tmp_path / "meta_xgb.joblib"
+    joblib.dump({"model": b"not a model", "model_format": s4.XGB_UBJ, "features": list(s4.FEATURE_ORDER)}, path)
+    with pytest.raises(ValueError):
+        s4.load_meta_classifier(path)
+
+
+# 파일이 깨졌거나 다른 OS 의 pickle 이라 못 읽으면 ValueError (main.py 가 잡아서 서버는 켜짐)
+def test_unreadable_file_raises_value_error(tmp_path):
+    path = tmp_path / "meta_xgb.joblib"
+    path.write_bytes(bytes([0x80, 0x04]) + b"broken pickle")
+    with pytest.raises(ValueError, match="읽지 못했습니다"):
+        s4.load_meta_classifier(path)
