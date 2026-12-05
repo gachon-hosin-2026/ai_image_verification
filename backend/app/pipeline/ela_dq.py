@@ -1,0 +1,245 @@
+# DCT 이중 압축 흔적(DQ) 지도 계산 코드 (이슈 #54)
+# 1. JPEG 파일의 밝기(Y) 양자화 표 q2 와 8×8 블록 DCT 계수로, 주파수마다 "첫 저장 때 양자화 값 q1" 을 추정
+#    → 두 번 양자화된 계수는 히스토그램에 주기 무늬 n(k) 가 생김 (Bianchi & Piva 2012, 같은 격자 경우의 단순화)
+# 2. 블록마다 그 무늬에 맞는 정도(로그 합)를 재서, 다른 블록보다 유독 안 맞는 블록 = 저장 흔적이 다른 곳 → z 가 큼
+# 3. ⚠️ 화면 표시(의심 영역 지도) 전용. 점수·판정·Stage 4 피처에는 쓰지 않음
+#    → 휴대폰 원본도 기기 안에서 다시 압축돼 흔적이 잡히는 경우가 있어, 흔적만으로 편집 여부를 단정하지 않음
+# 4. 입력은 원본 파일 바이트 그대로 (EXIF 회전 안 함) → 결과는 "파일에 저장된 방향" 16×16 격자 = ela_ghost 점수와 같은 격자
+# 5. stage2_forensics 를 import 하지 않음 → 순환 import 없음 (stage2 가 이 파일을 부르기만 함)
+from __future__ import annotations
+
+import io
+import logging
+
+import numpy as np
+from PIL import Image
+
+logger = logging.getLogger(__name__)
+
+# 쓰는 주파수 (8×8 DCT 안의 (행, 열))
+# 1. 지그재그 순서 1~15 = 저주파 AC 15개 → 값이 커서 양자화 무늬가 잘 보이고, 고주파는 거의 0 이라 정보가 없음
+# 2. DC(0, 0)는 밝기 평균이라 사진마다 분포가 제각각 → 제외
+DQ_ZIGZAG = (
+    (0, 1), (1, 0), (2, 0), (1, 1), (0, 2), (0, 3), (1, 2), (2, 1),
+    (3, 0), (4, 0), (3, 1), (2, 2), (1, 3), (0, 4), (0, 5),
+)
+DQ_N_FREQ = len(DQ_ZIGZAG)
+
+# 첫 양자화 값(q1) 추정 설정
+# 1. DQ_Q1_MAX: q1 후보 1..40 (q2 와 같은 값은 무늬가 없어 제외) → 보통 JPEG 품질 범위의 저주파 양자화 값을 덮음
+# 2. DQ_K_MAX: 양자화된 계수 k 는 |k| ≤ 80 만 셈 → 범위 밖은 히스토그램·블록 점수 모두 0 (끝 칸에 몰아넣지 않음)
+# 3. DQ_MIX: 우도 = 0.8·n(k) + 0.2 → n(k)=0 인 칸에 계수가 조금 있어도 log 가 −∞ 로 가지 않음
+# 4. DQ_GAIN_MIN: 계수 하나당 평균 로그 우도(무늬 없음 대비 이득)가 0.01 미만이면 그 주파수는 안 씀
+# 5. DQ_MIN_COEFS: 그 주파수의 0 아닌 계수가 200 개 미만이면 표본 부족 → 안 씀
+# 6. DQ_MIN_FREQ: 쓴 주파수가 2 개 미만이면 "흔적을 찾지 못함" → None (지도 없음)
+DQ_Q1_MAX = 40
+DQ_K_MAX = 80
+DQ_MIX = 0.8
+DQ_GAIN_MIN = 0.01
+DQ_MIN_COEFS = 200
+DQ_MIN_FREQ = 2
+
+# 블록 점수·정규화 설정
+# 1. 블록 점수 = 쓴 주파수의 log(clip(n(k), 0.05, 8)) 합 (k=0 은 0) → 무늬와 안 맞을수록 작아짐
+#    → 0.05~8 로 자르는 이유: n(k)=0 인 칸 하나가 블록 점수를 −∞ 로 만들지 않게
+# 2. 8×8 블록 점수를 2×2 로 합쳐 16×16 격자 → ela_ghost 점수와 같은 크기 (h//16, w//16)
+# 3. z = (중앙값 − S) / (1.4826·MAD) → 다른 블록보다 유독 작으면 양수, 0~10 으로 자름
+#    → MAD < 0.001 이면(거의 모든 블록이 같은 점수) 전부 0
+DQ_L_MIN = 0.05
+DQ_L_MAX = 8.0
+DQ_MAD_SCALE = 1.4826
+DQ_MAD_MIN = 1e-3
+DQ_Z_MAX = 10.0
+
+# 크기 설정
+# 1. 짧은 변 < 64 → None (ela_ghost 의 GHOST_MIN_SIDE 와 같은 기준, 16×16 블록이 4줄도 안 됨)
+DQ_MIN_SIDE = 64
+
+# 계산 조각 크기
+# 1. 8×8 블록 64 줄(512 픽셀 행)씩 DCT → 조각마다 float32 임시 배열이 (64 × 블록 열 수 × 64) 로 묶임
+#    → 12MP(블록 열 500) 조각당 약 8MB × 몇 개. 전체 DCT 배열(12MP 48MB)을 만들지 않음
+# 2. 조각 밖에 남기는 것은 15 개 주파수의 k (int16) 뿐 → 12MP 약 5.6MB
+_DQ_ROW_CHUNK = 64
+
+# 범위 밖 k 표시값과 표 크기
+# 1. k 를 ±(DQ_K_MAX + 1) 로 잘라 저장 → ±81 은 "범위 밖" 표시 (히스토그램·점수 표에서 0)
+# 2. 표 길이 163 = −81..81, 가운데(162/2)가 k=0
+_K_OUT = DQ_K_MAX + 1
+_LUT_LEN = 2 * _K_OUT + 1
+
+
+# 정규직교 8×8 DCT-II 행렬 C (D = C·B·Cᵀ)
+# 1. numpy 로 한 번만 만듦 (scipy 안 씀) → float32 라 조각 계산 메모리가 절반
+def _dct_matrix() -> np.ndarray:
+    n = np.arange(8)
+    c = np.cos(np.pi * (2 * n[None, :] + 1) * n[:, None] / 16.0) * np.sqrt(2.0 / 8.0)
+    c[0, :] = np.sqrt(1.0 / 8.0)
+    return c.astype(np.float32)
+
+
+_C8 = _dct_matrix()
+_C8T = np.ascontiguousarray(_C8.T)
+_FREQ_ROWS = np.array([i for i, _ in DQ_ZIGZAG])
+_FREQ_COLS = np.array([j for _, j in DQ_ZIGZAG])
+
+
+# DQ 의심 점수 지도 (진입점)
+# 1. 입력: 원본 파일 바이트. 출력: (h//16, w//16) float32, 0~DQ_Z_MAX → 클수록 "다른 블록과 압축 흔적이 다름"
+# 2. None: JPEG 아님 / 밝기 표가 없음 / CMYK 등 YCbCr·흑백이 아닌 JPEG / 짧은 변 < 64 / 흔적을 찾지 못함
+# 3. 어떤 예외도 밖으로 던지지 않음 → 경고 로그 + None (부르는 쪽은 ghost 만으로 그림)
+def dq_z(raw_bytes: bytes) -> np.ndarray | None:
+    try:
+        decoded = _decode_y(raw_bytes)
+        if decoded is None:
+            return None
+        y, q2 = decoded
+        s8 = _block_scores(y, q2)
+        del y
+        if s8 is None:
+            return None
+        return _robust_z(_to_grid16(s8))
+    except Exception:
+        logger.warning("DQ 지도 계산 실패 (ghost 만 사용)", exc_info=True)
+        return None
+
+
+# JPEG 바이트 → (밝기 Y (H, W) uint8, 밝기 양자화 표 q2 (8, 8) float64) 또는 None
+# 1. Pillow 의 quantization[0] = 밝기 표, 자연 순서(행 우선) 64 개
+# 2. draft("YCbCr", 원래 크기) → 색 변환 없이 YCbCr 그대로 디코드. 그 뒤 mode 가 YCbCr·L 이 아니면(CMYK·Adobe RGB 등) None
+#    → 크기가 바뀌었으면(축소 디코드) 격자가 어긋나므로 None
+# 3. 파일에 저장된 방향 그대로 (EXIF 회전 안 함) → JPEG 8×8 격자와 맞음
+def _decode_y(raw_bytes: bytes) -> tuple[np.ndarray, np.ndarray] | None:
+    if not raw_bytes:
+        return None
+    with Image.open(io.BytesIO(raw_bytes)) as im:
+        if im.format != "JPEG":
+            return None
+        table = (getattr(im, "quantization", None) or {}).get(0)
+        if table is None or len(table) != 64:
+            return None
+        size = im.size
+        if min(size) < DQ_MIN_SIDE:
+            return None
+        im.draft("YCbCr", size)
+        if im.size != size or im.mode not in ("YCbCr", "L"):
+            return None
+        plane = im.getchannel(0) if im.mode == "YCbCr" else im
+        y = np.asarray(plane, dtype=np.uint8)
+    q2 = np.asarray(table, dtype=np.float64).reshape(8, 8)
+    return y, q2
+
+
+# 밝기 Y → 8×8 블록 점수 S8 (H//8, W//8) float32 또는 None(흔적을 찾지 못함)
+# 1. 블록 줄을 _DQ_ROW_CHUNK 씩 나눠 DCT → 15 개 주파수만 k = round(계수 / q2) 로 int16 저장 + 히스토그램 누적
+# 2. 주파수마다 q1 추정(_best_q1) → 이득이 작거나 표본이 적으면 안 씀
+# 3. 쓴 주파수가 DQ_MIN_FREQ 미만이면 None. 아니면 표 조회로 블록 점수 합
+def _block_scores(y: np.ndarray, q2: np.ndarray) -> np.ndarray | None:
+    bh, bw = y.shape[0] // 8, y.shape[1] // 8
+    q_freq = q2[_FREQ_ROWS, _FREQ_COLS].astype(np.float32)            # (15,)
+    if not np.all(q_freq >= 1):
+        return None
+
+    ks = np.empty((DQ_N_FREQ, bh, bw), dtype=np.int16)
+    hist = np.zeros((DQ_N_FREQ, _LUT_LEN), dtype=np.int64)
+    for r0 in range(0, bh, _DQ_ROW_CHUNK):
+        r1 = min(bh, r0 + _DQ_ROW_CHUNK)
+        k = _chunk_k(y, r0, r1, bw, q_freq)                           # (15, r1-r0, bw) int16
+        ks[:, r0:r1] = k
+        for f in range(DQ_N_FREQ):
+            hist[f] += np.bincount((k[f] + _K_OUT).ravel(), minlength=_LUT_LEN)
+        del k
+    hist[:, _K_OUT] = 0       # k = 0 제외
+    hist[:, 0] = 0            # 범위 밖 (−81)
+    hist[:, -1] = 0           # 범위 밖 (+81)
+
+    s8 = np.zeros((bh, bw), dtype=np.float32)
+    used = 0
+    for f in range(DQ_N_FREQ):
+        lut = _score_lut(hist[f], float(q_freq[f]))
+        if lut is None:
+            continue
+        s8 += lut[ks[f].astype(np.intp) + _K_OUT]
+        used += 1
+    del ks
+    return s8 if used >= DQ_MIN_FREQ else None
+
+
+# 블록 줄 r0..r1 의 15 개 주파수 k → (15, r1−r0, bw) int16
+# 1. 픽셀 − 128 → (줄, 열, 8, 8) 블록 → C·B·Cᵀ (numpy matmul) → 필요한 15 칸만 꺼냄
+# 2. k = rint(계수 / q2), ±_K_OUT 로 잘라 int16 (범위 밖 표시 포함)
+def _chunk_k(y: np.ndarray, r0: int, r1: int, bw: int, q_freq: np.ndarray) -> np.ndarray:
+    n = r1 - r0
+    pix = y[r0 * 8:r1 * 8, :bw * 8].astype(np.float32)
+    pix -= 128.0
+    blocks = pix.reshape(n, 8, bw, 8).transpose(0, 2, 1, 3)           # (n, bw, 8, 8)
+    del pix
+    coef = np.matmul(np.matmul(_C8, blocks), _C8T)                    # (n, bw, 8, 8)
+    del blocks
+    sel = coef[..., _FREQ_ROWS, _FREQ_COLS]                           # (n, bw, 15)
+    del coef
+    sel /= q_freq
+    np.rint(sel, out=sel)
+    np.clip(sel, -_K_OUT, _K_OUT, out=sel)
+    return np.ascontiguousarray(sel.transpose(2, 0, 1)).astype(np.int16)
+
+
+# 한 주파수의 히스토그램 → 블록 점수 표 (길이 _LUT_LEN float32) 또는 None(이 주파수는 안 씀)
+# 1. 0 아닌 계수 < DQ_MIN_COEFS → None
+# 2. q1 = 1..DQ_Q1_MAX (q1 ≠ q2) 중 평균 로그 우도 Σ h·log(0.8·n + 0.2) / Σ h 가 가장 큰 q1
+#    → 최대 이득 < DQ_GAIN_MIN 이면 None (무늬가 거의 없음)
+# 3. 표 = log(clip(n(k), 0.05, 8)), k=0·범위 밖은 0
+def _score_lut(hist: np.ndarray, q2: float) -> np.ndarray | None:
+    tot = float(hist.sum())
+    if tot < DQ_MIN_COEFS:
+        return None
+    h = hist[1:-1].astype(np.float64)                                 # −80..80
+    best_gain, best_n = 0.0, None
+    for q1 in range(1, DQ_Q1_MAX + 1):
+        if q1 == q2:
+            continue
+        n = _n_table(q1, q2)
+        gain = float((h * np.log(DQ_MIX * n + (1.0 - DQ_MIX))).sum() / tot)
+        if gain > best_gain:
+            best_gain, best_n = gain, n
+    if best_n is None or best_gain < DQ_GAIN_MIN:
+        return None
+    lut = np.zeros(_LUT_LEN, dtype=np.float32)
+    lut[1:-1] = np.log(np.clip(best_n, DQ_L_MIN, DQ_L_MAX))
+    lut[_K_OUT] = 0.0
+    return lut
+
+
+# 이중 양자화 주기 모델 n(k), k = −DQ_K_MAX..DQ_K_MAX (길이 161, 평균 1)
+# 1. 첫 저장 값 = q1 의 배수 u·q1 → 두 번째 양자화로 k = round(u·q1 / q2) 에 떨어지는 개수
+# 2. 칸당 평균 개수(q2 / q1)로 나눔 → 무늬가 없으면 모든 칸 1
+def _n_table(q1: int, q2: float) -> np.ndarray:
+    umax = int((DQ_K_MAX + 1) * q2 / q1) + 2
+    u = np.arange(-umax, umax + 1)
+    k = np.rint(q1 * u / q2).astype(np.int64)
+    k = k[np.abs(k) <= DQ_K_MAX]
+    counts = np.bincount(k + DQ_K_MAX, minlength=2 * DQ_K_MAX + 1).astype(np.float64)
+    return counts / (q2 / q1)
+
+
+# 8×8 블록 점수 → 16×16 격자 (bh//2, bw//2) — 2×2 합
+# 1. 홀수 줄·열 끝은 버림 → (H//16, W//16) = ela_ghost 점수와 같은 크기
+def _to_grid16(s8: np.ndarray) -> np.ndarray:
+    gh, gw = s8.shape[0] // 2, s8.shape[1] // 2
+    return s8[:gh * 2, :gw * 2].reshape(gh, 2, gw, 2).sum(axis=(1, 3), dtype=np.float64)
+
+
+# 격자 점수 → robust z (gh, gw) float32, 0~DQ_Z_MAX
+# 1. z = (중앙값 − S) / (1.4826·MAD) → 점수가 유독 작은(무늬와 안 맞는) 블록이 양수
+# 2. 빈 격자·MAD < DQ_MAD_MIN → 전부 0. NaN·Inf 는 0 / DQ_Z_MAX
+def _robust_z(s16: np.ndarray) -> np.ndarray:
+    out = np.zeros(s16.shape, dtype=np.float32)
+    if s16.size == 0:
+        return out
+    med = float(np.median(s16))
+    mad = float(np.median(np.abs(s16 - med)))
+    if not np.isfinite(mad) or mad < DQ_MAD_MIN:
+        return out
+    z = (med - s16) / (DQ_MAD_SCALE * mad)
+    z = np.nan_to_num(z, nan=0.0, posinf=DQ_Z_MAX, neginf=0.0)
+    out[:] = np.clip(z, 0.0, DQ_Z_MAX)
+    return out
