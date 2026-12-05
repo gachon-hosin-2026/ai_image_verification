@@ -46,8 +46,9 @@ DL_NEUTRAL_PROB = 0.5
 # 5. 4 = 의심 영역 지도 반복 무늬 보정(MAD 하한) + 24MP 초과 사진은 ghost 건너뜀 (점수·수치는 그대로)
 # 6. 5 = Stage 3 전처리를 새 규칙으로 (짧은 변 288 → 가운데 256 → 224, exp004~exp013 모델용)
 # 7. 6 = FFT 판정 2단계(-5/-3) + 기준값 0.03 → 0.015·0.0071 (feat/forensics-fft-threshold, 내역서의 감점, 문구가 바뀜)
+# 8. 7 = 실제 모드 Stage 4 dl 방식(딥러닝 점수 + 메타데이터 가감점) + Stage 5 조작 범위 판정 (feat/stage4-5-demo)
 # ⚠️ models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
-PIPELINE_VERSION = 6
+PIPELINE_VERSION = 7
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
@@ -70,9 +71,12 @@ def stage_ready(models: "LoadedModels | None") -> dict[str, bool]:
 # 지금 서버의 분석 조건 (캐시 비교용)
 # 1. 분석 버전 + 단계 준비 여부 → API 가 결과를 저장할 때 result_json 의 "_pipeline" 에 같이 넣음
 # 2. 캐시에서 꺼낸 결과의 _pipeline 이 이것과 다르면 다시 분석
-#    → 예전 결과(_pipeline 없음)·버전 올림·MOCK_STAGE3 켜고 끈 경우(dl 준비 여부) 모두 새로 계산됨
+#    → 예전 결과(_pipeline 없음)·버전 올림·MOCK_STAGE3 켜고 끈 경우(dl 준비 여부)·점수 방식(SCORE_MODE) 바꾼 경우 모두 새로 계산됨
 def pipeline_signature(models: "LoadedModels | None") -> dict:
-    return {"version": PIPELINE_VERSION, "stages": stage_ready(models)}
+    sig = {"version": PIPELINE_VERSION, "stages": stage_ready(models)}
+    if models is not None and models.score_mode != stage4_ensemble.SCORE_MODE_DL:
+        sig["score"] = models.score_mode
+    return sig
 
 
 # Production 모드인데 모델이 안 불러와졌을 때 쓰는 오류 (→ 503)
@@ -81,14 +85,18 @@ class PipelineUnavailableError(RuntimeError):
 
 
 # 서버 시작 때 한 번만 불러온 모델 보관함 (app.state.models)
+# 1. score_mode: 실제 모드 점수 방식 (dl / meta, config.SCORE_MODE). meta 일 때만 메타 분류기가 필요함
 @dataclass
 class LoadedModels:
     onnx_session: Any = None
     meta_classifier: Any = None
+    score_mode: str = stage4_ensemble.SCORE_MODE_DL
 
     @property
     def ready(self) -> bool:
-        return self.onnx_session is not None and self.meta_classifier is not None
+        if self.onnx_session is None:
+            return False
+        return self.score_mode != stage4_ensemble.SCORE_MODE_META or self.meta_classifier is not None
 
 
 # 분석 1건의 결과 이미지 경로 (원본 / Grad-CAM / ELA / ELA 의심 영역 지도)
@@ -142,6 +150,7 @@ def run_pipeline(
 # Production 경로
 # 1. Stage 1·2 는 원본, Stage 3 은 리사이즈 텐서 사용 (Dual-Path)
 # 2. 수치를 모아 Stage 4 로 점수, Stage 5 로 범위·설명 생성
+# 3. 점수 방식: dl = 딥러닝 점수 + Stage 1 가감점 / meta = 메타 분류기 (stage4_ensemble 설명)
 def _run_production(pre: PreprocessResult, analysis_id: str, models: LoadedModels, paths: ArtifactPaths) -> AnalysisResponse:
     if not models.ready:
         raise PipelineUnavailableError("AI 모델이 로드되지 않았습니다. models/ 폴더의 가중치 파일을 확인하세요.")
@@ -159,7 +168,10 @@ def _run_production(pre: PreprocessResult, analysis_id: str, models: LoadedModel
         "ela_top5_concentration": forensics.ela_top5_concentration,
         "meta_status_code": float(meta.status_code),
     }
-    ensemble = stage4_ensemble.compute_score(features, models.meta_classifier)
+    use_meta = models.score_mode == stage4_ensemble.SCORE_MODE_META
+    ensemble = stage4_ensemble.compute_score(
+        features, models.meta_classifier if use_meta else None, meta_delta=meta.score_delta
+    )
     report = stage5_report.build_report(ensemble, model, forensics, meta)
 
     return AnalysisResponse(
@@ -300,7 +312,7 @@ def _write_mock_gradcam(rgb: np.ndarray, out: Path) -> None:
     heat = np.exp(-(((xx - cx) / sx) ** 2 + ((yy - cy) / sy) ** 2) / 2)
     heat_u8 = (heat / heat.max() * 255).astype(np.uint8)
     overlay = cv2.addWeighted(base, 0.55, cv2.applyColorMap(heat_u8, cv2.COLORMAP_JET), 0.45, 0)
-    cv2.imwrite(str(out), _stamp_mock(overlay))
+    stage3_model.imwrite(out, _stamp_mock(overlay))
 
 
 # 가짜 ELA: 윤곽선을 강조한 흑백 이미지 (실제 ELA 아님)
@@ -308,7 +320,7 @@ def _write_mock_gradcam(rgb: np.ndarray, out: Path) -> None:
 def _write_mock_ela(rgb: np.ndarray, out: Path) -> None:
     gray = cv2.cvtColor(_display_bgr(rgb), cv2.COLOR_BGR2GRAY)
     edges = cv2.convertScaleAbs(cv2.Laplacian(gray, cv2.CV_16S, ksize=3), alpha=3.0)
-    cv2.imwrite(str(out), _stamp_mock(cv2.cvtColor(edges, cv2.COLOR_GRAY2BGR)))
+    stage3_model.imwrite(out, _stamp_mock(cv2.cvtColor(edges, cv2.COLOR_GRAY2BGR)))
 
 
 # 명세서 예시 JSON 의 sample_* 이미지 주소가 실제로 열리도록 샘플 생성
@@ -319,6 +331,6 @@ def ensure_sample_artifacts() -> None:
     h, w = 480, 640
     yy, xx = np.mgrid[0:h, 0:w]
     rgb = np.stack([(xx * 255 // w), (yy * 255 // h), np.full_like(xx, 160)], axis=-1).astype(np.uint8)
-    cv2.imwrite(str(orig), _stamp_mock(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)))
+    stage3_model.imwrite(orig, _stamp_mock(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)))
     _write_mock_gradcam(rgb, RESULTS_DIR / "sample_gradcam.png")
     _write_mock_ela(rgb, RESULTS_DIR / "sample_ela.png")

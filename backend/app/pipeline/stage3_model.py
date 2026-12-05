@@ -187,14 +187,24 @@ def write_heatmap(
         cv2.putText(shown, "NO HEATMAP", (l + 8, t + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(out), shown):
-        raise OSError(f"히트맵 저장 실패: {out}")
+    imwrite(out, shown)
+
+
+# 이미지 저장 (cv2.imwrite 대신)
+# 1. Windows 에서 cv2.imwrite 는 경로에 한글이 있으면 저장하지 못하고 False 만 돌려줌 (예: 바탕화면\학교생활\...)
+# 2. 메모리에서 인코딩(imencode)한 뒤 Path.write_bytes 로 저장 → 경로 글자와 상관없이 저장됨
+def imwrite(out: Path, img: np.ndarray) -> None:
+    out = Path(out)
+    ok, buf = cv2.imencode(out.suffix or ".png", img)
+    if not ok:
+        raise OSError(f"이미지 인코딩 실패: {out}")
+    out.write_bytes(buf.tobytes())
 
 
 def _save_plain(original_rgb: np.ndarray, out: Path) -> None:
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(out), _display_bgr(original_rgb))
+        imwrite(out, _display_bgr(original_rgb))
     except Exception:
         logger.warning("⚠️ 원본 저장도 실패: %s", out, exc_info=True)
 

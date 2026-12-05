@@ -1,12 +1,12 @@
 # Stage 5 — 조작 범위 판정 + 점수 설명(breakdown) 코드
-# 1. 전체가 AI 생성인지(GLOBAL) / 일부만 편집인지(LOCAL) / 실사인지 판정함 (뼈대: AI/포렌식 팀이 채울 부분)
-# 2. 각 단계 점수를 신용점수처럼 항목별로 정리함(이미 구현). 그래서 사용자가 "왜 이 점수인지" 알 수 있음
+# 1. 전체가 AI 생성인지(GLOBAL) / 일부만 편집인지(LOCAL) / 실사인지 판정함
+# 2. 각 단계 점수를 신용점수처럼 항목별로 정리함. 그래서 사용자가 "왜 이 점수인지" 알 수 있음
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from app.pipeline.stage1_metadata import MetadataResult
-from app.pipeline.stage2_forensics import ForensicsResult
+from app.pipeline.stage2_forensics import DETAIL_ELA_LOCAL, ForensicsResult
 from app.pipeline.stage3_model import ModelResult
 from app.pipeline.stage4_ensemble import EnsembleResult
 from app.schemas.analysis import BreakdownItem, ManipulationScope
@@ -18,8 +18,38 @@ class ReportResult:
     breakdown: list[BreakdownItem]
 
 
+# 조작 범위 판정 기준 (등급 경계와 같음, ⚠️ 데모용 첫 기준. 실환경 사진으로 다시 정할 것)
+# 1. 점수 ≥ 80 → 실사 유력 / 점수 < 30 → AI 전면 생성
+# 2. 그 사이(30~79): Stage 2 가 JPEG 잔차가 좁은 곳에 몰렸다고 판정(DETAIL_ELA_LOCAL)했으면 → 부분 편집 의심
+#    아니면 55 이상 → 실사 유력, 미만 → AI 전면 생성
+# 3. 80 이상에서는 ELA 만으로 부분 편집이라고 하지 않음 → ELA 기준이 아직 임시값이라 실사 사진에 잘못 붙는 것 방지
+SCOPE_AUTHENTIC_MIN = 80
+SCOPE_GLOBAL_MAX = 30
+SCOPE_MIDDLE_SPLIT = 55
+
+# dl 방식 내역서에서 점수에 안 더한 줄(FFT·ELA)의 문구 뒤에 붙임
+NOTE_FFT_REFERENCE = " (참고, 점수 미반영)"
+NOTE_ELA_REFERENCE = " (참고, 조작 범위 판정에 사용)"
+
+
 # breakdown 만들기 (항목 순서·이름은 API 계약 예시와 동일하게 유지)
-def build_breakdown(model: ModelResult, forensics: ForensicsResult, meta: MetadataResult) -> list[BreakdownItem]:
+# 1. dl 방식(ensemble.dl_score 있음): 합계가 최종 점수와 같게 만듦
+#    → 딥러닝 줄 = 딥러닝 점수 − 100, EXIF 줄 = 실제로 더한 값, FFT·ELA 줄 = 0 + "참고" 문구
+#    → 화면의 "기준 100 + 항목별 가감 = 최종 점수" 가 맞음
+# 2. meta 방식: 각 단계가 정한 설명용 점수 그대로 (합계는 최종 점수와 다를 수 있음)
+def build_breakdown(
+    model: ModelResult,
+    forensics: ForensicsResult,
+    meta: MetadataResult,
+    ensemble: EnsembleResult | None = None,
+) -> list[BreakdownItem]:
+    if ensemble is not None and ensemble.dl_score is not None:
+        return [
+            BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=ensemble.dl_score - 100, detail=model.dl_detail),
+            BreakdownItem(factor="FFT 고주파 스펙트럼", delta=0, detail=forensics.fft_detail + NOTE_FFT_REFERENCE),
+            BreakdownItem(factor="ELA 압축 잔차", delta=0, detail=forensics.ela_detail + NOTE_ELA_REFERENCE),
+            BreakdownItem(factor="EXIF 메타데이터", delta=ensemble.meta_applied, detail=_meta_detail(meta, ensemble)),
+        ]
     return [
         BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=model.dl_delta, detail=model.dl_detail),
         BreakdownItem(factor="FFT 고주파 스펙트럼", delta=forensics.fft_delta, detail=forensics.fft_detail),
@@ -28,12 +58,27 @@ def build_breakdown(model: ModelResult, forensics: ForensicsResult, meta: Metada
     ]
 
 
-# 조작 범위 판정 (TODO: 구현 필요, 기준값은 팀이 실험으로 결정)
-# 1. 점수가 높으면 → LIKELY_AUTHENTIC
-# 2. ELA 잔차가 한 곳에 몰려 있으면(ela_top5_concentration 높음) → LOCAL_EDIT_SUSPECTED
-# 3. 딥러닝이 AI 로 보고 잔차가 고르게 퍼져 있으면 → GLOBAL_AI_GENERATED
+# EXIF 줄 문구: 점수가 0·100 에서 잘려 가감점이 덜 반영됐으면 그 사실을 붙임
+# → "카메라 촬영 정보 확인 +0" 처럼 근거와 점수가 어긋나 보이지 않게
+def _meta_detail(meta: MetadataResult, ensemble: EnsembleResult) -> str:
+    if ensemble.meta_applied == meta.score_delta:
+        return meta.detail
+    return f"{meta.detail} (원래 {meta.score_delta:+d}점, 점수 범위 0~100 이라 {ensemble.meta_applied:+d}점만 반영)"
+
+
+# 조작 범위 판정 (기준은 위 SCOPE_* 설명)
+# 1. 부분 편집 신호는 Stage 2 의 판정(JPEG + 잔차 집중 + 좁은 면적)을 그대로 씀 → 기준이 stage2 한 곳에만 있음
 def decide_scope(ensemble: EnsembleResult, model: ModelResult, forensics: ForensicsResult) -> ManipulationScope:
-    raise NotImplementedError("Stage 5 조작 범위 판정이 아직 구현되지 않았습니다.")
+    score = ensemble.authenticity_score
+    if score >= SCOPE_AUTHENTIC_MIN:
+        return ManipulationScope.LIKELY_AUTHENTIC
+    if score < SCOPE_GLOBAL_MAX:
+        return ManipulationScope.GLOBAL_AI_GENERATED
+    if forensics.ela_detail == DETAIL_ELA_LOCAL:
+        return ManipulationScope.LOCAL_EDIT_SUSPECTED
+    if score >= SCOPE_MIDDLE_SPLIT:
+        return ManipulationScope.LIKELY_AUTHENTIC
+    return ManipulationScope.GLOBAL_AI_GENERATED
 
 
 def build_report(
@@ -44,5 +89,5 @@ def build_report(
 ) -> ReportResult:
     return ReportResult(
         manipulation_scope=decide_scope(ensemble, model, forensics),
-        breakdown=build_breakdown(model, forensics, meta),
+        breakdown=build_breakdown(model, forensics, meta, ensemble),
     )

@@ -1,5 +1,9 @@
 # Stage 4 — 최종 점수(0~100) + 4등급 계산 코드
-# 1. Stage 1~3 수치를 메타 분류기(XGBoost 등)에 넣어 실사 확률을 구하고 0~100 점으로 바꿈
+# 1. 점수 방식 두 가지 (.env SCORE_MODE)
+#    - dl (기본): 딥러닝 실사 확률 × 100 + Stage 1 메타데이터 가감점(AI 표시 -15, 카메라 EXIF +5)
+#      → 메타 분류기가 딥러닝만 쓴 것과 성능 차이 ±0.5%p 이내라서 (meta_exp013), 검증된 딥러닝 점수를 기본으로
+#      → Stage 2(FFT·ELA)는 점수 대신 Stage 5 조작 범위 판정과 근거 표시에 씀
+#    - meta: Stage 1~3 수치를 메타 분류기(XGBoost 등)에 넣어 실사 확률을 구하고 0~100 점으로 바꿈
 # 2. 점수 → 등급 변환(score_to_grade)은 API 계약으로 고정
 # 3. ⚠️ 점수 방향 절대 반전 금지: 높을수록 실사, 낮을수록 AI
 # 4. 분류기 파일은 ml/scripts/08_train_meta.py 가 만든 meta_xgb.joblib (backend/models/, Git 에는 안 올림)
@@ -33,10 +37,17 @@ LABEL_REAL = 1
 XGB_UBJ = "xgboost-ubj"
 
 
+SCORE_MODE_DL = "dl"
+SCORE_MODE_META = "meta"
+
+
 @dataclass
 class EnsembleResult:
     authenticity_score: int  # 0~100
     grade: Grade
+    # dl 방식일 때만: 딥러닝 점수(0~100)와 실제로 더해진 메타데이터 가감점 → Stage 5 내역서 합계를 최종 점수와 맞춤
+    dl_score: int | None = None
+    meta_applied: int = 0
 
 
 # 불러온 분류기 + 실사 확률이 들어 있는 predict_proba 열 번호
@@ -106,15 +117,29 @@ def load_meta_classifier(path: Path) -> MetaClassifier:
     return MetaClassifier(model=model, real_index=classes.index(LABEL_REAL), info=dict(bundle.get("info") or {}))
 
 
+# 확률(0~1) → 점수(0~100). NaN 이면 0.5, 범위 밖이면 자름
+def prob_to_score(p: float) -> int:
+    p = float(p)
+    if not math.isfinite(p):
+        p = 0.5
+    return int(round(min(1.0, max(0.0, p)) * 100))
+
+
 # 점수 계산
 # 1. features dict 를 FEATURE_ORDER 순서로 (1, 7) 배열로 만듦. 빠진 이름이 있으면 KeyError (코드 실수)
 # 2. Stage 1~3 은 실패해도 유한한 중립값을 넣으므로, 여기서 NaN·무한대가 오면 ValueError
-# 3. predict_proba 의 실사 열 → 0~1 로 자름 → ×100 반올림
-def compute_score(features: dict[str, float], classifier: MetaClassifier) -> EnsembleResult:
+# 3. classifier 가 None 이면 dl 방식: 딥러닝 점수 + meta_delta(Stage 1 가감점) → 0~100 으로 자름
+# 4. classifier 가 있으면 meta 방식: predict_proba 의 실사 열 → 0~1 로 자름 → ×100 반올림 (meta_delta 안 씀, 피처에 이미 있음)
+def compute_score(features: dict[str, float], classifier: MetaClassifier | None, meta_delta: int = 0) -> EnsembleResult:
     values = [float(features[k]) for k in FEATURE_ORDER]
     bad = [k for k, v in zip(FEATURE_ORDER, values) if not math.isfinite(v)]
     if bad:
         raise ValueError(f"Stage 4 입력 값이 숫자가 아닙니다: {bad}")
+
+    if classifier is None:
+        dl = prob_to_score(features["dl_human_prob"])
+        score = min(100, max(0, dl + int(meta_delta)))
+        return EnsembleResult(authenticity_score=score, grade=score_to_grade(score), dl_score=dl, meta_applied=score - dl)
 
     x = np.array([values], dtype=np.float32)
     p_real = float(classifier.model.predict_proba(x)[0, classifier.real_index])

@@ -85,10 +85,13 @@ async def lifespan(app: FastAPI):
         models.onnx_session = _load_mock_stage3(settings, MODELS_DIR)
     else:
         # 모델은 여기서만 불러옴 (요청마다 불러오기 금지)
+        # 메타 분류기는 SCORE_MODE=meta 일 때만 (기본 dl 은 딥러닝 점수 + 메타데이터 가감점)
+        models.score_mode = settings.SCORE_MODE
         try:
             models.onnx_session = stage3_model.load_model(MODELS_DIR / settings.ONNX_MODEL_FILE)
-            models.meta_classifier = stage4_ensemble.load_meta_classifier(MODELS_DIR / settings.META_CLASSIFIER_FILE)
-            logger.info("✅ ONNX / 메타 분류기 로드 완료")
+            if settings.SCORE_MODE == stage4_ensemble.SCORE_MODE_META:
+                models.meta_classifier = stage4_ensemble.load_meta_classifier(MODELS_DIR / settings.META_CLASSIFIER_FILE)
+            logger.info("✅ 모델 로드 완료 (점수 방식: %s)", settings.SCORE_MODE)
         except (NotImplementedError, FileNotFoundError, OSError, ValueError) as e:
             # 모델이 없거나 형식이 달라도 서버는 켜짐. 대신 분석 요청에는 503
             logger.warning("⚠️ 모델 로드 실패: %s", e)
