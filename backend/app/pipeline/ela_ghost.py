@@ -7,6 +7,8 @@
 # 5. stage2_forensics 를 import 하지 않음 → 순환 import 없음 (stage2 가 이 파일을 부르기만 함)
 # 6. 실측 (Windows): 12MP 약 1.3초·추가 약 100MB / 60MP 10.4초(방향 1)~12.7초(방향 6)·추가 약 0.40GB
 #    → 화면 표시 전용인데 Stage 2 시간을 2배 넘게 늘려서 24MP 초과는 건너뜀 (GHOST_MAX_PIXELS)
+# 7. DQ(이중 압축 흔적) 점수와 합치는 combine_dq·combined_alpha·GHOST_DQ_* 기준도 여기 둠 (이슈 #54, DQ 계산은 ela_dq.py)
+#    → 결합 여부는 stage2 _ghost_alpha_with_dq 가 정함
 from __future__ import annotations
 
 import io
@@ -68,6 +70,23 @@ GHOST_MIN_REGION = 8
 GHOST_ALPHA_MIN = 0.35
 GHOST_ALPHA_MAX = 0.6
 GHOST_COLOR = (255, 32, 32)
+
+# DQ(이중 압축 흔적, ela_dq.py) 결합 시 화면 표시 기준 (이슈 #54)
+# 1. 결합 점수 = (ghost z + DQ z) / 2 (combine_dq) → z ≥ 4 인 블록 중 8방향 덩어리 8블록 이상만 칠함
+#    → 저장소 밖 측정(평균 결합): z≥4·8블록 = 편집 칠함 25%·정밀도 76%·편집 없는 사진 0.32%
+#      / z≥3·16블록 = 30.5%·72%·0.41% → 덜 칠하되 칠한 곳이 맞는 쪽을 고름 (표시 전용·단정하지 않는 화면이라)
+#    → DQ 근거 부족 칸 보류(ela_dq.DQ_MIN_NONZERO)를 넣은 뒤 같은 측정: 23.4%·79.2%·0.23%
+#      (편집 없는 사진 69장 중 칠해진 사진 4장, 예전 ghost 만 쓰던 규칙은 11장)
+# 2. DQ 가 판단 보류한 칸(ela_dq.DQ_MIN_NONZERO)은 결합하지 않고 ghost 기준(z ≥ GHOST_Z_LOW)으로만 판단 (combined_alpha)
+#    → 덩어리(GHOST_DQ_MIN_REGION)는 보류 칸·결합 칸을 합쳐서 셈
+#    → 저장소 밖 측정 (보류 칸 처리 3가지, 같은 사진): 보류 칸을 평균에 0 으로 넣기(예전) 23.4%·79.2%·0.23%·칠해진 사진 4장
+#      / 보류 칸은 ghost z 를 결합 점수로 쓰기(4 기준) 23.4%·79.1% / 거기에 보류 > 50% 면 ghost 만 = 같음
+#      / 보류 칸 ghost ≥ 3 (지금) 23.5%·80.8%·0.23%·4장, 폰 원본 8장 0% → 하나만 정밀도·칠함이 함께 올라 채택
+# 3. DQ 가 없을 때(None·크기 다름·실패)는 위의 GHOST_Z_LOW·GHOST_MIN_REGION 그대로
+# 4. 불투명도는 칸마다 자기 기준 → GHOST_Z_HIGH 일 때 GHOST_ALPHA_MIN → GHOST_ALPHA_MAX (직선)
+#    → 결합 칸은 GHOST_DQ_Z_LOW(4) 부터, 보류 칸은 GHOST_Z_LOW(3) 부터
+GHOST_DQ_Z_LOW = 4.0
+GHOST_DQ_MIN_REGION = 8
 
 # 섞기 조각 크기
 # 1. 512행씩 나눠 원본과 색을 섞음 → uint16 임시 배열이 조각 크기로 묶여 큰 사진도 메모리가 적게 듦
@@ -157,17 +176,66 @@ def _ghost_score(diffs: np.ndarray) -> np.ndarray:
     return out
 
 
+# ghost 점수와 DQ 점수 결합 → (bh, bw) float32 = 두 z 의 평균 (이슈 #54)
+# 1. 둘 다 저장 방향 16×16 격자 (h//16, w//16) 라 같은 칸끼리 평균 → 한쪽만 튀는 블록은 절반으로 줄어 덜 칠해짐
+# 2. 크기가 다르면 ValueError (부르는 쪽 stage2 는 크기가 같을 때만 부름)
+# 3. NaN·Inf 는 0 / GHOST_Z_MAX 로 바꾼 뒤 평균 → 결과도 0~GHOST_Z_MAX
+def combine_dq(ghost_z: np.ndarray, dq_z: np.ndarray) -> np.ndarray:
+    if ghost_z.shape != dq_z.shape:
+        raise ValueError(f"ghost 점수 {ghost_z.shape} 와 DQ 점수 {dq_z.shape} 크기가 다름")
+    g = np.nan_to_num(ghost_z.astype(np.float32), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
+    d = np.nan_to_num(dq_z.astype(np.float32), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
+    return np.clip((g + d) * 0.5, 0.0, GHOST_Z_MAX).astype(np.float32)
+
+
 # 의심 점수 지도 → 픽셀 불투명도 (H, W) uint8 (0~255)
-# 1. 칠할 블록 = z ≥ GHOST_Z_LOW 이고 8방향 연결 덩어리 크기 ≥ GHOST_MIN_REGION (_paint_mask)
-# 2. 칠할 블록 불투명도 = GHOST_ALPHA_MIN ~ GHOST_ALPHA_MAX (z 가 GHOST_Z_LOW → GHOST_Z_HIGH 일 때 직선), 나머지 0(투명)
+# 1. 칠할 블록 = z ≥ z_low 이고 8방향 연결 덩어리 크기 ≥ min_region (_paint_mask)
+#    → 기본값(GHOST_Z_LOW·GHOST_MIN_REGION) = ghost 만 쓸 때 규칙. DQ 결합 때는 GHOST_DQ_* 를 넘김
+# 2. 칠할 블록 불투명도 = GHOST_ALPHA_MIN ~ GHOST_ALPHA_MAX (z 가 z_low → GHOST_Z_HIGH 일 때 직선), 나머지 0(투명)
 # 3. 블록 한 칸을 16×16 픽셀로 그대로 키움(nearest) → 블록 경계가 보여 "어느 블록" 인지 알 수 있음
 # 4. 16 배수 밖 오른쪽·아래 가장자리는 0 → 크기는 항상 (h, w) = 점수를 계산한 배열과 같은 방향·크기
 # 5. 덩어리는 점수 지도 방향과 상관없음 (8방향 연결은 회전·뒤집기해도 같음) → 저장 방향에서 계산해 돌려도 결과가 같음
-def ghost_alpha(score: np.ndarray, h: int, w: int) -> np.ndarray:
-    z = np.nan_to_num(score.astype(np.float32), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
-    span = GHOST_Z_HIGH - GHOST_Z_LOW
-    level = GHOST_ALPHA_MIN + (GHOST_ALPHA_MAX - GHOST_ALPHA_MIN) * np.clip((z - GHOST_Z_LOW) / span, 0.0, 1.0)
-    blocks = np.where(_paint_mask(z), np.rint(level * 255.0), 0).astype(np.uint8)
+def ghost_alpha(
+    score: np.ndarray,
+    h: int,
+    w: int,
+    z_low: float = GHOST_Z_LOW,
+    min_region: int = GHOST_MIN_REGION,
+) -> np.ndarray:
+    z = _clean_z(score)
+    return _blocks_to_alpha(z, z_low, _paint_mask(z, z_low, min_region), h, w)
+
+
+# DQ 결합 불투명도 (H, W) uint8 (0~255) — 칸마다 기준이 다름 (이슈 #54)
+# 1. 판단 보류 칸(hold True)은 ghost z 그대로, 기준 GHOST_Z_LOW / 나머지 칸은 combine_dq 평균, 기준 GHOST_DQ_Z_LOW
+#    → 보류 칸을 평균에 0 으로 넣으면 ghost z 가 절반이 돼 그 칸이 거의 안 칠해졌음 (설명은 GHOST_DQ_* 묶음 주석)
+# 2. 기준을 넘은 칸을 종류 상관없이 8방향 덩어리로 묶어 GHOST_DQ_MIN_REGION 이상만 칠함
+# 3. 불투명도·키우기·가장자리 처리는 ghost_alpha 와 같음 (_blocks_to_alpha)
+# 4. 세 지도 크기가 다르면 ValueError (부르는 쪽 stage2 는 크기가 같을 때만 부름)
+def combined_alpha(ghost_z: np.ndarray, dq_z: np.ndarray, hold: np.ndarray, h: int, w: int) -> np.ndarray:
+    if hold.shape != ghost_z.shape:
+        raise ValueError(f"보류 표시 크기 {hold.shape} 가 ghost 지도 {ghost_z.shape} 와 다름")
+    hold = hold.astype(bool)
+    z = np.where(hold, _clean_z(ghost_z), combine_dq(ghost_z, dq_z)).astype(np.float32)
+    z_low = np.where(hold, np.float32(GHOST_Z_LOW), np.float32(GHOST_DQ_Z_LOW)).astype(np.float32)
+    return _blocks_to_alpha(z, z_low, _region_mask(z >= z_low, GHOST_DQ_MIN_REGION), h, w)
+
+
+# 점수 지도 NaN·Inf 정리 → float32 (NaN·-Inf = 0, +Inf = GHOST_Z_MAX)
+def _clean_z(score: np.ndarray) -> np.ndarray:
+    return np.nan_to_num(score.astype(np.float32), nan=0.0, posinf=GHOST_Z_MAX, neginf=0.0)
+
+
+# 칠할 블록 표시 + 점수 → 픽셀 불투명도 (H, W) uint8
+# 1. 불투명도 = GHOST_ALPHA_MIN + (MAX − MIN) × (z − z_low) / (GHOST_Z_HIGH − z_low), 0~1 로 자름
+#    → z_low 는 숫자 하나 또는 칸마다 다른 배열 (combined_alpha)
+# 2. 칠하지 않는 블록은 0. 블록 → 16×16 픽셀(nearest), 16 배수 밖 가장자리는 0
+# 3. 계산은 float32 (z_low 도 float32 로 바꿈) → 숫자 기준일 때 예전 ghost_alpha 와 픽셀까지 같음
+def _blocks_to_alpha(z: np.ndarray, z_low: float | np.ndarray, paint: np.ndarray, h: int, w: int) -> np.ndarray:
+    z_low = np.asarray(z_low, dtype=np.float32)
+    span = np.maximum(np.float32(GHOST_Z_HIGH) - z_low, np.float32(1e-6))
+    level = GHOST_ALPHA_MIN + (GHOST_ALPHA_MAX - GHOST_ALPHA_MIN) * np.clip((z - z_low) / span, 0.0, 1.0)
+    blocks = np.where(paint, np.rint(level * 255.0), 0).astype(np.uint8)
 
     alpha = np.zeros((h, w), dtype=np.uint8)
     bh, bw = blocks.shape
@@ -179,16 +247,23 @@ def ghost_alpha(score: np.ndarray, h: int, w: int) -> np.ndarray:
 
 
 # 칠할 블록 표시 (bh, bw) bool
-# 1. z ≥ GHOST_Z_LOW 인 블록을 cv2.connectedComponentsWithStats(8방향 연결)로 덩어리로 묶음
-# 2. 덩어리 블록 수(CC_STAT_AREA) ≥ GHOST_MIN_REGION 인 덩어리만 True → 혼자 튀는 블록·작은 점은 안 칠함
+# 1. z ≥ z_low 인 블록을 cv2.connectedComponentsWithStats(8방향 연결)로 덩어리로 묶음
+# 2. 덩어리 블록 수(CC_STAT_AREA) ≥ min_region 인 덩어리만 True → 혼자 튀는 블록·작은 점은 안 칠함
+#    → 기본값은 ghost 만 쓸 때 기준(GHOST_Z_LOW·GHOST_MIN_REGION), DQ 결합 때는 GHOST_DQ_* 를 넘김
 # 3. 빈 지도·1줄 지도도 예외 없이 처리 (cv2 는 2차원 uint8 만 받아서 크기 0 이면 바로 전부 False)
-def _paint_mask(z: np.ndarray) -> np.ndarray:
-    hot = (z >= GHOST_Z_LOW).astype(np.uint8)
+def _paint_mask(z: np.ndarray, z_low: float = GHOST_Z_LOW, min_region: int = GHOST_MIN_REGION) -> np.ndarray:
+    return _region_mask(z >= z_low, min_region)
+
+
+# 기준을 넘은 칸 (bh, bw) bool → 8방향 덩어리 크기 ≥ min_region 인 칸만 True
+# 1. _paint_mask(숫자 기준)·combined_alpha(칸마다 기준) 가 같이 씀
+def _region_mask(over: np.ndarray, min_region: int) -> np.ndarray:
+    hot = over.astype(np.uint8)
     if hot.size == 0 or not hot.any():
         return hot.astype(bool)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(hot, connectivity=8)
-    keep = stats[:, cv2.CC_STAT_AREA] >= GHOST_MIN_REGION
-    keep[0] = False  # 0번 라벨 = 배경 (z < GHOST_Z_LOW)
+    keep = stats[:, cv2.CC_STAT_AREA] >= min_region
+    keep[0] = False  # 0번 라벨 = 배경 (z < z_low)
     return keep[labels]
 
 
