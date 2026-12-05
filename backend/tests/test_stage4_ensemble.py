@@ -158,3 +158,32 @@ def test_unreadable_file_raises_value_error(tmp_path):
     path.write_bytes(bytes([0x80, 0x04]) + b"broken pickle")
     with pytest.raises(ValueError, match="읽지 못했습니다"):
         s4.load_meta_classifier(path)
+
+
+# ── dl 방식 (classifier=None): 딥러닝 점수 + 메타데이터 가감점 ──────────────
+
+@pytest.mark.parametrize("p,delta,score,applied", [
+    (0.9, 0, 90, 0),
+    (0.9, -15, 75, -15),   # AI 표시 → 감점
+    (0.98, 5, 100, 2),     # 100 에서 잘림 → 실제로 더한 값은 2
+    (0.05, -15, 0, -5),    # 0 에서 잘림
+    (0.424, 5, 47, 5),
+])
+def test_dl_mode_score(p, delta, score, applied):
+    r = s4.compute_score({**FEATURES, "dl_human_prob": p}, None, meta_delta=delta)
+    assert r.authenticity_score == score
+    assert r.dl_score == s4.prob_to_score(p)
+    assert r.meta_applied == applied
+    assert r.dl_score + r.meta_applied == r.authenticity_score
+    assert r.grade == s4.score_to_grade(score)
+
+
+def test_dl_mode_rejects_non_finite():
+    with pytest.raises(ValueError):
+        s4.compute_score({**FEATURES, "ela_mean": math.nan}, None)
+
+
+def test_meta_mode_ignores_meta_delta(tmp_path):
+    clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
+    r = s4.compute_score(FEATURES, clf, meta_delta=-15)
+    assert r.authenticity_score == 90 and r.dl_score is None

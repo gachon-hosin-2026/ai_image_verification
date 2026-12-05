@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB: int = 20
     URL_FETCH_TIMEOUT_SEC: float = 10.0
 
+    # 실제 모드 점수 방식 (pipeline/stage4_ensemble.py)
+    # 1. dl (기본): 딥러닝 실사 확률 × 100 + 메타데이터 가감점. 메타 분류기 파일 필요 없음
+    # 2. meta: 메타 분류기(META_CLASSIFIER_FILE)로 점수. 파일이 없으면 분석이 503
+    SCORE_MODE: Literal["dl", "meta"] = "dl"
+
     ONNX_MODEL_FILE: str = "detector.onnx"
     META_CLASSIFIER_FILE: str = "meta_xgb.joblib"
 
