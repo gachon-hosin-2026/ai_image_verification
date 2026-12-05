@@ -1,9 +1,11 @@
 // 진위 점수 카드 (원형 게이지 + 숫자 카운트업 + 등급)
 // 1. 점수만큼 원이 채워지고 숫자가 0 → 점수로 올라감
 // 2. 색은 등급 색 (초록=실사, 빨강=AI)
-// 3. 조작 범위(전체 AI / 부분 편집 / 실사)를 아래 알약으로 표시
+// 3. 조작 범위를 등급 알약 옆의 테두리 알약으로 표시 ("조작 범위 · 뚜렷한 흔적 없음 / 부분 편집 의심 / AI 전면 생성 의심")
+//    → 색 채운 등급 알약과 모양·글자가 달라서 두 판정이 같은 말을 반복하거나 서로 어긋나 보이지 않음
 // 4. 아래쪽 설명에 파일 이름·URL 과 사진 출처(고른 경우)를 같이 표시
-// 5. Mock 모드면 "임시 점수 (AI 모델 연결 전)" 알약을 붙이고, 점수 링은 회색, 등급·조작 범위 배지는 회색 + "(임시)" 로 흐리게 표시
+// 5. mock 은 Home 이 넘겨줌(기록을 열면 그 기록을 만든 때의 모드) → 없으면 지금 서버 모드
+// 6. Mock 모드면 "임시 점수 (AI 모델 연결 전)" 알약을 붙이고, 점수 링은 회색, 등급·조작 범위 배지는 회색 + "(임시)" 로 흐리게 표시
 //    → 실사 사진에 가짜 "AI 생성 의심" 이 진짜 판정처럼 보이지 않게 (실제 모드는 등급 색 그대로)
 "use client";
 
@@ -20,7 +22,17 @@ import { ActionButton, Card, CardFooter, Pill, Stage } from "../ui";
 const R = 92;
 const C = 2 * Math.PI * R;
 
-export function ScoreCard({ result, source, sourceType }: { result: AnalysisResult; source: string; sourceType?: SourceType }) {
+export function ScoreCard({
+  result,
+  source,
+  sourceType,
+  mock: mockProp,
+}: {
+  result: AnalysisResult;
+  source: string;
+  sourceType?: SourceType;
+  mock?: boolean;
+}) {
   const origin = findSource(sourceType);
   const grade = GRADE_INFO[result.grade];
   const scope = SCOPE_INFO[result.manipulation_scope];
@@ -28,7 +40,8 @@ export function ScoreCard({ result, source, sourceType }: { result: AnalysisResu
   const shown = useTransform(value, (v) => Math.round(v));
   const dash = useTransform(value, (v) => C - (C * v) / 100);
   const [copied, setCopied] = useState(false);
-  const mock = isMock(useHealth().health);
+  const health = useHealth().health;
+  const mock = mockProp ?? isMock(health);
   const badgeColor = mock ? "var(--color-faint)" : grade.color; // Mock 이면 점수 링·등급 배지를 회색으로 흐리게
 
   useEffect(() => {
@@ -73,10 +86,11 @@ export function ScoreCard({ result, source, sourceType }: { result: AnalysisResu
               {grade.label} · {grade.short}
               {mock && " (임시)"}
             </Pill>
-            <Pill color={mock ? "var(--color-faint)" : undefined}>
-              {scope.label}
+            <span className="inline-flex h-8 items-center gap-2 rounded-full border border-line px-3.5 text-[13px] text-muted">
+              <span className="size-2 rounded-full" style={{ background: mock ? "var(--color-faint)" : scope.color }} />
+              조작 범위 · <span className={mock ? "" : "text-text"}>{scope.label}</span>
               {mock && " (임시)"}
-            </Pill>
+            </span>
             {mock && <Pill color="var(--color-muted)">임시 점수 (AI 모델 연결 전)</Pill>}
           </motion.div>
         </div>
