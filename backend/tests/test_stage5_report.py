@@ -62,6 +62,8 @@ def test_dl_breakdown_sums_to_score(p, meta_delta):
     assert 100 + sum(r.delta for r in rows) == ens.authenticity_score
     assert rows[1].delta == 0 and rows[1].detail.endswith(s5.NOTE_FFT_REFERENCE)
     assert rows[2].delta == 0 and rows[2].detail.startswith(DETAIL_ELA_LOCAL)
+    clipped = ens.meta_applied != meta_delta
+    assert ("점만 반영" in rows[3].detail) == clipped
 
 
 def test_meta_breakdown_keeps_stage_deltas():

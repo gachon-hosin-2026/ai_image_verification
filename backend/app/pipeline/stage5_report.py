@@ -48,7 +48,7 @@ def build_breakdown(
             BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=ensemble.dl_score - 100, detail=model.dl_detail),
             BreakdownItem(factor="FFT 고주파 스펙트럼", delta=0, detail=forensics.fft_detail + NOTE_FFT_REFERENCE),
             BreakdownItem(factor="ELA 압축 잔차", delta=0, detail=forensics.ela_detail + NOTE_ELA_REFERENCE),
-            BreakdownItem(factor="EXIF 메타데이터", delta=ensemble.meta_applied, detail=meta.detail),
+            BreakdownItem(factor="EXIF 메타데이터", delta=ensemble.meta_applied, detail=_meta_detail(meta, ensemble)),
         ]
     return [
         BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=model.dl_delta, detail=model.dl_detail),
@@ -56,6 +56,14 @@ def build_breakdown(
         BreakdownItem(factor="ELA 압축 잔차", delta=forensics.ela_delta, detail=forensics.ela_detail),
         BreakdownItem(factor="EXIF 메타데이터", delta=meta.score_delta, detail=meta.detail),
     ]
+
+
+# EXIF 줄 문구: 점수가 0·100 에서 잘려 가감점이 덜 반영됐으면 그 사실을 붙임
+# → "카메라 촬영 정보 확인 +0" 처럼 근거와 점수가 어긋나 보이지 않게
+def _meta_detail(meta: MetadataResult, ensemble: EnsembleResult) -> str:
+    if ensemble.meta_applied == meta.score_delta:
+        return meta.detail
+    return f"{meta.detail} (원래 {meta.score_delta:+d}점, 점수 범위 0~100 이라 {ensemble.meta_applied:+d}점만 반영)"
 
 
 # 조작 범위 판정 (기준은 위 SCOPE_* 설명)
