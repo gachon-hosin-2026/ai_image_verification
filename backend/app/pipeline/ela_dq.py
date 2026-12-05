@@ -51,6 +51,15 @@ DQ_MAD_SCALE = 1.4826
 DQ_MAD_MIN = 1e-3
 DQ_Z_MAX = 10.0
 
+# 근거 부족 칸 판단 보류 (이슈 #54 D-B)
+# 1. 16×16 칸마다 쓴 주파수에서 0 아닌 k(범위 안) 개수를 셈 → DQ_MIN_NONZERO(4) 미만이면 그 칸은 판단 보류
+#    → 보류 칸은 중앙값·MAD 계산에서 빼고 z = 0
+# 2. 이유: 배경이 흐린 사진은 칸 대부분이 계수 0 개라 S = 0 이 중앙값·MAD 를 차지함
+#    → 질감이 있는 칸이 전부 "유독 작은 S" 로 z 가 크게 나왔음 (저장소 밖 측정: 편집 없는 Lightroom 사진 5.89% 칠함 → 0%)
+# 3. 저장소 밖 측정 (결합 z≥4·8 기준): 칠해진 깨끗한 사진 5/69 → 4/69, 편집 칠함 25.3% → 23.4%,
+#    p96·web75 그대로, 폰 사진 0% 그대로 (c = 8·16 은 web75·폰 사진 조건을 못 지켜서 안 씀)
+DQ_MIN_NONZERO = 4
+
 # 크기 설정
 # 1. 짧은 변 < 64 → None (ela_ghost 의 GHOST_MIN_SIDE 와 같은 기준, 16×16 블록이 4줄도 안 됨)
 DQ_MIN_SIDE = 64
@@ -87,17 +96,19 @@ _FREQ_COLS = np.array([j for _, j in DQ_ZIGZAG])
 # 1. 입력: 원본 파일 바이트. 출력: (h//16, w//16) float32, 0~DQ_Z_MAX → 클수록 "다른 블록과 압축 흔적이 다름"
 # 2. None: JPEG 아님 / 밝기 표가 없음 / CMYK 등 YCbCr·흑백이 아닌 JPEG / 짧은 변 < 64 / 흔적을 찾지 못함
 # 3. 어떤 예외도 밖으로 던지지 않음 → 경고 로그 + None (부르는 쪽은 ghost 만으로 그림)
+# 4. 0 아닌 계수가 적은 칸(DQ_MIN_NONZERO 미만)은 판단 보류 → z = 0, 중앙값·MAD 에도 안 들어감
 def dq_z(raw_bytes: bytes) -> np.ndarray | None:
     try:
         decoded = _decode_y(raw_bytes)
         if decoded is None:
             return None
         y, q2 = decoded
-        s8 = _block_scores(y, q2)
+        scored = _block_scores(y, q2)
         del y
-        if s8 is None:
+        if scored is None:
             return None
-        return _robust_z(_to_grid16(s8))
+        s8, nonzero8 = scored
+        return _robust_z(_to_grid16(s8), _hold_mask(_to_grid16(nonzero8)))
     except Exception:
         logger.warning("DQ 지도 계산 실패 (ghost 만 사용)", exc_info=True)
         return None
@@ -129,11 +140,12 @@ def _decode_y(raw_bytes: bytes) -> tuple[np.ndarray, np.ndarray] | None:
     return y, q2
 
 
-# 밝기 Y → 8×8 블록 점수 S8 (H//8, W//8) float32 또는 None(흔적을 찾지 못함)
+# 밝기 Y → (8×8 블록 점수 S8 float32, 0 아닌 k 개수 int16) 각 (H//8, W//8), 또는 None(흔적을 찾지 못함)
 # 1. 블록 줄을 _DQ_ROW_CHUNK 씩 나눠 DCT → 15 개 주파수만 k = round(계수 / q2) 로 int16 저장 + 히스토그램 누적
-# 2. 주파수마다 q1 추정(_best_q1) → 이득이 작거나 표본이 적으면 안 씀
+# 2. 주파수마다 q1 추정(_score_lut) → 이득이 작거나 표본이 적으면 안 씀
 # 3. 쓴 주파수가 DQ_MIN_FREQ 미만이면 None. 아니면 표 조회로 블록 점수 합
-def _block_scores(y: np.ndarray, q2: np.ndarray) -> np.ndarray | None:
+# 4. 같은 반복에서 쓴 주파수의 0 아닌 k(범위 안) 개수도 셈 → 근거 부족 칸 판단 보류(_hold_mask)에 씀 (블록당 최대 15)
+def _block_scores(y: np.ndarray, q2: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     bh, bw = y.shape[0] // 8, y.shape[1] // 8
     q_freq = q2[_FREQ_ROWS, _FREQ_COLS].astype(np.float32)            # (15,)
     if not np.all(q_freq >= 1):
@@ -153,15 +165,17 @@ def _block_scores(y: np.ndarray, q2: np.ndarray) -> np.ndarray | None:
     hist[:, -1] = 0           # 범위 밖 (+81)
 
     s8 = np.zeros((bh, bw), dtype=np.float32)
+    nonzero8 = np.zeros((bh, bw), dtype=np.int16)
     used = 0
     for f in range(DQ_N_FREQ):
         lut = _score_lut(hist[f], float(q_freq[f]))
         if lut is None:
             continue
         s8 += lut[ks[f].astype(np.intp) + _K_OUT]
+        nonzero8 += (ks[f] != 0) & (np.abs(ks[f]) <= DQ_K_MAX)
         used += 1
     del ks
-    return s8 if used >= DQ_MIN_FREQ else None
+    return (s8, nonzero8) if used >= DQ_MIN_FREQ else None
 
 
 # 블록 줄 r0..r1 의 15 개 주파수 k → (15, r1−r0, bw) int16
@@ -221,25 +235,35 @@ def _n_table(q1: int, q2: float) -> np.ndarray:
     return counts / (q2 / q1)
 
 
-# 8×8 블록 점수 → 16×16 격자 (bh//2, bw//2) — 2×2 합
+# 8×8 블록 값 → 16×16 격자 (bh//2, bw//2) float64 — 2×2 합 (블록 점수 S8·0 아닌 k 개수 둘 다 씀)
 # 1. 홀수 줄·열 끝은 버림 → (H//16, W//16) = ela_ghost 점수와 같은 크기
-def _to_grid16(s8: np.ndarray) -> np.ndarray:
-    gh, gw = s8.shape[0] // 2, s8.shape[1] // 2
-    return s8[:gh * 2, :gw * 2].reshape(gh, 2, gw, 2).sum(axis=(1, 3), dtype=np.float64)
+def _to_grid16(v8: np.ndarray) -> np.ndarray:
+    gh, gw = v8.shape[0] // 2, v8.shape[1] // 2
+    return v8[:gh * 2, :gw * 2].reshape(gh, 2, gw, 2).sum(axis=(1, 3), dtype=np.float64)
+
+
+# 근거 부족 칸 표시 (gh, gw) bool → True = 판단 보류
+# 1. 칸의 0 아닌 k 개수 < DQ_MIN_NONZERO (설명은 DQ_MIN_NONZERO 묶음 주석)
+def _hold_mask(nonzero16: np.ndarray) -> np.ndarray:
+    return nonzero16 < DQ_MIN_NONZERO
 
 
 # 격자 점수 → robust z (gh, gw) float32, 0~DQ_Z_MAX
 # 1. z = (중앙값 − S) / (1.4826·MAD) → 점수가 유독 작은(무늬와 안 맞는) 블록이 양수
-# 2. 빈 격자·MAD < DQ_MAD_MIN → 전부 0. NaN·Inf 는 0 / DQ_Z_MAX
-def _robust_z(s16: np.ndarray) -> np.ndarray:
+# 2. hold(판단 보류) 칸은 중앙값·MAD 계산에서 빼고 z = 0 → hold 를 안 주면 모든 칸으로 계산
+# 3. 빈 격자·남은 칸 없음·MAD < DQ_MAD_MIN → 전부 0. NaN·Inf 는 0 / DQ_Z_MAX
+def _robust_z(s16: np.ndarray, hold: np.ndarray | None = None) -> np.ndarray:
     out = np.zeros(s16.shape, dtype=np.float32)
-    if s16.size == 0:
+    values = s16 if hold is None else s16[~hold]
+    if values.size == 0:
         return out
-    med = float(np.median(s16))
-    mad = float(np.median(np.abs(s16 - med)))
+    med = float(np.median(values))
+    mad = float(np.median(np.abs(values - med)))
     if not np.isfinite(mad) or mad < DQ_MAD_MIN:
         return out
     z = (med - s16) / (DQ_MAD_SCALE * mad)
     z = np.nan_to_num(z, nan=0.0, posinf=DQ_Z_MAX, neginf=0.0)
     out[:] = np.clip(z, 0.0, DQ_Z_MAX)
+    if hold is not None:
+        out[hold] = 0.0
     return out

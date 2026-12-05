@@ -383,3 +383,51 @@ def test_stage2_combined_follows_orientation(tmp_path, monkeypatch, orientation)
     shown = _read_rgb(r.ghost_image_path)
     assert shown.shape == pre.original_rgb.shape
     assert _redness(shown, shown_mask) > _redness(shown, ~shown_mask) + 20
+
+
+# ── 근거 부족 칸 판단 보류 (DQ_MIN_NONZERO) ─────────────────
+
+# 17. 문턱 바로 아래(3)는 보류, 같거나 위(4·5)는 보류 안 함
+def test_hold_mask_threshold():
+    c = ela_dq.DQ_MIN_NONZERO
+    hold = ela_dq._hold_mask(np.array([[c - 1, c, c + 1, 0]], np.float64))
+    assert hold.tolist() == [[True, False, False, True]]
+
+
+# 18. 보류 칸은 z = 0 이고 중앙값·MAD 에서도 빠짐
+#     → 점수가 0 인 칸(계수 없음)이 대부분인 지도에서, 보류하지 않으면 질감 칸이 전부 튀지만 보류하면 안 튐
+def test_robust_z_excludes_held_cells():
+    rng = np.random.default_rng(0)
+    s16 = rng.normal(0.0, 1.0, (20, 20))                  # 계수가 거의 없는 칸: S 가 0 근처에 작게 흩어짐
+    s16[:6] = rng.normal(-20.0, 5.0, (6, 20))            # 질감 칸 120 개 (S 음수, 고르게 흩어짐)
+    texture = np.zeros((20, 20), bool)
+    texture[:6] = True
+    nonzero = np.where(texture, 30, 1).astype(np.float64)  # 나머지 280 칸은 0 아닌 계수 1 개
+    plain = ela_dq._robust_z(s16)
+    held = ela_dq._robust_z(s16, ela_dq._hold_mask(nonzero))
+    assert plain[:6].mean() > 3                           # 보류 없음: 계수 없는 칸이 중앙값을 차지 → 질감 칸이 튐
+    assert held[:6].mean() < 1                            # 보류: 질감 칸끼리 비교 → 거의 안 튐
+    assert (held[6:] == 0).all()
+    # 문턱 바로 위 칸(개수 = DQ_MIN_NONZERO)은 계산에 들어감 → 바로 아래(−1)와 결과가 다름
+    at = np.where(texture, 30, ela_dq.DQ_MIN_NONZERO).astype(np.float64)
+    below = np.where(texture, 30, ela_dq.DQ_MIN_NONZERO - 1).astype(np.float64)
+    assert not np.array_equal(ela_dq._robust_z(s16, ela_dq._hold_mask(at)), ela_dq._robust_z(s16, ela_dq._hold_mask(below)))
+    np.testing.assert_array_equal(ela_dq._robust_z(s16, ela_dq._hold_mask(at)), plain)
+
+
+# 19. 전부 보류면 z 는 전부 0 (예외 없음), hold 를 안 주면 예전 계산 그대로
+def test_robust_z_all_held_and_default():
+    s16 = np.arange(16, dtype=np.float64).reshape(4, 4)
+    assert (ela_dq._robust_z(s16, np.ones((4, 4), bool)) == 0).all()
+    np.testing.assert_array_equal(ela_dq._robust_z(s16, None), ela_dq._robust_z(s16))
+
+
+# 20. 실제 사진: 배경이 단색(계수 없음)인 넓은 영역 + q75→q92 질감 + 새 조각 → 단색 칸은 z = 0, 조각은 여전히 높음
+def test_flat_background_not_scored():
+    host = _decode(_jpeg(_texture(384, 384, 40), 75))
+    host[:, 192:] = 128                                   # 오른쪽 절반 단색 → 계수 0 개 (판단 보류)
+    host[64:192, 32:160] = _texture(384, 384, 41)[64:192, 32:160]
+    z = dq_z(_jpeg(host, 92))
+    assert z is not None
+    assert (z[:, 12:] == 0).all()
+    assert z[4:12, 2:10].mean() > z[:, :12][~np.pad(np.ones((8, 8), bool), ((4, 12), (2, 2)))].mean() + 3
