@@ -4,6 +4,8 @@
 # 2. 비교 기준: 딥러닝 확률(dl_human_prob) 하나만 쓴 점수 → 메타 분류기가 이것보다 나아야 쓸 의미가 있음
 # 3. 저장: artifacts/<name>/meta_xgb.joblib = {"model", "features", "info"} → backend/models/ 에 복사
 #    backend stage4_ensemble.load_meta_classifier 가 features 순서를 FEATURE_ORDER 와 비교함
+#    xgb 는 model 칸에 XGBoost 자체 형식 바이트 + "model_format": "xgboost-ubj"
+#    → XGBoost 객체를 pickle 로 넣으면 다른 OS(Linux 학습 → Windows 서버)에서 못 읽음
 # 4. 결과를 experiments/results.csv 에 기록 (backbone 칸 = "meta_<모델>", exp 칸 = --name)
 #
 # 사용 예 (ml/ 폴더):
@@ -33,7 +35,7 @@ sys.path.insert(0, str(ML_DIR.parent / "backend"))
 from common import LABEL_REAL, SPLIT_META, SPLIT_TEST, SPLIT_UNSEEN, rel, resolve, set_seed  # noqa: E402
 
 try:
-    from app.pipeline.stage4_ensemble import FEATURE_ORDER  # noqa: E402
+    from app.pipeline.stage4_ensemble import FEATURE_ORDER, XGB_UBJ  # noqa: E402
 except ImportError as e:
     sys.exit(f"backend 코드를 불러오지 못함: {e}\n→ pip install -r ../backend/requirements.txt")
 
@@ -138,7 +140,10 @@ def main() -> None:
         "n_train": len(train), "seed": args.seed, "created": datetime.now().isoformat(timespec="seconds"),
         "importance": imp,
     }
-    joblib.dump({"model": model, "features": list(FEATURE_ORDER), "info": info}, out_dir / "meta_xgb.joblib")
+    bundle = {"model": model, "features": list(FEATURE_ORDER), "info": info}
+    if args.model == "xgb":
+        bundle.update(model=bytes(model.get_booster().save_raw("ubj")), model_format=XGB_UBJ)
+    joblib.dump(bundle, out_dir / "meta_xgb.joblib")
     (out_dir / "meta_report.json").write_text(json.dumps({"info": info, "eval": report}, ensure_ascii=False, indent=2),
                                               encoding="utf-8")
     print(f"저장: {out_dir / 'meta_xgb.joblib'} → backend/models/ 에 복사")
