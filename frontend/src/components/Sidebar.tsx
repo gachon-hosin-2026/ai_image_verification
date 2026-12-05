@@ -3,6 +3,7 @@
 // 2. 메뉴를 누르면 Home 의 view 값이 바뀜 → 가운데 패널 내용이 바뀜
 // 3. 서버 연결 상태와 Mock/Production 모드는 lib/useHealth.ts 에서 받아 표시 (Home 과 같은 값을 공유)
 // 4. 왼쪽 열 전체가 화면 높이 안에서 고정(sticky) → 메뉴 패널이 남은 높이를 차지하고 넘치면 패널 안에서 스크롤, 아래쪽 접근 키·서버 상태가 잘리지 않음
+// 5. 모드 배지: Mock 이면 노란 "MOCK", 실제 모드면 초록 "실제 모드" → 시연 때 지금 점수가 진짜인지 바로 보임
 "use client";
 
 import { Clock3, ScanSearch, BookOpen } from "lucide-react";
@@ -85,6 +86,9 @@ export function Sidebar({
             <span className="font-medium">{offline ? "서버 연결 안 됨" : health ? "서버 연결됨" : "확인 중…"}</span>
             {health?.mode === "mock" && !offline && (
               <span className="ml-auto rounded-full bg-caution/15 px-1.5 font-mono text-[10px] text-caution">MOCK</span>
+            )}
+            {health?.mode === "production" && !offline && (
+              <span className="ml-auto rounded-full bg-safe/15 px-1.5 text-[10px] text-safe">실제 모드</span>
             )}
           </div>
           <p className="mt-1.5 truncate font-mono text-[10px] text-faint" title={API_BASE || "같은 주소 (프록시)"}>
