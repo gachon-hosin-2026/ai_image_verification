@@ -105,9 +105,14 @@ def _analyze_sync(
 # 스레드풀 실행 + 파이프라인 오류를 AppError 로 바꿈
 # 1. 모델 없음 → 503 MODEL_NOT_READY / Stage 미구현 → 501 NOT_IMPLEMENTED (문구는 예전 그대로)
 # 2. SecurityError·AppError 는 그대로 위로 보냄 → main.py 전역 핸들러가 {"error_code", "message"} 로 응답
-async def _run(func, *args, **kwargs):
+# 3. 동시 분석 수 제한: 자리가 날 때까지 기다렸다가 실행 (대기 줄이 꽉 차면 503 SERVER_BUSY, core/concurrency.py)
+async def _run(request: Request, func, *args, **kwargs):
+    slots = getattr(request.app.state, "analysis_slots", None)
     try:
-        return await run_in_threadpool(func, *args, **kwargs)
+        if slots is None:
+            return await run_in_threadpool(func, *args, **kwargs)
+        async with slots.hold():
+            return await run_in_threadpool(func, *args, **kwargs)
     except PipelineUnavailableError as e:
         raise AppError(str(e), code=ErrorCode.MODEL_NOT_READY) from e
     except NotImplementedError as e:
@@ -128,7 +133,7 @@ async def analyze_image(
     settings = get_settings()
     raw = await read_upload_limited(file, settings.max_upload_bytes)
     return await _run(
-        _analyze_sync, raw, settings=settings, models=_models(request), source_type="upload", train_consent=train_consent
+        request, _analyze_sync, raw, settings=settings, models=_models(request), source_type="upload", train_consent=train_consent
     )
 
 
@@ -142,7 +147,7 @@ def _analyze_url_sync(url: str, settings: Settings, models: LoadedModels, train_
 
 @router.post("/analyze/url", response_model=AnalysisResponse, summary="URL 이미지 추출 & 분석")
 async def analyze_url(request: Request, body: AnalyzeUrlRequest):
-    return await _run(_analyze_url_sync, str(body.url), get_settings(), _models(request), body.train_consent)
+    return await _run(request, _analyze_url_sync, str(body.url), get_settings(), _models(request), body.train_consent)
 
 
 # POST /api/v1/analyze/recompress-test — SNS 재압축 스트레스 테스트
@@ -179,7 +184,7 @@ def _recompress_sync(analysis_id: str, settings: Settings, models: LoadedModels)
 
 @router.post("/analyze/recompress-test", response_model=RecompressTestResponse, summary="SNS 재압축 스트레스 테스트")
 async def recompress_test(request: Request, body: RecompressTestRequest):
-    return await _run(_recompress_sync, body.analysis_id, get_settings(), _models(request))
+    return await _run(request, _recompress_sync, body.analysis_id, get_settings(), _models(request))
 
 
 # POST /api/v1/feedback — 사용자 피드백 저장 (나중에 재학습 데이터로 사용)

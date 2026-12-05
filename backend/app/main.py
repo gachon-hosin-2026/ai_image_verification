@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.analyze import router as analyze_router
+from app.core.concurrency import AnalysisSlots
 from app.core.config import MODELS_DIR, RESULTS_DIR, Settings, get_settings
 from app.core.errors import (
     INTERNAL_ERROR_MESSAGE,
@@ -92,6 +93,8 @@ async def lifespan(app: FastAPI):
             # 모델이 없거나 형식이 달라도 서버는 켜짐. 대신 분석 요청에는 503
             logger.warning("⚠️ 모델 로드 실패: %s", e)
     app.state.models = models
+    # 동시 분석 수 제한 (core/concurrency.py)
+    app.state.analysis_slots = AnalysisSlots(settings.MAX_CONCURRENT_ANALYSES, settings.MAX_QUEUED_ANALYSES)
     yield
     # 서버 종료 시 정리
     app.state.models = None
@@ -191,7 +194,7 @@ app.add_middleware(
 #    → Starlette 가 응답 뒤 예외를 다시 던지므로 uvicorn 로그에 같은 스택이 두 번 남을 수 있음
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError):
-    return error_response(exc.code, exc.message)
+    return error_response(exc.code, exc.message, headers=exc.headers)
 
 
 @app.exception_handler(StarletteHTTPException)
