@@ -8,6 +8,8 @@
 # 3. 생성기마다 목표 장수(--per-model)를 채우는 데 가장 도움이 되는 묶음부터 고름 (드문 생성기에 가중치), 총 용량(--max-gb) 까지만
 # 4. 고른 묶음만 받아 이미지를 '원래 파일 바이트 그대로' 저장 (JPEG·PNG 압축 정보 보존)
 # 5. 중간에 끊겨도 다시 실행하면 이어서 받음 (받은 묶음은 state 파일에 기록)
+# 6. manifest 에 적혀 있는데 파일이 없는 사진(git pull 로 manifest 만 받은 경우)은 먼저 그 사진들만 다시 받음
+#    → 팀원 모두 같은 시험 사진을 갖게 됨. manifest 에 이미 있는 사진은 줄을 다시 쓰지 않음 (중복 줄 방지)
 #
 # 설정
 # - core/test: 실사 = ImageNet·DOCCI, AI = 최신 생성기 20여 종 (대부분 원본 PNG/JPEG)
@@ -28,11 +30,11 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import LABEL_AI, LABEL_REAL, MANIFEST_FIELDS, rel, resolve  # noqa: E402
+from common import LABEL_AI, LABEL_REAL, MANIFEST_FIELDS, ML_DIR, rel, resolve  # noqa: E402
 
 REPO = "datasets/ComplexDataLab/OpenFake"
 SPLIT_EXTERNAL = "X"  # 외부 시험 세트 (A/B/C/D 와 섞이지 않게)
-INDEX_COLS = ["model", "label"]
+INDEX_COLS = ["model", "label", "row_id"]
 SAVE_COLS = ["image", "model", "label", "type", "row_id"]
 
 
@@ -54,10 +56,14 @@ def key(model: str, label: str) -> str:
     return f"{label}|{model}"
 
 
-# 1단계: 묶음별 생성기 장수 목록 (이미지 칸은 읽지 않음)
-def build_index(fs, config: str, split: str, path: Path) -> list[dict]:
+# 1단계: 묶음별 생성기 장수 + row_id 목록 (이미지 칸은 읽지 않음)
+# 1. need_row_ids=True 인데 예전 목록(row_id 없음)이면 다시 만듦 → manifest 의 사진이 어느 묶음에 있는지 찾는 데 씀
+def build_index(fs, config: str, split: str, path: Path, need_row_ids: bool = False) -> list[dict]:
     if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
+        index = json.loads(path.read_text(encoding="utf-8"))
+        if not need_row_ids or all("row_ids" in g for g in index):
+            return index
+        print("목록에 row_id 가 없어 다시 만듦 (manifest 사진 복원용)")
     import pyarrow.parquet as pq
 
     files = sorted(p for p in fs.ls(f"{REPO}/{config}", detail=False) if Path(p).name.startswith(f"{split}-"))
@@ -68,7 +74,8 @@ def build_index(fs, config: str, split: str, path: Path) -> list[dict]:
             for i in range(pf.metadata.num_row_groups):
                 t = pf.read_row_group(i, columns=INDEX_COLS)
                 counts = Counter(key(m, l) for m, l in zip(t.column("model").to_pylist(), t.column("label").to_pylist()))
-                index.append({"file": p, "rg": i, "bytes": pf.metadata.row_group(i).total_byte_size, "counts": dict(counts)})
+                index.append({"file": p, "rg": i, "bytes": pf.metadata.row_group(i).total_byte_size, "counts": dict(counts),
+                              "row_ids": t.column("row_id").to_pylist()})
         print(f"  목록 {n}/{len(files)}: {Path(p).name}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(index), encoding="utf-8")
@@ -105,6 +112,23 @@ def choose(index: list[dict], need: dict[str, int], max_bytes: int, done: set[st
     return picked
 
 
+# manifest 읽기 → {path: 줄}
+# 1. 같은 path 가 여러 번 있으면(예전 버그로 생긴 중복 줄) 하나만 남기고 파일을 다시 씀
+def read_manifest(path: Path) -> dict[str, dict]:
+    if not path.exists():
+        return {}
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    listed = {r["path"]: r for r in rows}
+    if len(listed) < len(rows):
+        print(f"manifest 중복 줄 {len(rows) - len(listed)}개 정리: {rel(path)}")
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=MANIFEST_FIELDS)
+            w.writeheader()
+            w.writerows({k: r.get(k, "") for k in MANIFEST_FIELDS} for r in listed.values())
+    return listed
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="OpenFake 시험용 일부 내려받기 (원본 바이트 그대로)")
     ap.add_argument("--config", default="core", choices=["core", "reddit"])
@@ -123,7 +147,12 @@ def main() -> None:
 
     fs = HfFileSystem()
     root = resolve(args.out_root)
-    index = build_index(fs, args.config, args.split, root / f"index_{args.config}_{args.split}.json")
+    manifest = resolve(args.manifest or f"data/manifests/openfake_{args.config}.csv")
+    listed = read_manifest(manifest)
+    missing = {r["group_id"].split("/", 1)[1]: r for r in listed.values() if not (ML_DIR / r["path"]).exists()}
+
+    index = build_index(fs, args.config, args.split, root / f"index_{args.config}_{args.split}.json",
+                        need_row_ids=bool(missing))
     total = Counter()
     for g in index:
         total.update(g["counts"])
@@ -139,13 +168,38 @@ def main() -> None:
 
     state_path = root / f"state_{args.config}_{args.split}.json"
     done: set[str] = set(json.loads(state_path.read_text(encoding="utf-8"))) if state_path.exists() else set()
-    manifest = resolve(args.manifest or f"data/manifests/openfake_{args.config}.csv")
-    saved = Counter()
-    if manifest.exists():
-        with open(manifest, newline="", encoding="utf-8") as f:
-            for r in csv.DictReader(f):
-                saved[key(r["generator"], "real" if r["label"] == str(LABEL_REAL) else "fake")] += 1
 
+    def mark_done(g: dict) -> None:
+        done.add(f"{g['file']}#{g['rg']}")
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(sorted(done)), encoding="utf-8")
+
+    def read_group(g: dict) -> list[dict]:
+        with fs.open(g["file"], "rb", block_size=1 << 22) as f:
+            return pq.ParquetFile(f).read_row_group(g["rg"], columns=SAVE_COLS).to_pylist()
+
+    # 1) manifest 에 있는데 파일이 없는 사진 복원 (그 사진이 든 묶음만 받음, manifest 는 그대로)
+    if missing:
+        groups = [g for g in index if missing.keys() & set(g.get("row_ids", []))]
+        print(f"\nmanifest 에 있는데 파일이 없는 사진 {len(missing)}장 → 묶음 {len(groups)}개에서 복원")
+        restored = 0
+        for n, g in enumerate(groups, 1):
+            for row in read_group(g):
+                r = missing.pop(row["row_id"], None)
+                data = (row["image"] or {}).get("bytes")
+                if r is None or not data:
+                    continue
+                dst = ML_DIR / r["path"]
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(data)
+                restored += 1
+            mark_done(g)
+            print(f"  {n}/{len(groups)} 묶음 완료 · 복원 {restored}장")
+        if missing:
+            print(f"  ⚠️ 찾지 못한 사진 {len(missing)}장 (데이터셋이 바뀌었을 수 있음): {list(missing)[:3]}")
+
+    # 2) 목표 장수까지 새로 받기 (manifest 에 이미 있는 사진은 장수로 세고 줄은 다시 쓰지 않음)
+    saved = Counter(key(r["generator"], "real" if r["label"] == str(LABEL_REAL) else "fake") for r in listed.values())
     picked = choose(index, need, int(args.max_gb * 1e9), done)
     print(f"\n받을 묶음 {len(picked)}개, 약 {sum(g['bytes'] for g in picked) / 1e9:.1f}GB (이미 받은 묶음 {len(done)}개)")
 
@@ -156,9 +210,7 @@ def main() -> None:
         if new_file:
             w.writeheader()
         for n, g in enumerate(picked, 1):
-            with fs.open(g["file"], "rb", block_size=1 << 22) as f:
-                t = pq.ParquetFile(f).read_row_group(g["rg"], columns=SAVE_COLS).to_pylist()
-            for row in t:
+            for row in read_group(g):
                 k = key(row["model"], row["label"])
                 if k not in need or saved[k] >= need[k]:
                     continue
@@ -166,18 +218,21 @@ def main() -> None:
                 if not data:
                     continue
                 folder = root / args.config / args.split / row["label"] / safe(row["model"])
-                folder.mkdir(parents=True, exist_ok=True)
                 dst = folder / f"{safe(row['row_id'])}{guess_ext(data)}"
+                if rel(dst) in listed:
+                    continue
+                folder.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(data)  # 원본 바이트 그대로
                 saved[k] += 1
-                w.writerow({
+                r = {
                     "path": rel(dst), "label": LABEL_REAL if row["label"] == "real" else LABEL_AI,
                     "source": f"openfake-{args.config}-{row.get('type') or ''}", "generator": row["model"],
                     "group_id": f"openfake/{row['row_id']}", "split": SPLIT_EXTERNAL, "variant": "orig",
-                })
+                }
+                listed[r["path"]] = r
+                w.writerow(r)
             mf.flush()
-            done.add(f"{g['file']}#{g['rg']}")
-            state_path.write_text(json.dumps(sorted(done)), encoding="utf-8")
+            mark_done(g)
             print(f"  {n}/{len(picked)} 묶음 완료 · 저장 {sum(saved.values())}장")
 
     print("\n생성기별 저장 장수 (목표 대비)")
