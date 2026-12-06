@@ -6,6 +6,7 @@
 #      예: real/, ai/, kakao-real/, kakao-ai/, capture-real/
 #    - 카톡 파일은 이름이 바뀌므로 같은 라벨의 원본과 "그림 내용" 으로 짝을 지음 (작은 흑백 썸네일 거리, 가로세로 비율)
 # 3. 출처(source): 실사 = EXIF 기기 이름, AI = C2PA 발급자·파일 이름(gpt·gemini) → 모르면 unknown. 카톡 파일은 짝 원본의 출처, 짝이 없으면 no_original
+#    → 메타데이터가 없어 못 알아보는 파일은 --source "1796*=gemini" 처럼 파일 이름 패턴으로 직접 지정 (원본에만 적용, 여러 번 가능)
 # 4. HEIC 는 서버가 받지 않으므로 JPEG(품질 95, EXIF 유지)로 바꿔서 넣고 heic 칸에 표시
 # 5. 서버가 거부하는 파일(형식 오류 등)은 멈추지 않고 status=rejected 로 기록 → 요약의 rejected 칸 (비율 계산에서는 뺌)
 # 6. 결과
@@ -15,11 +16,12 @@
 # 7. ⚠️ 시험 전용. 결과를 보고 기준값·학습을 바꿨다면 그 뒤 수치에는 "튜닝 후" 표시
 #
 # 사용 예 (ml/ 폴더, backend 패키지 + pillow-heif):
-#   python scripts/eval_fieldtest.py --dir ../../realtest --name fieldtest_v1
+#   python scripts/eval_fieldtest.py --dir ../../realtest --name fieldtest_v1 --source "1796*=gemini"
 from __future__ import annotations
 
 import argparse
 import csv
+import fnmatch
 import io
 import sys
 import tempfile
@@ -92,8 +94,11 @@ def thumb(path: Path) -> tuple[np.ndarray, float]:
         return np.asarray(im.resize((24, 24), Image.BILINEAR), dtype=np.float32) / 255.0, ratio
 
 
-# 출처 추정 (원본만): 실사 = EXIF 기기, AI = C2PA 발급자 또는 파일 이름
-def guess_source(label: str, path: Path, meta_detail: str, exif_model: str) -> str:
+# 출처 추정 (원본만): --source 지정 → 실사 = EXIF 기기, AI = C2PA 발급자 또는 파일 이름
+def guess_source(label: str, path: Path, meta_detail: str, exif_model: str, overrides: list[tuple[str, str]]) -> str:
+    for pattern, source in overrides:
+        if fnmatch.fnmatch(path.name.lower(), pattern.lower()):
+            return source
     name = path.stem.lower()
     if label == "real":
         return exif_model or "unknown"
@@ -118,7 +123,15 @@ def main() -> None:
     ap.add_argument("--dir", required=True, help="테스트셋 폴더 (real/, ai/, kakao-real/, kakao-ai/ ...)")
     ap.add_argument("--name", required=True, help="결과 이름 (artifacts/eval/<name>/, experiments/eval/<name>.csv)")
     ap.add_argument("--onnx", default=str(MODELS_DIR / "detector.onnx"))
+    ap.add_argument("--source", action="append", default=[], metavar="패턴=출처",
+                    help='원본 파일 이름 패턴으로 출처 지정 (예: "1796*=gemini")')
     args = ap.parse_args()
+    overrides = []
+    for item in args.source:
+        pattern, sep, source = item.partition("=")
+        if not sep or not pattern or not source:
+            sys.exit(f"--source 형식은 패턴=출처: {item}")
+        overrides.append((pattern, source))
 
     root = resolve(args.dir)
     files: list[tuple[Path, str, str]] = []
@@ -139,7 +152,7 @@ def main() -> None:
         if route == "orig":
             raw, _ = server_bytes(p)
             m = analyze_metadata(raw, Image.open(io.BytesIO(raw)).info.get("exif"), "image/jpeg")
-            origin[p] = (guess_source(label, p, m.detail, exif_model(p)), f"{label}{len(origin):03d}")
+            origin[p] = (guess_source(label, p, m.detail, exif_model(p), overrides), f"{label}{len(origin):03d}")
     pair_of: dict[Path, Path | None] = {}
     for p, route, label in files:
         if route == "orig":

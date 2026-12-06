@@ -1,21 +1,19 @@
 name,route,label,source,n,rejected,ai_verdict_rate,dl_ai_rate,mean_score,median_score,auc_score,auc_dl
 fieldtest_v1,kakao,ai,all,51,0,0.529,0.51,52.6,49.0,,
-fieldtest_v1,kakao,ai,gemini,20,0,0.25,0.25,77.5,96.5,,
+fieldtest_v1,kakao,ai,gemini,30,0,0.267,0.267,73.3,91.5,,
 fieldtest_v1,kakao,ai,gpt,11,0,0.818,0.727,37.4,37.0,,
 fieldtest_v1,kakao,ai,no_original,10,0,1.0,1.0,7.3,2.5,,
-fieldtest_v1,kakao,ai,unknown,10,0,0.3,0.3,64.8,72.0,,
 fieldtest_v1,kakao,real,all,42,0,0.095,0.048,89.2,99.0,0.778,0.775
 fieldtest_v1,kakao,real,no_original,10,0,0.1,0.1,93.1,99.5,,
 fieldtest_v1,kakao,real,samsung Galaxy S26 Ultra,12,0,0.083,0.083,91.0,100.0,,
 fieldtest_v1,kakao,real,samsung Galaxy Z Fold8,10,0,0.1,0.0,92.7,99.5,,
 fieldtest_v1,kakao,real,samsung SM-G996N,10,0,0.1,0.0,79.8,87.5,,
 fieldtest_v1,orig,ai,all,51,0,0.529,0.412,47.6,48.0,,
-fieldtest_v1,orig,ai,gemini,31,0,0.548,0.484,42.4,37.0,,
+fieldtest_v1,orig,ai,gemini,41,0,0.463,0.415,50.3,64.0,,
 fieldtest_v1,orig,ai,gpt,10,0,0.8,0.4,36.7,36.5,,
-fieldtest_v1,orig,ai,unknown,10,0,0.2,0.2,74.8,84.5,,
-fieldtest_v1,orig,real,Apple iPhone 12 Pro,7,0,0.0,0.0,99.6,100.0,,
-fieldtest_v1,orig,real,Apple iPhone 15,2,0,0.0,0.0,100.0,100.0,,
-fieldtest_v1,orig,real,all,42,0,0.024,0.024,93.1,100.0,0.903,0.771
+fieldtest_v1,orig,real,Apple iPhone 12 Pro,4,3,0.0,0.0,99.2,100.0,,
+fieldtest_v1,orig,real,Apple iPhone 15,1,1,0.0,0.0,100.0,100.0,,
+fieldtest_v1,orig,real,all,38,4,0.026,0.026,92.4,100.0,0.894,0.764
 fieldtest_v1,orig,real,samsung Galaxy S26 Ultra,12,0,0.083,0.083,92.2,100.0,,
 fieldtest_v1,orig,real,samsung Galaxy Z Fold8,10,0,0.0,0.0,95.5,100.0,,
 fieldtest_v1,orig,real,samsung SM-G996N,10,0,0.0,0.0,85.1,94.5,,
