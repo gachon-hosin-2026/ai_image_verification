@@ -116,10 +116,12 @@ testset/
 
 ## 6. 수집 뒤 (팀장 · 인프라)
 
-- 목록 → `ml/data/manifests/fieldtest.csv` 로 변환 (`source=own`, 경로별 `variant=orig/kakao/capture`)
-- 평가는 **실제 서버와 같은 경로**(backend Stage 0 → Stage 3 전처리 → `detector.onnx`)로 돌림 → 학습 코드와 서버 전처리가 어긋나는 문제도 같이 확인
-- 보고 숫자: 경로별 실사 오탐 · AI 놓침, 기기별 · 생성기별 · 장면별 분류
-- 평가 스크립트는 수집이 끝나면 따로 PR
+- 평가: `ml/` 폴더에서 `python scripts/eval_fieldtest.py --dir <테스트셋 폴더> --name fieldtest_v2`
+  - 폴더는 `real/` · `ai/` · `kakao-real/` · `kakao-ai/` · `capture-real/` · `capture-ai/` (경로-라벨). 카톡·캡처 파일은 그림 내용으로 원본과 자동으로 짝지음 → 이름이 바뀌어도 됨
+  - 서버 실제 모드와 같은 Stage 0~5 → 최종 점수(EXIF·C2PA 가감점 포함)·등급·조작 범위
+  - HEIC 는 JPEG 로 바꿔서 넣음 (서버는 HEIC 를 받지 않음)
+- 결과: `ml/experiments/eval/<이름>.csv` (요약, 커밋) · `ml/artifacts/eval/<이름>/preds.csv` (파일별, 커밋 안 함)
+- 보고 숫자: 경로별 실사 오판 · AI 잡은 비율 · 기기별 · 생성기별 (1차: `ml/experiments/reports/fieldtest_v1.md`)
 
 ## 7. 체크리스트 (제출 전)
 
