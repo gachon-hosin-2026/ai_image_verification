@@ -1,6 +1,8 @@
 # 부하 테스트 실행기 — 서버를 따로 띄우고 동시 사용자 수를 바꿔 가며 k6 를 돌림
 # 1. 시험용 서버: backend 를 별도 포트로 띄움 (평소 .env 는 그대로, 아래 값만 환경 변수로 덮어씀)
-#    - USE_MOCK_PIPELINE=true + MOCK_STAGE3=true : Stage 1·2·3 진짜 계산 (Stage 4·5 는 아직 Mock)
+#    - --mode production (기본): USE_MOCK_PIPELINE=false → 실제 서비스와 같은 Stage 0~5 (점수 방식은 SCORE_MODE, 기본 dl)
+#    - --mode mock: USE_MOCK_PIPELINE=true + MOCK_STAGE3=true → Stage 1·2·3 진짜 계산, 점수만 Mock (예전 측정 방식)
+#    - 동시 분석 수 제한(MAX_CONCURRENT_ANALYSES·MAX_QUEUED_ANALYSES)은 .env 값 그대로 → 결과 CSV 에 같이 기록
 #    - CACHE_MATCH=off : 같은 사진도 매번 새로 분석 / RATE_LIMIT_PER_MIN=0 : IP 제한 끔 / ACCESS_KEY 비움
 #    - DB 는 임시 SQLite → 평소 app.db 에 기록이 섞이지 않음
 # 2. 시험 사진: manifest 에서 실사·AI 를 섞어 골라 임시 폴더에 복사 (큰 폰 사진 크기 포함)
@@ -10,7 +12,7 @@
 #
 # 필요: k6 (winget install GrafanaLabs.k6), backend 패키지 + psutil
 # 사용 예 (저장소 루트, ml/.venv 처럼 backend 패키지가 있는 파이썬):
-#   python infra/loadtest/run_loadtest.py --label hosun-pc-exp013 --vus 1,2,4,8 --duration 60s
+#   python infra/loadtest/run_loadtest.py --label hosun-pc-prod --vus 1,2,4,8,16 --duration 60s
 from __future__ import annotations
 
 import argparse
@@ -37,7 +39,8 @@ BACKEND = ROOT / "backend"
 HERE = Path(__file__).resolve().parent
 RESULTS_DIR = BACKEND / "app" / "static" / "results"
 FIELDS = ["time", "label", "cpu", "logical_cores", "model_file", "vus", "duration", "images", "reqs", "rps",
-          "ok_rate", "med_ms", "p95_ms", "max_ms", "server_mem_peak_mb", "server_mem_idle_mb", "server_cpu_avg"]
+          "ok_rate", "med_ms", "p95_ms", "max_ms", "server_mem_peak_mb", "server_mem_idle_mb", "server_cpu_avg",
+          "mode", "max_concurrent"]
 
 
 def find_k6() -> str:
@@ -129,6 +132,8 @@ def main() -> None:
                     default=["data/manifests/openfake_core.csv", "data/manifests/openfake_reddit.csv"])
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--mode", choices=["production", "mock"], default="production",
+                    help="production = 실제 서비스와 같은 Stage 0~5 / mock = 점수만 Mock (예전 방식)")
     args = ap.parse_args()
 
     k6 = find_k6()
@@ -144,9 +149,14 @@ def main() -> None:
     print(f"시험 사진 {len(names)}장 (파일 {min(sizes):.1f}~{max(sizes):.1f}MB)")
 
     db = work / "loadtest.db"
-    env = {**os.environ, "USE_MOCK_PIPELINE": "true", "MOCK_STAGE3": "true", "CACHE_MATCH": "off",
-           "RATE_LIMIT_PER_MIN": "0", "ACCESS_KEY": "", "DATABASE_URL": f"sqlite:///{db.as_posix()}",
-           "PYTHONUTF8": "1"}
+    env = {**os.environ, "USE_MOCK_PIPELINE": "true" if args.mode == "mock" else "false", "MOCK_STAGE3": "true",
+           "CACHE_MATCH": "off", "RATE_LIMIT_PER_MIN": "0", "ACCESS_KEY": "",
+           "DATABASE_URL": f"sqlite:///{db.as_posix()}", "PYTHONUTF8": "1"}
+    # 동시 분석 수 제한: 서버와 같은 방법(.env → 환경 변수 순)으로 읽어 기록만 함
+    sys.path.insert(0, str(BACKEND))
+    from app.core.config import Settings
+
+    max_concurrent = Settings().MAX_CONCURRENT_ANALYSES
     url = f"http://127.0.0.1:{args.port}"
     log = open(work / "server.log", "w", encoding="utf-8")
     server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
@@ -156,6 +166,8 @@ def main() -> None:
         health = wait_ready(url)
         if not health.get("stages", {}).get("dl"):
             raise RuntimeError(f"딥러닝 모델이 안 불러와짐: {health}")
+        if health.get("mode") != args.mode:
+            raise RuntimeError(f"서버 모드가 다름: {health.get('mode')} (원하는 모드 {args.mode})")
         idle = server_mem(server.pid)
         print(f"서버 준비 (대기 메모리 {idle:.0f}MB)\n")
 
@@ -180,6 +192,7 @@ def main() -> None:
                 "med_ms": round(d["med"]), "p95_ms": round(d["p(95)"]), "max_ms": round(d["max"]),
                 "server_mem_peak_mb": round(sampler.peak), "server_mem_idle_mb": round(idle),
                 "server_cpu_avg": round(sum(sampler.cpu) / max(1, len(sampler.cpu)), 1),
+                "mode": args.mode, "max_concurrent": max_concurrent,
             }
             rows.append(row)
             print(f"동시 {vus:>2}명 │ 처리 {row['reqs']:>4}건 ({row['rps']:.2f}건/초) │ 성공 {row['ok_rate'] * 100:.0f}% │ "
