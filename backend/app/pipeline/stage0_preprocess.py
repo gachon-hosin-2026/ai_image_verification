@@ -36,7 +36,10 @@ USER_AGENT = "Mozilla/5.0 (compatible; AuthenticityChecker/1.0; +university-proj
 
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
-_PIL_FORMAT_TO_MIME = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+# Pillow 형식 이름 → MIME (헤더 검사와 비교)
+# 1. MPO = JPEG 뒤에 사진을 더 붙인 형식 (아이폰·갤럭시 인물 모드의 깊이 지도 등). 첫 장은 보통 JPEG 그대로
+#    → Pillow 는 "MPO" 라고 부르지만 파일 헤더는 JPEG → JPEG 로 봄 (없으면 이런 폰 사진이 "형식 불일치" 400 으로 거부됨)
+_PIL_FORMAT_TO_MIME = {"JPEG": "image/jpeg", "MPO": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
 _MIME_TO_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 
 
