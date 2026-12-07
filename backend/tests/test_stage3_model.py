@@ -51,27 +51,32 @@ def _fake_model(path: Path, with_patch_map: bool = True) -> Path:
     return path
 
 
+# 테스트용 가짜 ONNX 모델 (밝을수록 실사 확률이 높음)
 @pytest.fixture
 def session(tmp_path):
     return s3.load_model(_fake_model(tmp_path / "detector.onnx"))
 
 
+# 한 가지 밝기로 채운 이미지
 def _img(h: int, w: int, value: int) -> np.ndarray:
     return np.full((h, w, 3), value, dtype=np.uint8)
 
 
+# Stage 3 실행 (히트맵은 tmp_path 에 저장)
 def _run(session, rgb, tmp_path):
     return s3.run_model(session, np.zeros((1, 3, 224, 224), np.float32), rgb, tmp_path / "gradcam.png")
 
 
 # ── 모델 불러오기 ─────────────────────────────────────────
 
+# 모델 파일이 없으면 FileNotFoundError
 def test_load_model_missing_file_raises_file_not_found(tmp_path):
     # main.py 가 FileNotFoundError 를 잡아서 서버는 켜고 분석만 503 으로 처리함
     with pytest.raises(FileNotFoundError):
         s3.load_model(tmp_path / "없는파일.onnx")
 
 
+# 출력 형식이 다른 모델은 거부
 def test_load_model_rejects_wrong_outputs(tmp_path):
     graph = helper.make_graph(
         [helper.make_node("Identity", ["input"], ["other"])], "bad",
@@ -87,6 +92,7 @@ def test_load_model_rejects_wrong_outputs(tmp_path):
 
 # ── 추론 결과 ─────────────────────────────────────────────
 
+# 결과 값이 정상 범위
 def test_run_model_returns_valid_result(session, tmp_path):
     r = _run(session, _img(600, 800, 200), tmp_path)
     assert 0.0 <= r.dl_human_prob <= 1.0
@@ -95,6 +101,7 @@ def test_run_model_returns_valid_result(session, tmp_path):
     assert r.gradcam_image_path.exists()
 
 
+# 가짜 모델: 밝은 이미지일수록 실사 확률이 높음 (입력이 제대로 전달되는지)
 def test_brighter_image_gets_higher_prob_with_fake_model(session, tmp_path):
     # 가짜 모델은 밝을수록 실사 → 입력이 제대로 전달되는지 확인
     dark = _run(session, _img(300, 300, 10), tmp_path).dl_human_prob
@@ -102,6 +109,7 @@ def test_brighter_image_gets_higher_prob_with_fake_model(session, tmp_path):
     assert bright > dark
 
 
+# 실사 확률 구간별 가감점이 등급 경계와 맞음
 @pytest.mark.parametrize(
     "p, delta",
     [(1.0, 0), (0.80, 0), (0.79, -10), (0.55, -10), (0.54, -25), (0.30, -25), (0.29, -40), (0.0, -40)],
@@ -110,6 +118,7 @@ def test_verdict_tiers_follow_grade_boundaries(p, delta):
     assert s3.dl_verdict(p)[0] == delta
 
 
+# NaN·범위 밖 확률도 오류 없이 처리
 def test_verdict_handles_bad_values():
     assert s3.dl_verdict(float("nan"))[0] == s3.dl_verdict(0.5)[0]   # NaN → 0.5(중립 쪽)
     assert s3.dl_verdict(5.0)[0] == 0
@@ -118,6 +127,7 @@ def test_verdict_handles_bad_values():
 
 # ── 전처리: 학습 코드와 같아야 함 ──────────────────────────
 
+# 학습 때 전처리를 그대로 따라 한 기준 값
 def _train_reference(rgb: np.ndarray) -> np.ndarray:
     # ml 평가 도구의 서버 규칙(v288)과 같은 순서를 따로 구현:
     # 짧은 변 288 로 축소(LANCZOS) / 256 보다 작으면 256 으로 확대(BICUBIC) → 가운데 256 → 224(BICUBIC) → ImageNet 정규화
@@ -137,6 +147,7 @@ def _train_reference(rgb: np.ndarray) -> np.ndarray:
     return x.transpose(2, 0, 1)[None]
 
 
+# 서버 전처리 = 학습 전처리
 @pytest.mark.parametrize("shape", [(3000, 4000), (480, 640), (200, 150), (256, 256), (288, 300), (1080, 1920), (4000, 6000)])
 def test_prepare_input_matches_training_pipeline(shape):
     rng = np.random.default_rng(0)
@@ -148,6 +159,7 @@ def test_prepare_input_matches_training_pipeline(shape):
     assert 0 <= l < r <= shape[1] and 0 <= t < b <= shape[0]
 
 
+# 큰 사진은 먼저 줄인 다음 가운데를 자름
 def test_prepare_input_shrinks_before_center_crop():
     # 큰 사진: 짧은 변 288 로 줄인 뒤 가운데 256 → 원본 짧은 변의 약 89%(256/288)를 봄 (예전처럼 가운데 256 픽셀만 보지 않음)
     # 가장자리 3% 만 검정, 안쪽 94% 는 하양 → 줄이고 잘랐다면 입력이 거의 하얀색
@@ -160,6 +172,7 @@ def test_prepare_input_shrinks_before_center_crop():
     assert (r - l) == pytest.approx(2000 * 256 / 288, abs=8) and (b - t) == pytest.approx(2000 * 256 / 288, abs=8)
 
 
+# 원본이 이상해도 모델 입력으로 히트맵을 대신 만듦
 def test_falls_back_to_model_tensor_when_original_is_broken(session, tmp_path):
     r = s3.run_model(session, np.zeros((1, 3, 224, 224), np.float32), np.zeros((5, 5), np.uint8), tmp_path / "g.png")
     assert r.dl_human_prob == pytest.approx(0.5, abs=1e-4)   # 입력 0 → sigmoid(0) = 0.5
@@ -167,12 +180,14 @@ def test_falls_back_to_model_tensor_when_original_is_broken(session, tmp_path):
 
 # ── 히트맵 ───────────────────────────────────────────────
 
+# 히트맵은 화면 표시 크기로 저장
 def test_heatmap_is_saved_at_display_size(session, tmp_path):
     r = _run(session, _img(3000, 4000, 128), tmp_path)
     saved = cv2.imread(str(r.gradcam_image_path))
     assert saved.shape[:2] == (768, 1024)        # 긴 변 1024 로 줄여서 저장, 비율 유지
 
 
+# 히트맵이 AI 같은 부분을 표시
 def test_heatmap_marks_ai_like_region(session, tmp_path):
     # 가운데 영역 왼쪽은 어둡게(가짜 모델 기준 AI 쪽), 오른쪽은 밝게(실사 쪽) → 히트맵 왼쪽이 더 빨개야 함
     rgb = _img(256, 256, 128)
@@ -184,12 +199,14 @@ def test_heatmap_marks_ai_like_region(session, tmp_path):
     assert red_minus_blue[40:216, 20:100].mean() > red_minus_blue[40:216, 156:236].mean()
 
 
+# patch_map 출력이 없는 모델도 동작
 def test_model_without_patch_map_still_works(tmp_path):
     session = s3.load_model(_fake_model(tmp_path / "no_patch.onnx", with_patch_map=False))
     r = _run(session, _img(400, 400, 200), tmp_path)
     assert r.gradcam_image_path.exists() and 0.0 <= r.dl_human_prob <= 1.0
 
 
+# 히트맵 저장이 실패해도 분석은 계속됨
 def test_heatmap_failure_does_not_stop_analysis(session, tmp_path, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("히트맵 오류")

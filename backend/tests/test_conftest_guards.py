@@ -60,6 +60,7 @@ def test_pattern_catches(sample):
     assert find_state_setattr(sample), sample
 
 
+# 주석·다른 대상은 잡지 않음
 @pytest.mark.parametrize(
     "sample",
     [

@@ -34,6 +34,7 @@ def guess_ext(data: bytes) -> str:
     return ".bin"
 
 
+# 원하는 생성기 사진만 클래스별 개수만큼 저장
 def save_rows(rows, out_root: Path, per_class: int, real_per_class: int, split_name: str, want: set[str]) -> Counter:
     saved: Counter = Counter()
     for i, row in enumerate(rows):
@@ -56,6 +57,7 @@ def save_rows(rows, out_root: Path, per_class: int, real_per_class: int, split_n
     return saved
 
 
+# Hugging Face 에서 받아서 split 별로 저장
 def main() -> None:
     ap = argparse.ArgumentParser(description="Tiny-GenImage 원본 바이트 그대로 내려받기")
     ap.add_argument("--out", default="data/raw")

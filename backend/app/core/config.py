@@ -15,6 +15,7 @@ RESULTS_DIR = APP_DIR / "static" / "results"
 MODELS_DIR = BASE_DIR / "models"
 
 
+# 서버 설정 값 목록 (.env 의 같은 이름 값이 있으면 그 값을 씀)
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -61,23 +62,28 @@ class Settings(BaseSettings):
     ONNX_MODEL_FILE: str = "detector.onnx"
     META_CLASSIFIER_FILE: str = "meta_xgb.joblib"
 
+    # 업로드 최대 크기 (MB → 바이트)
     @property
     def max_upload_bytes(self) -> int:
         return self.MAX_UPLOAD_MB * 1024 * 1024
 
+    # DB 주소 (비어 있으면 backend/app.db SQLite)
     @property
     def database_url(self) -> str:
         return self.DATABASE_URL or f"sqlite:///{(BASE_DIR / 'app.db').as_posix()}"
 
+    # ALLOW_ORIGINS 문자열 → 주소 목록 (비면 전체 허용)
     @property
     def allow_origins_list(self) -> list[str]:
         items = [o.strip() for o in self.ALLOW_ORIGINS.split(",") if o.strip()]
         return items or ["*"]
 
+    # 접근 키 검사를 하는지 (ACCESS_KEY 가 있으면 함)
     @property
     def auth_enabled(self) -> bool:
         return bool(self.ACCESS_KEY)
 
+    # /health 에 보여줄 서버 모드 (mock / production)
     @property
     def mode(self) -> str:
         return "mock" if self.USE_MOCK_PIPELINE else "production"

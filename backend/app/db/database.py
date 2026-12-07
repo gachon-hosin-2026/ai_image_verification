@@ -17,6 +17,7 @@ engine = create_engine(_url, connect_args=_connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+# 모든 DB 테이블 모델의 부모 클래스
 class Base(DeclarativeBase):
     pass
 
@@ -38,6 +39,8 @@ _LATER_COLUMNS = {
 }
 
 
+# 예전 DB 에 새로 생긴 컬럼 추가
+# 1. 테이블에 없는 컬럼만 ALTER TABLE → 기존 데이터는 그대로 남음
 def _add_missing_columns(eng=None) -> None:
     eng = eng or engine
     insp = inspect(eng)
@@ -50,6 +53,7 @@ def _add_missing_columns(eng=None) -> None:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sqlite_type if is_sqlite else pg_type}"))
 
 
+# 요청 1건 동안 쓸 DB 세션 (끝나면 닫음)
 def get_db() -> Iterator[Session]:
     db = SessionLocal()
     try:

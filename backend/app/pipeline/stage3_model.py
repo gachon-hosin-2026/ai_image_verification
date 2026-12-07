@@ -46,6 +46,7 @@ HEATMAP_ALPHA = 0.45      # 히트맵 진하기
 OUTSIDE_DIM = 0.45        # 모델이 안 본 바깥 영역 어둡게
 
 
+# Stage 3 결과 (딥러닝 실사 확률 + 점수 근거 한 줄)
 @dataclass
 class ModelResult:
     dl_human_prob: float     # 0~1, 높을수록 실사
@@ -201,6 +202,7 @@ def imwrite(out: Path, img: np.ndarray) -> None:
     out.write_bytes(buf.tobytes())
 
 
+# 히트맵을 못 만들 때 원본을 대신 저장 (화면에 빈칸이 생기지 않게)
 def _save_plain(original_rgb: np.ndarray, out: Path) -> None:
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -219,6 +221,7 @@ def _display_bgr(rgb: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
 
 
+# 확률 값을 0~1 로 맞춤 (NaN·무한대면 0.5)
 def _clip01(x: Any) -> float:
     x = float(x)
     if not math.isfinite(x):

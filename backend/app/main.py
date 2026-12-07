@@ -67,6 +67,8 @@ def _load_mock_stage3(cfg: Settings, models_dir: Path) -> Any:
     return session
 
 
+# 서버 시작·종료 때 할 일
+# 1. 결과 폴더·DB 준비 → 실제 모드면 모델 불러오기 → 동시 분석 자리 만들기
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 서버 시작 시 1번 실행
@@ -200,11 +202,13 @@ async def app_error_handler(request: Request, exc: AppError):
     return error_response(exc.code, exc.message, headers=exc.headers)
 
 
+# FastAPI·Starlette 기본 HTTP 오류 → 우리 오류 형식({error_code, message})으로 바꿈
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     return http_exception_response(exc.status_code, exc.detail, exc.headers)
 
 
+# 요청 형식 오류(422) → 우리 오류 형식으로 바꿈
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, exc: RequestValidationError):
     return error_response(
@@ -212,6 +216,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     )
 
 
+# 처리 못 한 예외 → 로그만 남기고 사용자에게는 내부 정보 없이 500
 @app.exception_handler(Exception)
 async def unhandled_error_handler(request: Request, exc: Exception):
     logger.exception("처리되지 않은 오류: %s %s", request.method, request.url.path, exc_info=exc)

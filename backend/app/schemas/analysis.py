@@ -21,6 +21,7 @@ class ManipulationScope(str, Enum):
     GLOBAL_AI_GENERATED = "GLOBAL_AI_GENERATED"      # AI 전면 생성 의심
 
 
+# 피드백 선택지 (실제 사진 / AI / 맞아요)
 class UserLabel(str, Enum):
     REAL = "REAL"
     AI = "AI"
@@ -42,12 +43,14 @@ class Metrics(BaseModel):
     meta_status_code: int
 
 
+# 점수 근거 한 줄 (항목 이름, 가감점, 설명)
 class BreakdownItem(BaseModel):
     factor: str   # 한국어
     delta: int    # 점수 기여분 (+/-)
     detail: str   # 한국어
 
 
+# 화면에 보여줄 이미지 주소 (원본, Grad-CAM, ELA ...)
 class VisualArtifacts(BaseModel):
     original_url: str
     gradcam_url: str
@@ -58,6 +61,7 @@ class VisualArtifacts(BaseModel):
     ghost_url: str | None = None
 
 
+# 분석 API 응답
 class AnalysisResponse(BaseModel):
     analysis_id: str
     cached: bool
@@ -80,6 +84,7 @@ class HealthResponse(BaseModel):
     stages: dict[str, bool] = Field(default_factory=dict)
 
 
+# 재압축 테스트 API 응답 (원래 점수 ↔ 재압축 뒤 점수)
 class RecompressTestResponse(BaseModel):
     analysis_id: str
     original_score: int
@@ -89,6 +94,7 @@ class RecompressTestResponse(BaseModel):
     recompressed: AnalysisResponse
 
 
+# 피드백 API 응답
 class FeedbackResponse(BaseModel):
     feedback_id: int
     analysis_id: str
@@ -111,10 +117,12 @@ class AnalyzeUrlRequest(BaseModel):
     train_consent: bool = False  # 학습 데이터 활용 동의 (선택)
 
 
+# 재압축 테스트 요청 (다시 분석할 분석 ID)
 class RecompressTestRequest(BaseModel):
     analysis_id: str
 
 
+# 피드백 요청 (분석 ID + 사용자 선택 + 의견)
 class FeedbackRequest(BaseModel):
     analysis_id: str
     user_label: UserLabel

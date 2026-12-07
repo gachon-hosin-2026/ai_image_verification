@@ -27,6 +27,7 @@ from common import LABEL_REAL, artifacts_dir, load_config, rel, set_seed  # noqa
 # 판단층이 여러 개면(앙상블, exp013) 각 실사 확률의 평균을 냄
 # weight: (판단층 수, 특징 차원), bias: (판단층 수,)  — 판단층 1개면 예전과 똑같음
 class Detector(torch.nn.Module):
+    # 백본 + 정규화 값 + 판단층 가중치
     def __init__(self, backbone, mean, std, weight: np.ndarray, bias):
         super().__init__()
         self.backbone = backbone
@@ -41,6 +42,7 @@ class Detector(torch.nn.Module):
             self.head.weight.copy_(torch.from_numpy(weight).float())
             self.head.bias.copy_(torch.tensor(np.atleast_1d(bias), dtype=torch.float32))
 
+    # 이미지 → (실사 확률, 조각별 실사 확률 지도)
     def forward(self, x):
         x = x * self.in_std + self.in_mean          # backend 입력을 0~1 로 되돌림
         x = (x - self.bb_mean) / self.bb_std        # 백본이 기대하는 정규화
@@ -94,6 +96,7 @@ def fold_head(pipeline) -> tuple[np.ndarray, float]:
     return w.astype(np.float32), b
 
 
+# 백본 + 학습한 헤드를 ONNX 한 파일로 내보내기 → PyTorch 결과와 같은지 확인
 def main() -> None:
     ap = argparse.ArgumentParser(description="백본+헤드 → detector.onnx")
     ap.add_argument("--config", required=True)

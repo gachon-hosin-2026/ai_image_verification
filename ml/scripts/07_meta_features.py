@@ -56,6 +56,7 @@ def extract(raw: bytes, session, tmp: Path) -> dict[str, float]:
     }
 
 
+# manifest 의 각 이미지에 서버 Stage 1~3 을 돌려 메타 분류기 피처 CSV 작성
 def main() -> None:
     ap = argparse.ArgumentParser(description="Stage 4 메타 분류기용 피처 CSV 만들기 (backend 코드 사용)")
     ap.add_argument("--manifest", required=True)

@@ -121,6 +121,7 @@ def machine_info() -> dict[str, str]:
     return {"cpu": cpu, "logical_cores": str(os.cpu_count()), "os": f"{platform.system()} {platform.release()}"}
 
 
+# 모델 × 스레드 수 조합마다 새 프로세스로 측정 → 결과 CSV 에 추가
 def main() -> None:
     ap = argparse.ArgumentParser(description="ONNX 서빙 성능 측정 (CPU)")
     ap.add_argument("--model", action="append", required=True, help="이름=경로 (여러 번)")

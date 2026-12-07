@@ -21,6 +21,9 @@ export function assetUrl(path: string): string {
 // 접근 키 문제(401)를 다른 오류와 구분하기 위한 오류 종류
 export class AuthError extends Error {}
 
+// 백엔드 요청 공통 처리
+// 1. 접근 키 헤더 붙여서 요청 → 연결 실패·오류 응답이면 한국어 문구로 Error 를 던짐
+// 2. 성공하면 JSON 본문을 그대로 돌려줌
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   const key = accessKey.get();
@@ -79,12 +82,14 @@ function busyMessage(retryAfter: string | null): string {
   return `지금 분석 요청이 많습니다. ${retryWhen(retryAfter)} 다시 시도해 주세요.`;
 }
 
+// JSON 본문 POST 요청 설정
 const json = (data: unknown): RequestInit => ({
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(data),
 });
 
+// 서버 상태 확인 (/health)
 export function getHealth() {
   return request<Health>("/health");
 }
@@ -99,14 +104,17 @@ export function analyzeImage(file: File, trainConsent = false) {
   return request<AnalysisResult>("/api/v1/analyze/image", { method: "POST", body: form });
 }
 
+// URL 분석 요청
 export function analyzeUrl(url: string, trainConsent = false) {
   return request<AnalysisResult>("/api/v1/analyze/url", json({ url, train_consent: trainConsent }));
 }
 
+// SNS 재압축 테스트 요청
 export function recompressTest(analysisId: string) {
   return request<RecompressResult>("/api/v1/analyze/recompress-test", json({ analysis_id: analysisId }));
 }
 
+// 사용자 피드백 보내기
 export function sendFeedback(analysisId: string, label: UserLabel, comment?: string) {
   return request<{ feedback_id: number }>("/api/v1/feedback", json({ analysis_id: analysisId, user_label: label, comment }));
 }

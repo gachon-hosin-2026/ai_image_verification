@@ -42,11 +42,13 @@ except ImportError as e:
 train_head = __import__("05_train_head")  # metrics·RESULTS_CSV·RESULT_FIELDS 를 05 와 똑같이 씀
 
 
+# 피처 CSV 읽기
 def load_rows(path: Path) -> list[dict[str, str]]:
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
+# 피처 줄 → (피처 배열, 라벨 배열)
 def to_xy(rows: list[dict[str, str]]) -> tuple[np.ndarray, np.ndarray]:
     x = np.array([[float(r[k]) for k in FEATURE_ORDER] for r in rows], dtype=np.float32)
     y = np.array([int(r["label"]) for r in rows], dtype=int)
@@ -69,11 +71,13 @@ def build(kind: str, seed: int):
     )
 
 
+# 실사 확률 (classes_ 순서에서 실사 열을 찾아서 꺼냄)
 def p_real_of(model, x: np.ndarray) -> np.ndarray:
     classes = list(model.classes_)
     return model.predict_proba(x)[:, classes.index(LABEL_REAL)]
 
 
+# 메타 분류기 학습 → 평가 → 서버용 파일 저장
 def main() -> None:
     ap = argparse.ArgumentParser(description="Stage 4 메타 분류기 학습·평가")
     ap.add_argument("--features", required=True, help="07_meta_features.py 결과 CSV")

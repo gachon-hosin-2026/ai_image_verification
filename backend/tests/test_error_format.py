@@ -90,6 +90,7 @@ def _fake_getaddrinfo(host, port, *args, **kwargs):
     return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, port))]
 
 
+# 가짜 인터넷 (DNS 는 공인 IP 로 답하고, 응답은 handler 가 만듦)
 @pytest.fixture
 def fake_web(monkeypatch):
     monkeypatch.setattr(security.socket, "getaddrinfo", _fake_getaddrinfo)
@@ -126,6 +127,7 @@ def test_error_status_table():
         assert ERROR_STATUS[ErrorCode(name)] == status
 
 
+# 오류 코드 없이 오류를 만들 수 없음
 def test_code_is_required():
     with pytest.raises(TypeError):
         SecurityError("문구")
@@ -140,11 +142,13 @@ def test_fake_image(client, auth):
     assert_error(_upload(client, auth, b"not an image"), 400, ErrorCode.INVALID_FILE_TYPE)
 
 
+# 빈 파일 → 400 INVALID_FILE_TYPE
 def test_empty_file(client, auth):
     body = assert_error(_upload(client, auth, b""), 400, ErrorCode.INVALID_FILE_TYPE)
     assert body["message"] == "빈 파일입니다."
 
 
+# 잘린 이미지 → 400 INVALID_FILE_TYPE
 def test_corrupted_image(client, auth):
     truncated = _jpeg((200, 150))[:300]  # 헤더는 JPEG, 내용은 잘림
     body = assert_error(_upload(client, auth, truncated), 400, ErrorCode.INVALID_FILE_TYPE)
@@ -162,6 +166,7 @@ def test_too_many_pixels(client, auth, monkeypatch):
     assert body["message"] == "이미지 해상도가 너무 큽니다."
 
 
+# URL 내용이 이미지가 아님 → 400 INVALID_FILE_TYPE
 def test_url_content_not_image(client, auth, fake_web):
     fake_web(lambda req: httpx.Response(200, headers={"content-type": "text/plain"}, content=b"hello"))
     assert_error(_post_url(client, auth), 400, ErrorCode.INVALID_FILE_TYPE)
@@ -200,6 +205,7 @@ def _raise(exc_type):
     return handler
 
 
+# URL 에서 이미지를 못 받음 → 400 IMAGE_EXTRACT_FAILED + 원인별 문구
 @pytest.mark.parametrize(
     "handler,message",
     [
@@ -218,6 +224,7 @@ def test_image_extract_failed(client, auth, fake_web, handler, message):
     assert body["message"] == message
 
 
+# 없는 도메인 → 400 IMAGE_EXTRACT_FAILED
 def test_domain_not_found(client, auth, fake_web, monkeypatch):
     fake_web(lambda req: httpx.Response(200))
 
@@ -296,6 +303,7 @@ def test_unauthorized(client, jpeg_bytes, headers):
     assert_error(r, 401, ErrorCode.UNAUTHORIZED)
 
 
+# 키 없이 API 문서 → 401 UNAUTHORIZED
 def test_openapi_unauthorized(client):
     assert_error(client.get("/openapi.json"), 401, ErrorCode.UNAUTHORIZED)
 
@@ -308,6 +316,7 @@ def test_analysis_not_found(client, auth):
     assert_error(r, 404, ErrorCode.ANALYSIS_NOT_FOUND)
 
 
+# 원본 파일이 지워진 분석으로 재압축 테스트 → 410 ORIGINAL_GONE
 def test_original_gone(client, auth):
     aid = _upload(client, auth, _jpeg(color=(1, 2, 3))).json()["analysis_id"]
     originals = list(RESULTS_DIR.glob(f"{aid}_orig.*"))
@@ -347,12 +356,14 @@ def _pipeline_raises(monkeypatch, exc):
     monkeypatch.setattr(analyze, "run_pipeline", boom)
 
 
+# 아직 구현 안 된 단계 → 501 NOT_IMPLEMENTED + Mock 모드 안내
 def test_not_implemented(client, auth, monkeypatch):
     _pipeline_raises(monkeypatch, NotImplementedError("Stage 5 조작 범위 판정이 아직 구현되지 않았습니다."))
     body = assert_error(_upload(client, auth, _jpeg()), 501, ErrorCode.NOT_IMPLEMENTED)
     assert body["message"].endswith("(개발 중에는 USE_MOCK_PIPELINE=true 로 실행하세요)")
 
 
+# 모델이 없음 → 503 MODEL_NOT_READY
 def test_model_not_ready(client, auth, monkeypatch):
     _pipeline_raises(monkeypatch, PipelineUnavailableError("AI 모델이 로드되지 않았습니다. models/ 폴더의 가중치 파일을 확인하세요."))
     assert_error(_upload(client, auth, _jpeg()), 503, ErrorCode.MODEL_NOT_READY)
@@ -401,10 +412,12 @@ def test_unknown_path(client):
     assert_error(client.get("/no-such-path"), 404, ErrorCode.NOT_FOUND)
 
 
+# 없는 결과 이미지 → 404 NOT_FOUND
 def test_static_missing_file(client):
     assert_error(client.get("/static/results/no-such-file.png"), 404, ErrorCode.NOT_FOUND)
 
 
+# 허용 안 된 HTTP 메서드 → 405 + Allow 헤더
 def test_method_not_allowed(client, auth):
     r = client.get("/api/v1/feedback", headers=auth)
     assert_error(r, 405, ErrorCode.METHOD_NOT_ALLOWED)

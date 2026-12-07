@@ -49,12 +49,15 @@ def build_backbone(cfg: dict[str, Any]) -> tuple[torch.nn.Module, int, tuple, tu
     return model, dim, mean, std
 
 
+# CLIP 이미지 인코더 (layers 를 주면 중간층 특징도 이어 붙임)
 class _ClipImageEncoder(torch.nn.Module):
+    # CLIP 모델과 같이 쓸 중간층 번호
     def __init__(self, clip, layers: list[int] | None = None):
         super().__init__()
         self.clip = clip
         self.layers = list(layers or [])
 
+    # 이미지 → 특징 (중간층이 없으면 CLIP 기본 출력)
     def forward(self, x):
         if not self.layers:
             return self.clip.encode_image(x)
@@ -110,6 +113,7 @@ def load_image(path, size: int = 224, mode: str = "resize", region: int = 448) -
     return _to_tensor(img)
 
 
+# PIL 이미지 → 0~1 텐서 (C, H, W)
 def _to_tensor(img: Image.Image) -> torch.Tensor:
     arr = np.asarray(img, dtype=np.float32) / 255.0
     return torch.from_numpy(arr.transpose(2, 0, 1).copy())
@@ -138,6 +142,7 @@ def five_crops(img: Image.Image, region: int = 448, size: int = 224, resize_shor
     return [img.crop((x, y, x + size, y + size)) for x, y in ((0, 0), (e, 0), (0, e), (e, e), (m, m))]
 
 
+# 채널별 평균·표준편차로 정규화
 def normalize(x: torch.Tensor, mean: tuple, std: tuple) -> torch.Tensor:
     m = torch.tensor(mean, dtype=x.dtype).view(1, 3, 1, 1)
     s = torch.tensor(std, dtype=x.dtype).view(1, 3, 1, 1)

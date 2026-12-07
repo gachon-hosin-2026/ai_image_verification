@@ -172,6 +172,7 @@ def test_alpha_paints_spliced_region(seed):
     assert painted[~mask].mean() < 0.02
 
 
+# 깨끗한 사진(한 번 저장)은 거의 칠해지지 않음
 @pytest.mark.parametrize("seed,quality", [(10, 92), (11, 85), (12, 75), (13, 95)])
 def test_alpha_clean_photo_mostly_unpainted(seed, quality):
     stored = _roundtrip(_texture(384, 512, seed), quality)

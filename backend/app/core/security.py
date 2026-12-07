@@ -52,6 +52,7 @@ def require_allowed_image(data: bytes) -> str:
     return mime
 
 
+# 파일이 너무 클 때 보여줄 문구
 def too_large_message(max_bytes: int) -> str:
     return f"파일 크기가 너무 큽니다. 최대 {max_bytes // (1024 * 1024)}MB까지 업로드할 수 있습니다."
 
@@ -130,10 +131,12 @@ ACCESS_KEY_HEADER = "X-Access-Key"
 _api_key_header = APIKeyHeader(name=ACCESS_KEY_HEADER, auto_error=False, description="팀에서 받은 접근 키")
 
 
+# 접근 키 비교 (시간 차로 키를 알아낼 수 없게 compare_digest 사용)
 def key_matches(given: str | None, expected: str) -> bool:
     return bool(given) and secrets.compare_digest(given.encode(), expected.encode())
 
 
+# 분석 API 앞에서 접근 키 검사 → 틀리면 401
 def require_access_key(given: str | None = Depends(_api_key_header)) -> None:
     expected = get_settings().ACCESS_KEY
     if expected and not key_matches(given, expected):
@@ -148,12 +151,15 @@ def require_access_key(given: str | None = Depends(_api_key_header)) -> None:
 # 1. IP 마다 최근 60초 요청 시각을 기록하고, 한도를 넘으면 429 + 몇 초 뒤 다시 하라고 알려줌
 # 2. 메모리에만 저장. 그래서 서버를 재시작하면 기록이 초기화됨 (1대 서버 기준으로 충분)
 class RateLimiter:
+    # IP 별 최근 요청 시각 목록
     def __init__(self, per_minute: int):
         self.per_minute = per_minute
         self.hits: dict[str, deque[float]] = defaultdict(deque)
 
+    # 요청 1건 기록하고 통과 여부 확인
+    # 1. 통과하면 0, 막히면 다시 시도까지 남은 초를 돌려줌
+    # 2. 1분 지난 기록은 지우고 남은 개수로 판단
     def check(self, key: str) -> int:
-        """통과하면 0, 막히면 다시 시도까지 남은 초를 반환."""
         if self.per_minute <= 0:
             return 0
         now = time.monotonic()
@@ -170,6 +176,7 @@ class RateLimiter:
         return 0
 
 
+# 요청 보낸 IP (횟수 제한에 씀)
 def client_ip(request: Request) -> str:
     # Tailscale Funnel·로컬 실행에서는 실제 접속 IP 가 그대로 들어옴
     # (X-Forwarded-For 는 누구나 위조할 수 있어서 믿지 않음)

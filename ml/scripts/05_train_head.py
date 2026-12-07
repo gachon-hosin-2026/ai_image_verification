@@ -42,6 +42,7 @@ RESULT_FIELDS = [
 ]
 
 
+# 정확도·실사/AI 별 정답률·AUC 계산 (실사 확률 0.5 기준)
 def metrics(y: np.ndarray, p_real: np.ndarray) -> dict[str, float]:
     pred = (p_real >= 0.5).astype(int)
     real, ai = y == LABEL_REAL, y == LABEL_AI
@@ -54,6 +55,7 @@ def metrics(y: np.ndarray, p_real: np.ndarray) -> dict[str, float]:
     }
 
 
+# 저장된 특징으로 판단층 학습 → 변형별 평가 → 결과 저장
 def main() -> None:
     ap = argparse.ArgumentParser(description="헤드 학습 + 평가")
     ap.add_argument("--config", required=True)

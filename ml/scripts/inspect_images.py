@@ -77,6 +77,7 @@ def exif_info(img: Image.Image) -> tuple[str, str]:
     return camera, gps
 
 
+# 사진 1장의 형식·크기·JPEG 품질·메타데이터 정리
 def inspect(path: Path) -> dict:
     row = {"file": path.name, "size_kb": round(path.stat().st_size / 1024, 1)}
     try:
@@ -117,6 +118,7 @@ def split_name(stem: str) -> tuple[str, str]:
     return group, route
 
 
+# 폴더 안 사진을 모두 정리해서 CSV 로 저장
 def main() -> None:
     ap = argparse.ArgumentParser(description="이미지 형식·해상도·JPEG 품질·EXIF 조사")
     ap.add_argument("--dir", required=True, help="조사할 폴더 (하위 폴더 포함)")

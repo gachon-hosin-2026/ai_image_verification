@@ -40,11 +40,13 @@ def assign_split(group_id: str, ratios: tuple[float, float, float] = (0.6, 0.2, 
     return SPLIT_TEST
 
 
+# manifest CSV 읽기
 def read_manifest(path: str | Path) -> list[dict[str, str]]:
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
+# manifest CSV 저장 (MANIFEST_FIELDS 열만)
 def write_manifest(rows: list[dict[str, Any]], path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,6 +62,7 @@ def resolve(p: str | Path) -> Path:
     return p if p.is_absolute() else ML_DIR / p
 
 
+# 실제 경로 → ml/ 기준 상대 경로 (manifest 에 저장용)
 def rel(p: Path) -> str:
     try:
         return p.resolve().relative_to(ML_DIR).as_posix()
@@ -67,6 +70,7 @@ def rel(p: Path) -> str:
         return p.as_posix()
 
 
+# 실험 설정 yaml 읽기 (name 이 없으면 파일 이름)
 def load_config(path: str | Path) -> dict[str, Any]:
     with open(resolve(path), encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
@@ -74,6 +78,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
     return cfg
 
 
+# 무작위 시드 고정 (random, numpy, torch)
 def set_seed(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
@@ -85,6 +90,7 @@ def set_seed(seed: int) -> None:
         pass
 
 
+# 실험 결과 폴더 (ml/artifacts/<실험 이름>)
 def artifacts_dir(cfg: dict[str, Any]) -> Path:
     d = ML_DIR / "artifacts" / cfg["name"]
     d.mkdir(parents=True, exist_ok=True)
@@ -110,6 +116,7 @@ def feature_cache_path(cfg: dict[str, Any]) -> Path:
 _IJG_TABLES: dict[int, np.ndarray] = {}
 
 
+# Pillow 품질 1~100 의 밝기 양자화 표 (처음 한 번만 만듦)
 def _ijg_tables() -> dict[int, np.ndarray]:
     if not _IJG_TABLES:
         import io
@@ -126,6 +133,7 @@ def _ijg_tables() -> dict[int, np.ndarray]:
     return _IJG_TABLES
 
 
+# 양자화 표가 가장 가까운 품질을 고름 (오차가 크면 None)
 def jpeg_quality(img) -> int | None:
     tables = getattr(img, "quantization", None)
     if getattr(img, "format", None) != "JPEG" or not tables or 0 not in tables:

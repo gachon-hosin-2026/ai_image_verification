@@ -16,7 +16,9 @@ from app.core.errors import AppError, ErrorCode
 BUSY_RETRY_AFTER_SEC = 5
 
 
+# 동시 분석 자리 관리 (실행 중·대기 중 수를 셈)
 class AnalysisSlots:
+    # limit·max_waiting 이 음수면 0(제한 없음)으로 맞춤
     def __init__(self, limit: int, max_waiting: int = 0):
         self.limit = max(0, limit)
         self.max_waiting = max(0, max_waiting)
@@ -25,6 +27,9 @@ class AnalysisSlots:
         # 서버 시작(lifespan) 때 만듦 → 요청을 처리하는 이벤트 루프와 같은 루프에서 씀
         self._sem = asyncio.Semaphore(self.limit) if self.limit else None
 
+    # 분석 1건 동안 자리 하나를 차지
+    # 1. 자리가 없고 대기 줄도 꽉 차면 → 바로 503
+    # 2. 아니면 자리가 날 때까지 기다렸다가 실행 → 끝나면 자리 반납
     @asynccontextmanager
     async def hold(self) -> AsyncIterator[None]:
         if self._sem is None:

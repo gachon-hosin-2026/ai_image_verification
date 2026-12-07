@@ -49,6 +49,7 @@ def _pink_noise(n: int, seed: int = 0) -> np.ndarray:
     return np.stack([gray] * 3, axis=-1)
 
 
+# FFT 결과 값이 모두 정상 범위인지 확인
 def _assert_valid(out: FftOutcome) -> None:
     assert math.isfinite(out.hf_ratio) and math.isfinite(out.slope)
     assert 0.0 <= out.hf_ratio <= 1.0
@@ -60,17 +61,20 @@ def test_uniform_image_is_unavailable():
     assert out == FftOutcome(hf_ratio=0.0, slope=0.0, delta=0, detail=DETAIL_FFT_UNAVAILABLE)
 
 
+# 너무 작은 이미지 → 분석 불가
 @pytest.mark.parametrize("h, w", [(1, 1), (4, 4), (31, 500)])
 def test_too_small_is_unavailable(h, w):
     out = _compute_fft(_noise(h, w))
     assert (out.hf_ratio, out.slope, out.detail) == (0.0, 0.0, DETAIL_FFT_UNAVAILABLE)
 
 
+# 여러 크기에서 값이 유한하고 범위 안
 @pytest.mark.parametrize("h, w", [(32, 32), (100, 100), (300, 700), (2000, 1500)])
 def test_values_are_finite_and_in_range(h, w):
     _assert_valid(_compute_fft(_noise(h, w)))
 
 
+# 투명 PNG 도 Stage 0 을 거쳐 정상 분석
 def test_transparent_png_through_stage0():
     # 가운데만 불투명한 빨간 사각형, 나머지는 완전 투명 → Stage 0 이 RGB 로 바꿔서 넘겨 줌
     rgba = np.zeros((128, 128, 4), dtype=np.uint8)
@@ -88,10 +92,12 @@ def test_white_noise_is_flat():
     assert 0.45 < out.hf_ratio < 0.57
 
 
+# 핑크 노이즈의 주파수 기울기 ≈ -2 (자연 사진과 비슷)
 def test_pink_noise_slope_is_about_minus_two():
     assert -2.4 < _compute_fft(_pink_noise(256)).slope < -1.6
 
 
+# 흐리게 하면 고주파 비율·기울기가 내려감
 def test_blur_lowers_hf_ratio_and_slope():
     sharp = _noise(512, 512)
     blurred = cv2.GaussianBlur(sharp, (0, 0), 2)
@@ -108,6 +114,7 @@ def test_large_image_uses_center_crop():
     assert _compute_fft(big) == _compute_fft(center)
 
 
+# 입력 배열을 바꾸지 않음
 def test_input_is_not_modified():
     img = _noise(256, 256)
     before = img.copy()
@@ -115,6 +122,7 @@ def test_input_is_not_modified():
     assert np.array_equal(img, before)
 
 
+# 같은 입력 → 같은 결과
 def test_same_input_same_output():
     img = _noise(300, 400)
     assert _compute_fft(img) == _compute_fft(img)
@@ -126,22 +134,26 @@ def test_verdict_suspect_when_hf_high():
     assert _fft_verdict(0.5) == (FFT_SUSPECT_DELTA, DETAIL_FFT_SUSPECT)
 
 
+# 두 기준 사이 값 → 약한 의심
 def test_verdict_weak_between_thresholds():
     assert _fft_verdict(FFT_WEAK_HF_MIN) == (FFT_WEAK_DELTA, DETAIL_FFT_WEAK)
     assert _fft_verdict(FFT_SUSPECT_HF_MIN - 0.001) == (FFT_WEAK_DELTA, DETAIL_FFT_WEAK)
 
 
+# 고주파 비율이 낮으면 → 정상
 def test_verdict_normal_when_hf_low():
     assert _fft_verdict(FFT_WEAK_HF_MIN - 0.001) == (0, DETAIL_FFT_NORMAL)
     assert _fft_verdict(0.0) == (0, DETAIL_FFT_NORMAL)
 
 
+# 판정 기준 값의 순서가 맞음
 def test_tiers_are_ordered():
     # 강한 기준이 약한 기준보다 높고 감점도 더 커야 단계가 의미 있음
     assert 0 < FFT_WEAK_HF_MIN < FFT_SUSPECT_HF_MIN < 1
     assert FFT_SUSPECT_DELTA < FFT_WEAK_DELTA < 0
 
 
+# 판정에 따라 가감점이 정해짐
 def test_delta_follows_verdict():
     # 백색 노이즈(고주파 많음) → 감점 / 많이 흐린 이미지(고주파 적음) → 0
     noisy = _compute_fft(_noise(256, 256))
@@ -162,6 +174,7 @@ def test_connected_to_analyze_forensics(tmp_path):
     )
 
 
+# 이상한 입력 → 오류 대신 중립 결과
 def test_bad_input_is_neutral_through_safe_fft(tmp_path):
     # 흑백 2차원 배열은 cv2.cvtColor 가 예외를 냄 → _safe_fft 가 잡아서 중립
     gray = _noise(64, 64)[:, :, 0]

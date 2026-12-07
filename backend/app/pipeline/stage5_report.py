@@ -12,6 +12,7 @@ from app.pipeline.stage4_ensemble import EnsembleResult
 from app.schemas.analysis import BreakdownItem, ManipulationScope
 
 
+# Stage 5 결과 (조작 범위 + 점수 근거 목록)
 @dataclass
 class ReportResult:
     manipulation_scope: ManipulationScope
@@ -81,6 +82,7 @@ def decide_scope(ensemble: EnsembleResult, model: ModelResult, forensics: Forens
     return ManipulationScope.GLOBAL_AI_GENERATED
 
 
+# 조작 범위 판정 + 점수 근거 목록을 한 번에 만듦
 def build_report(
     ensemble: EnsembleResult,
     model: ModelResult,

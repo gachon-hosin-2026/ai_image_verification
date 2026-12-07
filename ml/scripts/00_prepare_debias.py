@@ -1,43 +1,41 @@
-"""
-편향 제거 데이터 준비 (exp004·exp005·exp006) — Synthbuster + RAISE + Tiny-GenImage (+ 직접 찍은 사진), 크기·압축 편향 제거
-
-배경: exp000~002 는 Tiny-GenImage(실사 = 작은 JPEG 웹 사진, AI = 큰 PNG)로 학습해서
-      모델이 생성 흔적 대신 "크기·JPEG 압축"으로 구분하는 지름길을 배움 (논문 "Fake or JPEG?" 2024 과 같은 문제)
-해결: ① 실사에 카메라 원본(RAISE)을 섞고 ② AI 에 최신 상용 생성기(Synthbuster)를 섞고
-      ③ 실사·AI 모두에 "똑같은" 무작위 축소 + 무작위 JPEG 압축을 적용 → 크기·압축으로는 구분 불가능하게 만듦
-
-하위 명령
-  synthbuster : Zenodo 에서 synthbuster.zip(12.4GB) 받기 → 풀기 → 생성기 폴더 찾기 → sb_index.json
-  raise       : RAISE-1k CSV 의 NEF 주소로 원본 받기 → 일반 사진(RGB)으로 변환 → 긴 변 2048 PNG 로 저장
-  tiny        : Hugging Face Tiny-GenImage 에서 실사·생성기별 원본 저장
-  build       : 위 재료에서 골라 편향 제거 처리 → ml/data/raw/ 에 저장 + ml/data/manifests/base.csv 작성
-  add-real    : 직접 찍은 사진 등 실사 폴더를 같은 편향 제거로 처리해 기존 base.csv 에 추가 (exp005: 내 폰 사진)
-
-실행 순서 (Colab 기준, GPU 는 04 부터 필요)
-  python scripts/00_prepare_debias.py synthbuster                     # 12.4GB, aria2c 로 받으면 빠름
-  python scripts/00_prepare_debias.py raise --csv RAISE_1k.csv --max 500   # CSV 는 RAISE 사이트에서 직접 신청
-  python scripts/00_prepare_debias.py tiny --per-gen 500
-  python scripts/00_prepare_debias.py build --clean                   # → data/manifests/base.csv (exp004)
-  python scripts/00_prepare_debias.py add-real --src 내사진폴더 --source phone   # (exp005)
-  python scripts/02_normalize.py --manifest data/manifests/base.csv --size 256  # 이후 03 → 04 → 05 → 06 는 기존과 같음
-
-  exp006 (사진을 덜 줄이기): 짧은 변 448~512 로만 줄이고, 그보다 작은 원본은 뺌 → 02 는 --size 448
-  python scripts/00_prepare_debias.py build --clean --per-gen 300 --short-min 448 --short-max 512 --min-short 448 --reserve-real 900
-  python scripts/00_prepare_debias.py add-real --src 내사진폴더 --source phone --short-min 448 --short-max 512 --min-short 448
-  → 04 는 input_mode: crop5 (448 영역의 224 조각 5개 중 하나로 학습, 서버·평가는 5개 평균)
-
-데이터 출처·라이선스 (모두 비상업 연구·교육용, 이미지는 Git 에 올리지 않음)
-  - Synthbuster: Zenodo 10066460, CC BY-NC-SA 4.0
-  - RAISE-1k: http://loki.disi.unitn.it/RAISE/ (신청서 + 약관 동의, 논문 인용 필요: Dang-Nguyen et al., ACM MMSys 2015)
-  - Tiny-GenImage: Hugging Face TheKernel01/Tiny-GenImage, CC BY-NC-SA 4.0
-
-서버(Stage 3) 추론 규칙과 짝 (exp004·005): 짧은 변을 288 로 줄임(작으면 그대로) → 가운데 256 → 224
-  (exp006: 짧은 변 480 → 가운데 448 → 224 조각 5개의 실사 확률 평균, backbones.five_crops)
-학습 때 짧은 변을 [256, 320] 에서 무작위로 줄이므로 288 은 학습 범위 한가운데
-- 범위를 좁게 잡은 이유: 실사 대부분(ImageNet)은 원래 짧은 변 ~375 라 더 키울 수 없음 → 범위가 넓으면 "크면 AI" 꼼수가 생김
-- 원래 256px 인 생성기(ADM·VQDM·GLIDE)는 뺌: 축소를 한 번도 안 거쳐서 "축소 흔적 없으면 AI" 꼼수가 생김
-- 덤: 큰 사진도 288 로 줄여 가운데 256 을 보므로 사진 대부분(짧은 변의 89%)을 보고 판단함
-"""
+# 편향 제거 데이터 준비 (exp004·exp005·exp006) — Synthbuster + RAISE + Tiny-GenImage (+ 직접 찍은 사진), 크기·압축 편향 제거
+#
+# 배경: exp000~002 는 Tiny-GenImage(실사 = 작은 JPEG 웹 사진, AI = 큰 PNG)로 학습해서
+#       모델이 생성 흔적 대신 "크기·JPEG 압축"으로 구분하는 지름길을 배움 (논문 "Fake or JPEG?" 2024 과 같은 문제)
+# 해결: ① 실사에 카메라 원본(RAISE)을 섞고 ② AI 에 최신 상용 생성기(Synthbuster)를 섞고
+#       ③ 실사·AI 모두에 "똑같은" 무작위 축소 + 무작위 JPEG 압축을 적용 → 크기·압축으로는 구분 불가능하게 만듦
+#
+# 하위 명령
+#   synthbuster : Zenodo 에서 synthbuster.zip(12.4GB) 받기 → 풀기 → 생성기 폴더 찾기 → sb_index.json
+#   raise       : RAISE-1k CSV 의 NEF 주소로 원본 받기 → 일반 사진(RGB)으로 변환 → 긴 변 2048 PNG 로 저장
+#   tiny        : Hugging Face Tiny-GenImage 에서 실사·생성기별 원본 저장
+#   build       : 위 재료에서 골라 편향 제거 처리 → ml/data/raw/ 에 저장 + ml/data/manifests/base.csv 작성
+#   add-real    : 직접 찍은 사진 등 실사 폴더를 같은 편향 제거로 처리해 기존 base.csv 에 추가 (exp005: 내 폰 사진)
+#
+# 실행 순서 (Colab 기준, GPU 는 04 부터 필요)
+#   python scripts/00_prepare_debias.py synthbuster                     # 12.4GB, aria2c 로 받으면 빠름
+#   python scripts/00_prepare_debias.py raise --csv RAISE_1k.csv --max 500   # CSV 는 RAISE 사이트에서 직접 신청
+#   python scripts/00_prepare_debias.py tiny --per-gen 500
+#   python scripts/00_prepare_debias.py build --clean                   # → data/manifests/base.csv (exp004)
+#   python scripts/00_prepare_debias.py add-real --src 내사진폴더 --source phone   # (exp005)
+#   python scripts/02_normalize.py --manifest data/manifests/base.csv --size 256  # 이후 03 → 04 → 05 → 06 는 기존과 같음
+#
+#   exp006 (사진을 덜 줄이기): 짧은 변 448~512 로만 줄이고, 그보다 작은 원본은 뺌 → 02 는 --size 448
+#   python scripts/00_prepare_debias.py build --clean --per-gen 300 --short-min 448 --short-max 512 --min-short 448 --reserve-real 900
+#   python scripts/00_prepare_debias.py add-real --src 내사진폴더 --source phone --short-min 448 --short-max 512 --min-short 448
+#   → 04 는 input_mode: crop5 (448 영역의 224 조각 5개 중 하나로 학습, 서버·평가는 5개 평균)
+#
+# 데이터 출처·라이선스 (모두 비상업 연구·교육용, 이미지는 Git 에 올리지 않음)
+#   - Synthbuster: Zenodo 10066460, CC BY-NC-SA 4.0
+#   - RAISE-1k: http://loki.disi.unitn.it/RAISE/ (신청서 + 약관 동의, 논문 인용 필요: Dang-Nguyen et al., ACM MMSys 2015)
+#   - Tiny-GenImage: Hugging Face TheKernel01/Tiny-GenImage, CC BY-NC-SA 4.0
+#
+# 서버(Stage 3) 추론 규칙과 짝 (exp004·005): 짧은 변을 288 로 줄임(작으면 그대로) → 가운데 256 → 224
+#   (exp006: 짧은 변 480 → 가운데 448 → 224 조각 5개의 실사 확률 평균, backbones.five_crops)
+# 학습 때 짧은 변을 [256, 320] 에서 무작위로 줄이므로 288 은 학습 범위 한가운데
+# - 범위를 좁게 잡은 이유: 실사 대부분(ImageNet)은 원래 짧은 변 ~375 라 더 키울 수 없음 → 범위가 넓으면 "크면 AI" 꼼수가 생김
+# - 원래 256px 인 생성기(ADM·VQDM·GLIDE)는 뺌: 축소를 한 번도 안 거쳐서 "축소 흔적 없으면 AI" 꼼수가 생김
+# - 덤: 큰 사진도 288 로 줄여 가운데 256 을 보므로 사진 대부분(짧은 변의 89%)을 보고 판단함
 from __future__ import annotations
 
 import argparse
@@ -71,10 +69,12 @@ TINY_REPO = "TheKernel01/Tiny-GenImage"
 ML_DIR = Path(__file__).resolve().parents[1]  # ml/ 폴더
 
 
+# 비교용 이름 (소문자 + 영문·숫자만)
 def norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
+# 바로 출력 (Colab 에서 늦게 보이지 않게)
 def log(msg: str) -> None:
     print(msg, flush=True)
 
@@ -107,6 +107,7 @@ def sb_generator(folder_name: str) -> str | None:
     return None
 
 
+# 큰 파일 받기 (.part 로 받다가 다 받으면 이름 바꿈, 1GB 마다 진행 상황 출력)
 def download(url: str, dst: Path, chunk: int = 8 << 20) -> None:
     import requests
 
@@ -126,6 +127,7 @@ def download(url: str, dst: Path, chunk: int = 8 << 20) -> None:
     tmp.rename(dst)
 
 
+# synthbuster 명령: 받기 → 풀기 → 생성기 폴더 찾기 → sb_index.json
 def cmd_synthbuster(a) -> None:
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
@@ -166,6 +168,7 @@ def cmd_synthbuster(a) -> None:
 
 # ── RAISE ───────────────────────────────────────────────────────────
 
+# RAISE CSV → (사진 ID, 원본 주소) 목록
 def _raise_rows(csv_path: Path) -> list[tuple[str, str]]:
     with open(csv_path, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
@@ -187,6 +190,7 @@ def _raise_rows(csv_path: Path) -> list[tuple[str, str]]:
     return out
 
 
+# RAW(NEF 등)·일반 이미지 → RGB 이미지
 def _decode(path: Path) -> Image.Image:
     if path.suffix.lower() in {".nef", ".dng", ".cr2", ".arw"}:
         import rawpy
@@ -204,6 +208,7 @@ def _decode(path: Path) -> Image.Image:
     return Image.fromarray(cv2.cvtColor(arr, cv2.COLOR_BGR2RGB))
 
 
+# RAISE 사진 1장 받기 → 변환 → 긴 변 max_side PNG 로 저장 (실패하면 다시 시도)
 def _fetch_one(rid: str, url: str, out_dir: Path, max_side: int, retries: int = 3) -> str:
     import requests
 
@@ -234,6 +239,7 @@ def _fetch_one(rid: str, url: str, out_dir: Path, max_side: int, retries: int = 
     return f"fail: {err}"
 
 
+# raise 명령: RAISE 원본 여러 장을 동시에 받기
 def cmd_raise(a) -> None:
     rows = _raise_rows(Path(a.csv))
     random.Random(a.seed).shuffle(rows)
@@ -259,6 +265,7 @@ def cmd_raise(a) -> None:
 
 # ── Tiny-GenImage ───────────────────────────────────────────────────
 
+# 파일 앞부분으로 확장자 추측 (모르면 .png)
 def _ext(b: bytes) -> str:
     if b[:3] == b"\xff\xd8\xff":
         return ".jpg"
@@ -269,6 +276,7 @@ def _ext(b: bytes) -> str:
     return ".png"
 
 
+# tiny 명령: Tiny-GenImage 에서 실사·생성기별 원본 저장
 def cmd_tiny(a) -> None:
     from datasets import Image as HFImage, concatenate_datasets, load_dataset
 
@@ -309,6 +317,9 @@ def cmd_tiny(a) -> None:
 LOSSY = {"JPEG", "MPO", "HEIF", "HEIC", "AVIF"}  # 원래 손실 압축으로 저장된 형식 (MPO = 갤럭시·아이폰의 여러 장 JPEG)
 
 
+# 편향 제거 처리 1장
+# 1. 무작위 크기로 축소 → 확률에 따라 JPEG(무작위 품질) 또는 PNG 로 저장
+# 2. 같은 사진은 항상 같은 결과 (시드 + 이름으로 난수 고정)
 def debias(img: Image.Image, key: str, a, lossy_src: bool = False) -> tuple[bytes, str, dict]:
     rng = np.random.default_rng(int(hashlib.sha256(f"{a.seed}:{key}".encode()).hexdigest()[:12], 16))
     img = img.convert("RGB")
@@ -339,17 +350,20 @@ def debias(img: Image.Image, key: str, a, lossy_src: bool = False) -> tuple[byte
     return buf.getvalue(), ".png", {"short": min(img.size), "q": 0, "hist": hist}
 
 
+# 같은 원본에서 나온 사진 묶음 ID (학습·검증에 나눠 들어가지 않게)
 def _group_id(source: str, stem: str) -> str:
     m = RAISE_ID.search(stem)
     return f"raise-{m.group(0).lower()}" if m else f"{source}-{stem}"
 
 
+# 정렬 후 시드로 섞어서 n 장 고름 (n 0 이면 전부)
 def _pick(paths: list[str], n: int, seed: int) -> list[str]:
     paths = sorted(paths)
     random.Random(seed).shuffle(paths)
     return sorted(paths[:n]) if n > 0 else sorted(paths)
 
 
+# 폴더 안 이미지 파일 목록 (폴더가 없으면 빈 목록)
 def _list(folder: Path) -> list[str]:
     return [str(p) for p in sorted(folder.glob("*")) if p.suffix.lower() in EXTS] if folder.exists() else []
 
@@ -370,6 +384,7 @@ def _big(paths: list[str], min_short: int, label: str = "") -> list[str]:
     return keep
 
 
+# build 명령: 재료에서 골라 편향 제거 → data/raw/ 저장 + base.csv 작성
 def cmd_build(a) -> None:
     ml = Path(a.ml_dir).resolve()
     sys.path.insert(0, str(ml))
@@ -520,6 +535,7 @@ def cmd_add_real(a) -> None:
     (ml / "data/raw/PREPARE_SUMMARY.json").write_text(json.dumps(s, ensure_ascii=False, indent=2))
 
 
+# 하위 명령 인자 정의 → 고른 명령 실행
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(required=True)

@@ -82,6 +82,7 @@ def fieldtest_rows(root: Path) -> list[dict[str, str]]:
     return rows
 
 
+# AUC 계산 (순위 합 방식)
 def auc(pos: np.ndarray, neg: np.ndarray) -> float:
     # 실사(pos)의 실사 확률이 AI(neg) 보다 높을 확률 (동점 0.5)
     if len(pos) == 0 or len(neg) == 0:
@@ -100,6 +101,7 @@ def auc(pos: np.ndarray, neg: np.ndarray) -> float:
     return float((ranks[: len(pos)].sum() - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg)))
 
 
+# 변형·생성기별 정답률·AUC 요약
 def summarize(preds: list[dict], name: str, onnx: str) -> list[dict]:
     out = []
     by_variant: dict[str, list[dict]] = defaultdict(list)
@@ -130,6 +132,7 @@ def summarize(preds: list[dict], name: str, onnx: str) -> list[dict]:
     return out
 
 
+# 이미지마다 서버와 같은 전처리로 실사 확률 계산 → 결과·요약 저장
 def main() -> None:
     ap = argparse.ArgumentParser(description="서비스 경로(backend Stage 0·3 + detector.onnx) 그대로 시험")
     src = ap.add_mutually_exclusive_group(required=True)

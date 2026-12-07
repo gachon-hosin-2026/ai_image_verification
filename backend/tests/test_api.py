@@ -41,6 +41,7 @@ def test_analyze_image_contract(client, auth, jpeg_bytes):
             assert client.get(url).status_code == 200
 
 
+# PNG 도 분석됨
 def test_png_also_ok(client, auth, png_bytes):
     r = client.post("/api/v1/analyze/image", headers=auth, files={"file": ("a.png", png_bytes, "image/png")})
     assert r.status_code == 200
@@ -54,28 +55,33 @@ def test_requires_access_key(client, jpeg_bytes):
     assert r.status_code == 401
 
 
+# 이미지가 아닌 파일 → 400
 def test_rejects_fake_image(client, auth):
     r = client.post("/api/v1/analyze/image", headers=auth, files={"file": ("fake.jpg", b"not an image", "image/jpeg")})
     assert r.status_code == 400
 
 
+# 내부·사설 IP 주소 URL 은 막음 (서버 내부 접근 방지) → 400
 def test_blocks_private_url(client, auth):
     for url in ["http://127.0.0.1/a.jpg", "http://169.254.169.254/latest", "http://192.168.0.1/x.png", "http://10.0.0.1/"]:
         r = client.post("/api/v1/analyze/url", headers=auth, json={"url": url})
         assert r.status_code == 400, url
 
 
+# API 문서는 접근 키가 있어야 열림
 def test_docs_locked_without_key(client):
     assert client.get("/openapi.json").status_code == 401
     assert client.get("/openapi.json", params={"key": "test-access-key"}).status_code == 200
 
 
+# 보안 헤더가 붙음
 def test_security_headers(client):
     h = client.get("/health").headers
     assert h["x-content-type-options"] == "nosniff"
     assert h["x-frame-options"] == "DENY"
 
 
+# IP 별 횟수 제한: 한도를 넘으면 막히고, 다른 IP 는 영향 없음
 def test_rate_limiter_blocks_after_limit():
     rl = RateLimiter(per_minute=3)
     assert [rl.check("1.2.3.4") for _ in range(3)] == [0, 0, 0]
@@ -126,6 +132,7 @@ def test_train_consent_saved(client, auth, png_bytes):
         assert db.get(Analysis, no).train_consent is False   # 기본값은 동의 안 함
 
 
+# 예전 DB 에 새 컬럼이 자동으로 추가됨
 def test_old_db_gets_new_column(tmp_path):
     # 예전 버전 DB(train_consent 컬럼 없음)에 서버를 켜면 컬럼이 자동으로 추가돼야 함
     from sqlalchemy import create_engine, inspect, text

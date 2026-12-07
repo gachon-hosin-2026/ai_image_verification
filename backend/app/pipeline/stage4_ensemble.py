@@ -41,6 +41,7 @@ SCORE_MODE_DL = "dl"
 SCORE_MODE_META = "meta"
 
 
+# Stage 4 결과 (최종 점수 + 등급)
 @dataclass
 class EnsembleResult:
     authenticity_score: int  # 0~100

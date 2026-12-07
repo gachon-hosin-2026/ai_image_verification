@@ -27,6 +27,7 @@ from common import artifacts_dir, load_config, rel  # noqa: E402
 KNOWN_DIMS = {("open_clip", "ViT-L-14"): 768, ("open_clip", "ViT-B-16"): 512, ("timm", "convnext_tiny"): 768}
 
 
+# 측정용 임시 헤드(head.joblib) 저장 → 06_export_onnx.py 가 그대로 사용 (진짜 헤드가 있으면 덮어쓰지 않음)
 def main() -> None:
     ap = argparse.ArgumentParser(description="측정용 임시 헤드 → head.joblib")
     ap.add_argument("--config", required=True)
