@@ -143,7 +143,7 @@ def _decode_y(raw_bytes: bytes) -> tuple[np.ndarray, np.ndarray] | None:
     if not raw_bytes:
         return None
     with Image.open(io.BytesIO(raw_bytes)) as im:
-        if im.format != "JPEG" or im.mode not in ("RGB", "L"):
+        if im.format not in ("JPEG", "MPO") or im.mode not in ("RGB", "L"):  # MPO 첫 장 = JPEG (stage0 설명)
             return None
         size = im.size
         if min(size) < DQ_MIN_SIDE:
