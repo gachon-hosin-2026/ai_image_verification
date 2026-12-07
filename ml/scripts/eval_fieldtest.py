@@ -13,7 +13,7 @@
 #    - artifacts/eval/<name>/preds.csv : 파일마다 점수 (파일 이름 포함 → 커밋 안 함)
 #    - experiments/eval/<name>.csv     : 경로·라벨·출처별 요약 (파일 이름 없음 → 커밋)
 #    - AI 판정 = 최종 점수 55 미만 (등급 "경고"·"위험"), 딥러닝만 = 실사 확률 0.5 미만
-# 7. ⚠️ 시험 전용. 결과를 보고 기준값·학습을 바꿨다면 그 뒤 수치에는 "튜닝 후" 표시
+# 7. 시험 전용. 결과를 보고 기준값·학습을 바꿨다면 그 뒤 수치에는 "튜닝 후" 표시
 #
 # 사용 예 (ml/ 폴더, backend 패키지 + pillow-heif):
 #   python scripts/eval_fieldtest.py --dir ../../realtest --name fieldtest_v1 --source "1796*=gemini"

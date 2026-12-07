@@ -3,7 +3,7 @@
 # 2. 파일 이름이 "묶음이름_경로.확장자" (예: hosun_s23_01_orig.jpg, hosun_s23_01_bunjang.jpg) 이면
 #    같은 묶음의 orig 와 비교해서 "얼마나 줄었는지(배율)" 도 계산함
 # 3. 결과는 화면 표 + CSV 로 저장 → 우리 학습 범위(짧은 변 256~320 축소, JPEG 60~95)와 비교하는 데 씀
-# ⚠️ 분석만 함. 이미지를 학습·시험 데이터로 복사하거나 바꾸지 않음
+# 분석만 함. 이미지를 학습·시험 데이터로 복사하거나 바꾸지 않음
 #
 # 사용 예:
 #   python scripts/inspect_images.py --dir "D:\realtest\platform" --out experiments/platform_inspect.csv
@@ -168,14 +168,14 @@ def main() -> None:
             line += f" · 짧은 변 {min(shorts)}~{max(shorts)}"
             small = sum(s < TRAIN_SHORT_MIN for s in shorts)
             if small:
-                line += f" (⚠️ {TRAIN_SHORT_MIN} 미만 {small}장)"
+                line += f" ({TRAIN_SHORT_MIN} 미만 {small}장)"
         if scales:
             line += f" · 원본 대비 {min(scales)}~{max(scales)}배"
         if qs:
             line += f" · JPEG 품질 {qs}"
             low = sum(_q_num(r.get("jpeg_q")) < TRAIN_Q_MIN for r in rs if r.get("jpeg_q"))
             if low:
-                line += f" (⚠️ {TRAIN_Q_MIN} 미만 {low}장)"
+                line += f" ({TRAIN_Q_MIN} 미만 {low}장)"
         gps = sum(r.get("exif_gps") == "있음" for r in rs)
         line += f" · EXIF {exifs[:3]}" + (f" · GPS 남음 {gps}장" if gps else "")
         print(line)

@@ -61,9 +61,9 @@ def _load_mock_stage3(cfg: Settings, models_dir: Path) -> Any:
     try:
         session = stage3_model.load_model(path)
     except Exception as e:  # 파일 없음(FileNotFoundError)·형식 오류(ValueError)·onnxruntime 오류 모두
-        logger.warning("⚠️ Mock 딥러닝 모델 로드 실패 → 딥러닝은 '기능 구현 안됨' 으로 계속: %s", e)
+        logger.warning("Mock 딥러닝 모델 로드 실패 → 딥러닝은 '기능 구현 안됨' 으로 계속: %s", e)
         return None
-    logger.info("🧠 Mock 모드에서 딥러닝 모델 사용: %s (점수는 계속 Mock)", path.name)
+    logger.info("Mock 모드에서 딥러닝 모델 사용: %s (점수는 계속 Mock)", path.name)
     return session
 
 
@@ -77,13 +77,13 @@ async def lifespan(app: FastAPI):
     ensure_sample_artifacts()
 
     if settings.auth_enabled:
-        logger.info("🔒 접근 키 사용 중 — 분석 API 와 /docs 는 키가 있어야 열립니다.")
+        logger.info("접근 키 사용 중 — 분석 API 와 /docs 는 키가 있어야 열립니다.")
     else:
-        logger.warning("⚠️ ACCESS_KEY 가 비어 있습니다. 외부 공개(터널) 전에 .env 에 접근 키를 넣으세요.")
+        logger.warning("ACCESS_KEY 가 비어 있습니다. 외부 공개(터널) 전에 .env 에 접근 키를 넣으세요.")
 
     models = LoadedModels()
     if settings.USE_MOCK_PIPELINE:
-        logger.info("🧪 Mock 모드로 시작합니다. (MOCK_STAGE3=%s)", settings.MOCK_STAGE3)
+        logger.info("Mock 모드로 시작합니다. (MOCK_STAGE3=%s)", settings.MOCK_STAGE3)
         models.onnx_session = _load_mock_stage3(settings, MODELS_DIR)
     else:
         # 모델은 여기서만 불러옴 (요청마다 불러오기 금지)
@@ -93,10 +93,10 @@ async def lifespan(app: FastAPI):
             models.onnx_session = stage3_model.load_model(MODELS_DIR / settings.ONNX_MODEL_FILE)
             if settings.SCORE_MODE == stage4_ensemble.SCORE_MODE_META:
                 models.meta_classifier = stage4_ensemble.load_meta_classifier(MODELS_DIR / settings.META_CLASSIFIER_FILE)
-            logger.info("✅ 모델 로드 완료 (점수 방식: %s)", settings.SCORE_MODE)
+            logger.info("모델 로드 완료 (점수 방식: %s)", settings.SCORE_MODE)
         except (NotImplementedError, FileNotFoundError, OSError, ValueError) as e:
             # 모델이 없거나 형식이 달라도 서버는 켜짐. 대신 분석 요청에는 503
-            logger.warning("⚠️ 모델 로드 실패: %s", e)
+            logger.warning("모델 로드 실패: %s", e)
     app.state.models = models
     # 동시 분석 수 제한 (core/concurrency.py)
     app.state.analysis_slots = AnalysisSlots(settings.MAX_CONCURRENT_ANALYSES, settings.MAX_QUEUED_ANALYSES)

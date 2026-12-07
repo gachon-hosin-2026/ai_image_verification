@@ -160,7 +160,7 @@ def main() -> None:
         if new:
             w.writeheader()
         w.writerows(rows)
-    print(f"\n✅ 저장: {out.relative_to(HERE.parents[1]).as_posix()}")
+    print(f"\n저장: {out.relative_to(HERE.parents[1]).as_posix()}")
 
 
 if __name__ == "__main__":

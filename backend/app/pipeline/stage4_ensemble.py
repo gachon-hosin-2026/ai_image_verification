@@ -5,7 +5,7 @@
 #      → Stage 2(FFT·ELA)는 점수 대신 Stage 5 조작 범위 판정과 근거 표시에 씀
 #    - meta: Stage 1~3 수치를 메타 분류기(XGBoost 등)에 넣어 실사 확률을 구하고 0~100 점으로 바꿈
 # 2. 점수 → 등급 변환(score_to_grade)은 API 계약으로 고정
-# 3. ⚠️ 점수 방향 절대 반전 금지: 높을수록 실사, 낮을수록 AI
+# 3. 점수 방향 절대 반전 금지: 높을수록 실사, 낮을수록 AI
 # 4. 분류기 파일은 ml/scripts/08_train_meta.py 가 만든 meta_xgb.joblib (backend/models/, Git 에는 안 올림)
 from __future__ import annotations
 

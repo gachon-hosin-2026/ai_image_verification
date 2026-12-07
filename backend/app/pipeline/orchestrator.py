@@ -48,7 +48,7 @@ DL_NEUTRAL_PROB = 0.5
 # 7. 6 = FFT 판정 2단계(-5/-3) + 기준값 0.03 → 0.015·0.0071 (feat/forensics-fft-threshold, 내역서의 감점, 문구가 바뀜)
 # 8. 7 = 실제 모드 Stage 4 dl 방식(딥러닝 점수 + 메타데이터 가감점) + Stage 5 조작 범위 판정 (feat/stage4-5-demo)
 # 9. 8 = 의심 영역 지도에 DQ 결합 (그림만 바뀜, 점수·수치 그대로)
-# ⚠️ models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
+# models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
 PIPELINE_VERSION = 8
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
@@ -215,7 +215,7 @@ _GRADE_TO_SCOPE = {
 #    → 불러왔으면 딥러닝 줄·dl_human_prob·Grad-CAM 히트맵이 실제 모델 결과
 #    → 아니면 딥러닝 줄 0점 + "기능 구현 안됨", dl_human_prob·Grad-CAM 은 가짜 ("MOCK" 표시, 화면에서 가림)
 #    → 불러왔는데 추론이 실패하면 딥러닝 줄 "분석 실패" 0점 + dl_human_prob 0.5(중립) + 가짜 히트맵
-# 4. ⚠️ 가짜 점수와 진짜 단계 점수가 섞여서 내역서 합계가 (점수 − 100) 과 맞지 않음 → 화면에 "임시 점수" 로 표시
+# 4. 가짜 점수와 진짜 단계 점수가 섞여서 내역서 합계가 (점수 − 100) 과 맞지 않음 → 화면에 "임시 점수" 로 표시
 # 5. Production 경로(_run_production)는 이 함수와 상관없음
 def _run_mock(
     pre: PreprocessResult,
@@ -281,7 +281,7 @@ def _mock_stage3(models: LoadedModels | None, pre: PreprocessResult, paths: Arti
         try:
             return stage3_model.run_model(models.onnx_session, pre.model_tensor, pre.original_rgb, paths.gradcam)
         except Exception:
-            logger.warning("⚠️ Mock 딥러닝 추론 실패 → 가짜 히트맵으로 계속", exc_info=True)
+            logger.warning("Mock 딥러닝 추론 실패 → 가짜 히트맵으로 계속", exc_info=True)
     _write_mock_gradcam(pre.original_rgb, paths.gradcam)
     return None
 

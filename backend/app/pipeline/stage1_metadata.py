@@ -1,7 +1,7 @@
 # Stage 1 — EXIF·C2PA 메타데이터 분석 코드
 # 1. 원본 바이트를 읽기만 해서 C2PA 서명 → PNG 텍스트·XMP → EXIF 순서로 AI 도구·카메라 흔적을 찾음 → 결과는 status_code(-1/0/+1)로 Stage 4 에 들어감
 # 2. 찾은 흔적을 score_delta·detail 로 바꿈 → Stage 5 내역서(breakdown) 4번째 줄 "EXIF 메타데이터" 에 표시됨
-# 3. ⚠️ 아무 정보도 없으면 무조건 중립(0점). 카카오톡·인스타는 EXIF 를 지우기 때문에 감점하면 진짜 사진이 억울해짐
+# 3. 아무 정보도 없으면 무조건 중립(0점). 카카오톡·인스타는 EXIF 를 지우기 때문에 감점하면 진짜 사진이 억울해짐
 # 4. 어떤 입력이 와도 예외를 밖으로 던지지 않음 → 파싱 오류는 중립 처리라서 분석 전체가 멈추지 않음
 # 5. 이 파일이 직접 하는 반복·정규식·압축 해제에는 모두 상한이 있음 → 공격용 파일(ReDoS·압축폭탄·APNG 프레임 폭탄)로 서버를 오래 붙잡지 못함
 #    (c2pa Reader 는 PNG·WEBP 청크 수만 미리 제한하고, JPEG 은 측정상 빨라서 제한하지 않음)
@@ -26,7 +26,7 @@ META_AI_SIGNATURE = -1
 META_NEUTRAL = 0
 META_CAMERA = 1
 
-# status_code → 내역서 점수 (⚠️ 팀에서 정하면 바꿀 값)
+# status_code → 내역서 점수 (팀에서 정하면 바꿀 값)
 # 1. AI 표시는 일부러 남기는 강한 증거라서 크게 감점
 # 2. 카메라 EXIF 는 위조가 쉬워서 가점을 작게 줌
 # 3. 중립은 항상 0 → EXIF 가 없다고 감점하지 않음
@@ -208,7 +208,7 @@ _C2PA_VENDORS: tuple[tuple[re.Pattern[str], str], ...] = (
 # 1. remote_manifest_fetch=false → 파일 밖(URL)에 있는 원격 매니페스트를 받으러 나가지 않음
 # 2. ocsp_fetch=false → 인증서 폐기 여부(OCSP)를 확인하러 나가지 않음
 # 3. allowed_network_hosts=[] → 허용 호스트를 비워서 혹시 남은 네트워크 요청도 막음
-# 4. ⚠️ SDK 는 모르는 키 이름을 오류 없이 무시함 → 위 이름은 SDK 0.92 DLL 에서 확인한 값. c2pa-python 버전을 올리면 다시 확인할 것
+# 4. SDK 는 모르는 키 이름을 오류 없이 무시함 → 위 이름은 SDK 0.92 DLL 에서 확인한 값. c2pa-python 버전을 올리면 다시 확인할 것
 _C2PA_OFFLINE_SETTINGS = {
     "verify": {"remote_manifest_fetch": False, "ocsp_fetch": False},
     "core": {"allowed_network_hosts": []},
@@ -349,7 +349,7 @@ def _analyze(raw_bytes: bytes, exif_bytes: bytes | None, mime: str) -> MetadataR
         if exif.camera_detail:
             return _finish(result, META_CAMERA, exif.camera_detail)
 
-    # 아무것도 해당 없으면 중립 (⚠️ 이 분기는 지우지 말 것: EXIF 없음 = 감점 금지)
+    # 아무것도 해당 없으면 중립 (이 분기는 지우지 말 것: EXIF 없음 = 감점 금지)
     mention = _first_match(meta.human) or exif.mention
     detail = _neutral_detail(c2pa, exif, meta.error or exif.error, mention)
     if detail == DETAIL_MENTION:

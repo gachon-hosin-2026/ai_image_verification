@@ -79,7 +79,7 @@ def main() -> None:
 
     out_manifest = resolve(args.out_manifest) if args.out_manifest else resolve(args.manifest).with_name("augmented.csv")
     write_manifest(out_rows, out_manifest)
-    print(f"✅ 원본 {len(rows)}장 × 변형 {len(args.variants)}종 → 총 {len(out_rows)}줄")
+    print(f"원본 {len(rows)}장 × 변형 {len(args.variants)}종 → 총 {len(out_rows)}줄")
     print(f"   manifest → {rel(out_manifest)}")
 
 

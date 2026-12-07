@@ -61,7 +61,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 - `127.0.0.1` 로 켜면 같은 와이파이의 다른 기기는 직접 접속할 수 없고, Tailscale 통로로만 들어옵니다. (학교·카페 와이파이에서 더 안전)
 - 확인: http://localhost:8000/health → `{"status":"ok","mode":"mock",...}`
-- 시작 로그에 `🔒 접근 키 사용 중` 이 보이면 키가 적용된 것입니다.
+- 시작 로그에 `접근 키 사용 중` 이 보이면 키가 적용된 것입니다.
 
 ### 4) Tailscale Funnel 로 고정 공개 주소 열기 (터미널 ②)
 
@@ -158,7 +158,7 @@ API 계약(JSON 형식·등급 구간·EXIF 중립), 접근 키, 파일 형식 �
 
 ---
 
-## Step 5. Hugging Face Spaces 배포 (Week 3~4) — ⚠️ 재검토 필요
+## Step 5. Hugging Face Spaces 배포 (Week 3~4) (재검토 필요)
 
 > 2026년 현재 HF Spaces 는 Docker Space 실행에 유료 플랜이 필요하고, 무료 디스크는 재시작 시 초기화됩니다.
 > 학습 데이터를 쌓는 공용 서버는 태연 PC 에서 운영하고, 이 섹션은 회의 후 결정합니다.
@@ -176,7 +176,7 @@ API 계약(JSON 형식·등급 구간·EXIF 중립), 접근 키, 파일 형식 �
    `ACCESS_KEY` 는 **Secrets** 에 넣으세요 (Variables 는 공개됨)
 4. 모델 가중치(`.onnx`, `.joblib`)는 용량이 크므로 **Git LFS** 로 올리세요. (`.gitignore` 에서 `models/*` 제외 규칙을 Space 저장소에서는 지워야 합니다)
 
-⚠️ 무료 Space 의 디스크는 **재시작 시 초기화**됩니다. SQLite 기록과 `static/results` 이미지가 사라지므로,
+주의: 무료 Space 의 디스크는 **재시작 시 초기화**됩니다. SQLite 기록과 `static/results` 이미지가 사라지므로,
 분석 기록을 유지하려면 외부 PostgreSQL 을 `DATABASE_URL` 로 연결하세요.
 
 로컬 Docker 테스트:

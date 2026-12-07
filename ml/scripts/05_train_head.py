@@ -149,7 +149,7 @@ def main() -> None:
         print(f"결과 기록: {rel(RESULTS_CSV)} (+{len(log_rows)}줄) → 커밋하세요")
 
     if any(r["acc"] > 0.95 for r in log_rows if r["variant"] == "orig"):
-        print("⚠️ 정확도가 95% 를 넘습니다. 누수·지름길 학습(파일 형식, 크기 차이)을 먼저 의심하세요.")
+        print("정확도가 95% 를 넘습니다. 누수·지름길 학습(파일 형식, 크기 차이)을 먼저 의심하세요.")
 
 
 if __name__ == "__main__":

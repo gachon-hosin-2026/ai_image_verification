@@ -9,7 +9,7 @@
 # 3. 결과
 #    - artifacts/eval/<name>/preds.csv : 이미지마다 실사 확률 (끊겨도 이어서 계산)
 #    - experiments/eval/<name>.csv     : 묶음별 요약 (커밋) → 생성기별 AI 잡은 비율, 실사 출처별 맞힌 비율, AUC
-# 4. ⚠️ 시험 전용. 이 결과를 보고 기준값·학습을 바꿨다면 그 뒤 수치에는 "튜닝 후" 표시
+# 4. 시험 전용. 이 결과를 보고 기준값·학습을 바꿨다면 그 뒤 수치에는 "튜닝 후" 표시
 #
 # manifest 대신 실환경 테스트셋 폴더(docs/test-set-guide.md 구조)를 바로 줄 수 있음:
 #   testset/own/real/<영문이름>/*, testset/own/ai/<생성기>/*,

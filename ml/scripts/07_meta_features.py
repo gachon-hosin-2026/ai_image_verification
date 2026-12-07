@@ -4,8 +4,8 @@
 #    → 서버와 계산 방식이 어긋날 수 없음. 피처 이름·순서도 backend stage4_ensemble.FEATURE_ORDER 를 씀
 # 2. 기본은 세트 B(메타 분류기 학습)·C(테스트)·D(처음 보는 생성기)만 계산. A 는 헤드 학습에 쓴 세트라 제외
 # 3. 결과 CSV 에 한 줄씩 바로 추가 → 중간에 끊겨도 다시 실행하면 이어서 계산 (같은 path 는 건너뜀)
-# 4. ⚠️ backend 패키지가 필요함: pip install -r ../backend/requirements.txt (ml/.venv 에 같이 설치)
-# 5. ⚠️ detector.onnx 는 서비스에 넣을 모델과 같은 파일, manifest 는 그 모델을 학습한 것과 같은 base 에서 나온 것
+# 4. backend 패키지가 필요함: pip install -r ../backend/requirements.txt (ml/.venv 에 같이 설치)
+# 5. detector.onnx 는 서비스에 넣을 모델과 같은 파일, manifest 는 그 모델을 학습한 것과 같은 base 에서 나온 것
 #    (다른 데이터면 세트 B·C 가 헤드 학습 데이터와 겹칠 수 있음)
 #
 # 사용 예 (ml/ 폴더):

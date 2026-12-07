@@ -76,7 +76,7 @@ def main() -> None:
     out_root = resolve(args.out)
     saved = save_rows(ds, out_root, args.per_class, args.real_per_class, args.split, set(args.generators))
 
-    print(f"✅ 저장 위치: {rel(out_root)}")
+    print(f"저장 위치: {rel(out_root)}")
     for g in args.generators:
         print(f"  {g:<12} {saved[g]:>6}")
     print("다음: 01_build_manifest.py → 02_normalize.py --jpeg-match 96 (ml/README 참고)")

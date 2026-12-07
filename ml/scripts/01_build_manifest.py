@@ -48,7 +48,7 @@ def main() -> None:
     def add(folder: Path, label: int, generator: str, unseen: bool) -> None:
         files = scan(folder)
         if not files:
-            print(f"⚠️ 이미지가 없습니다: {folder}")
+            print(f"이미지가 없습니다: {folder}")
         for p in files:
             # group_id: 출처 + 파일 이름. 나중에 변형본도 이 값을 그대로 물려받음
             group_id = f"{generator}/{p.relative_to(folder).with_suffix('').as_posix()}"
@@ -79,7 +79,7 @@ def main() -> None:
 
     # 세트·라벨별 개수 출력 (실사/AI 균형 확인용)
     count = Counter((r["split"], "real" if r["label"] == LABEL_REAL else "ai") for r in rows)
-    print(f"✅ {len(rows)}장 → {args.out}")
+    print(f"{len(rows)}장 → {args.out}")
     for split in "ABCD":
         print(f"  세트 {split}: 실사 {count[(split, 'real')]:>6}  AI {count[(split, 'ai')]:>6}")
 

@@ -1,6 +1,6 @@
 # 0단계 — OpenFake 시험용 일부만 내려받기 (Hugging Face: ComplexDataLab/OpenFake, CC BY-NC 4.0)
 # 최신 생성기(GPT Image 1.5·2, Nano Banana Pro, Midjourney 7, Flux 2, Seedream 등)에서 우리 모델이 얼마나 맞히는지 보는 "시험 전용" 데이터
-# ⚠️ 학습·메타 분류기·기준값 조정에 쓰지 않음 (manifest 의 split 을 X = 외부 시험 으로 둠)
+# 학습·메타 분류기·기준값 조정에 쓰지 않음 (manifest 의 split 을 X = 외부 시험 으로 둠)
 #
 # 받는 방식 (전체 수 TB 를 받지 않음)
 # 1. 시험 세트는 5GB 파일 여러 개이고, 각 파일은 148장 단위 묶음(row group)으로 나뉘며 생성기가 무작위로 섞여 있음
@@ -201,7 +201,7 @@ def main() -> None:
             mark_done(g)
             print(f"  {n}/{len(groups)} 묶음 완료 · 복원 {restored}장")
         if missing:
-            print(f"  ⚠️ 찾지 못한 사진 {len(missing)}장 (데이터셋이 바뀌었을 수 있음): {list(missing)[:3]}")
+            print(f"  찾지 못한 사진 {len(missing)}장 (데이터셋이 바뀌었을 수 있음): {list(missing)[:3]}")
 
     # 2) 목표 장수까지 새로 받기 (manifest 에 이미 있는 사진은 장수로 세고 줄은 다시 쓰지 않음)
     saved = Counter(key(r["generator"], "real" if r["label"] == str(LABEL_REAL) else "fake") for r in listed.values())
