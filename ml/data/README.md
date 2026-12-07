@@ -1,6 +1,6 @@
 # 데이터
 
-⚠️ **이미지 파일은 Git 에 올리지 않습니다.** (`data/raw`, `data/processed` 는 `.gitignore` 로 막혀 있음)
+이미지 파일은 Git 에 올리지 않습니다. (`data/raw`, `data/processed` 는 `.gitignore` 로 막혀 있음)
 Git 에는 `manifests/` 의 CSV(어떤 이미지가 어느 세트인지)만 올립니다.
 이미지 공유는 팀 Google Drive 또는 Hugging Face Hub(비공개)로 합니다.
 

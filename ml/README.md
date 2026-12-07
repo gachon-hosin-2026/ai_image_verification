@@ -4,7 +4,7 @@
 데이터 준비 → 피처 추출 → 헤드 학습·평가 → ONNX 내보내기를 번호 순서대로 실행합니다.
 서비스 코드는 `backend/`, 모델을 만드는 코드는 `ml/` 로 나눕니다.
 
-> ⚠️ 이 폴더는 CODEOWNERS 대상입니다. PR 은 다른 팀원 1명 승인이 있어야 병합됩니다.
+> 이 폴더는 CODEOWNERS 대상입니다. PR 은 다른 팀원 1명 승인이 있어야 병합됩니다.
 
 ## 폴더 구조
 
@@ -25,7 +25,7 @@ ml/
 │   ├── 06_export_onnx.py       # 백본+헤드 → backend 용 detector.onnx
 │   ├── 07_meta_features.py     # backend Stage 0~3 코드로 Stage 4 입력 7개 계산 (세트 B·C·D)
 │   └── 08_train_meta.py        # Stage 4 메타 분류기 학습·평가 → meta_xgb.joblib
-├── data/                   # ⚠️ 이미지는 Git 에 올리지 않음
+├── data/                   # 이미지는 Git 에 올리지 않음
 │   ├── README.md           #   데이터 받는 곳·폴더 배치
 │   └── manifests/          #   세트별 파일 목록 CSV (이것만 커밋)
 └── experiments/
