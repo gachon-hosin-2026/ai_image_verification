@@ -285,7 +285,8 @@ def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path:
 #    → 보류 칸은 ghost z ≥ GHOST_Z_LOW, 나머지는 (ghost + DQ)/2 ≥ GHOST_DQ_Z_LOW, 덩어리는 합쳐서 GHOST_DQ_MIN_REGION 이상
 # 2. 크기가 다르면 info 로그 후 ghost 만 (Pillow 디코드 크기와 Stage 0 배열 크기가 다른 드문 파일)
 # 3. 나머지(DQ None·실패·JPEG 아님)는 ghost 만 + 지금 기준 → 예전과 같은 그림
-# 4. 모든 칸이 보류여도 결합 분기를 타지만, 그 경우 칸마다 ghost 기준이라 ghost 만 쓸 때와 같은 그림
+# 4. 모든 칸이 보류여도 결합 분기를 탐 → 칸마다 ghost 기준(z ≥ GHOST_Z_LOW)이지만 덩어리는 GHOST_DQ_MIN_REGION(12)
+#    → ghost 만 쓸 때(덩어리 GHOST_MIN_REGION 8)보다 작은 덩어리(8~11 블록)를 덜 칠함 (이슈 #70, 측정도 이 규칙으로 함)
 def _ghost_alpha_with_dq(score: np.ndarray, raw_bytes: bytes, is_jpeg: bool, h: int, w: int) -> np.ndarray:
     dq = _safe_dq(raw_bytes) if is_jpeg else None
     if dq is not None and dq[0].shape == score.shape and dq[1].shape == score.shape:
