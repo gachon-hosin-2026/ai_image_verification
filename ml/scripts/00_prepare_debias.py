@@ -137,7 +137,7 @@ def cmd_synthbuster(a) -> None:
         if not z.exists():
             log(f"⬇️ Synthbuster 다운로드 시작 (12.4GB, 몇 분~수십 분): {a.url}")
             download(a.url, z)
-        log("📦 압축 푸는 중...")
+        log("압축 푸는 중...")
         with zipfile.ZipFile(z) as zf:
             zf.extractall(root)
         if not a.keep_zip:
@@ -161,9 +161,9 @@ def cmd_synthbuster(a) -> None:
         paired = sum(bool(RAISE_ID.search(Path(p).stem)) for p in groups[g])
         log(f"  {g:<14} {len(groups[g]):>5}장  예: {Path(first).parent.name}/{Path(first).name} ({info})  RAISE 짝 이름 {paired}장")
     if unknown:
-        log(f"⚠️ 생성기를 알 수 없는 폴더 (사용 안 함): {dict(unknown)}")
+        log(f"생성기를 알 수 없는 폴더 (사용 안 함): {dict(unknown)}")
     (work / "sb_index.json").write_text(json.dumps(groups, ensure_ascii=False))
-    log(f"\n✅ 목록 저장: {work / 'sb_index.json'}")
+    log(f"\n목록 저장: {work / 'sb_index.json'}")
 
 
 # ── RAISE ───────────────────────────────────────────────────────────
@@ -254,13 +254,13 @@ def cmd_raise(a) -> None:
             res = fut.result()
             stats["fail" if res.startswith("fail") else res] += 1
             if res.startswith("fail") and stats["fail"] <= 5:
-                log(f"  ⚠️ {futs[fut]}: {res}")
+                log(f"  {futs[fut]}: {res}")
             if i % 25 == 0 or i == len(rows):
                 el = time.time() - t0
                 log(f"  {i}/{len(rows)}  (완료 {stats['ok'] + stats['skip']}, 실패 {stats['fail']}, {el / 60:.1f}분 경과, 남은 예상 {el / i * (len(rows) - i) / 60:.0f}분)")
     shutil.rmtree(out / "_tmp", ignore_errors=True)
     n = len(list(out.glob("*.png")))
-    log(f"✅ RAISE 사용 가능 {n}장 ({out})")
+    log(f"RAISE 사용 가능 {n}장 ({out})")
 
 
 # ── Tiny-GenImage ───────────────────────────────────────────────────
@@ -301,7 +301,7 @@ def cmd_tiny(a) -> None:
         for k, ex in zip(idx, ds.select(idx)):
             b = ex["image"]["bytes"]
             (d / f"{ex['hf_split']}_{k:06d}{_ext(b)}").write_bytes(b)
-        log(f"✅ tiny/{folder:<12} {len(idx):>5}장")
+        log(f"tiny/{folder:<12} {len(idx):>5}장")
 
 
 # ── build: 편향 제거 + manifest ─────────────────────────────────────
@@ -398,7 +398,7 @@ def cmd_build(a) -> None:
         sel = _pick(_big(paths, a.min_short, f"{source}/{gen}"), a.per_gen, a.seed)
         items.extend((p, LABEL_AI, source, gen, unseen) for p in sel)
         if not sel:
-            log(f"⚠️ {source}/{gen}: 이미지가 없습니다")
+            log(f"{source}/{gen}: 이미지가 없습니다")
         return len(sel)
 
     n_train_ai = 0
@@ -419,7 +419,7 @@ def cmd_build(a) -> None:
     items.extend((p, LABEL_REAL, "raise", "real-raise", False) for p in raise_sel)
     items.extend((p, LABEL_REAL, "imagenet", "real-imagenet", False) for p in imnet)
     if len(raise_sel) + len(imnet) + a.reserve_real < n_train_ai:
-        log(f"⚠️ 실사가 부족합니다: 실사 {len(raise_sel) + len(imnet)} (+ 추가 예정 {a.reserve_real}) < 학습 AI {n_train_ai}")
+        log(f"실사가 부족합니다: 실사 {len(raise_sel) + len(imnet)} (+ 추가 예정 {a.reserve_real}) < 학습 AI {n_train_ai}")
 
     out_root = ml / "data" / "raw"
     if out_root.exists() and a.clean:
@@ -450,7 +450,7 @@ def cmd_build(a) -> None:
 
     write_manifest(rows, ml / a.out)
     c = Counter((r["split"], "real" if int(r["label"]) == LABEL_REAL else "ai") for r in rows)
-    log(f"\n✅ {len(rows)}장 → {a.out}")
+    log(f"\n{len(rows)}장 → {a.out}")
     for s in "ABCD":
         log(f"  세트 {s}: 실사 {c[(s, 'real')]:>6}  AI {c[(s, 'ai')]:>6}")
     log("\n출처별: " + ", ".join(f"{k} {v}" for k, v in sorted(Counter(f"{r['source']}/{r['generator']}" for r in rows).items())))
@@ -485,7 +485,7 @@ def cmd_add_real(a) -> None:
     if not src:
         sys.exit(f"사진이 없습니다: {a.src}")
     fmt = Counter(p.suffix.lower() for p in src)
-    log(f"📷 {len(src)}장 발견 · 형식 {dict(fmt)}")
+    log(f"{len(src)}장 발견 · 형식 {dict(fmt)}")
     out_dir = ml / "data" / "raw" / "real" / a.source
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -511,7 +511,7 @@ def cmd_add_real(a) -> None:
                                  "group_id": gid, "split": split, "variant": "orig"})
                     infos.append(info)
         except Exception as e:
-            log(f"  ⚠️ 읽기 실패 {p.name}: {e}")
+            log(f"  읽기 실패 {p.name}: {e}")
         return rows, infos
 
     new_rows, infos = [], []
@@ -524,7 +524,7 @@ def cmd_add_real(a) -> None:
     write_manifest(old + new_rows, manifest)
 
     photos = Counter((r["split"]) for r in new_rows[:: max(a.copies, 1)])
-    log(f"\n✅ {len(src)}장 × {a.copies}버전 = {len(new_rows)}줄 추가 → {a.manifest} (전체 {len(old) + len(new_rows)}줄)")
+    log(f"\n{len(src)}장 × {a.copies}버전 = {len(new_rows)}줄 추가 → {a.manifest} (전체 {len(old) + len(new_rows)}줄)")
     log("  사진 수 기준 세트: " + ", ".join(f"{s} {photos[s]}장" for s in "ABC"))
     sh = np.array([i["short"] for i in infos]); qs = np.array([i["q"] for i in infos])
     hs = np.array([i.get("hist", 0) for i in infos])

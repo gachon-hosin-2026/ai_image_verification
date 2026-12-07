@@ -321,7 +321,7 @@ def test_without_c2pa_package(monkeypatch):
 
 # 실제 c2pa 패키지로 매니페스트 없는 이미지 확인
 # 1. JPEG·PNG·깨진 바이트 → 조용히 ('none', None) (패키지 없으면 이 테스트는 건너뜀)
-# 2. ⚠️ 서명된 실제 C2PA 파일로 Reader→JSON→판정을 잇는 테스트는 아직 없음 (알려진 한계, 샘플 파일 필요)
+# 2. 서명된 실제 C2PA 파일로 Reader→JSON→판정을 잇는 테스트는 아직 없음 (알려진 한계, 샘플 파일 필요)
 def test_real_c2pa_reader_no_manifest():
     pytest.importorskip("c2pa")
     for raw, mime in [(_jpeg(), "image/jpeg"), (_png(), "image/png"), (b"garbage", "image/jpeg")]:

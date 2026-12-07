@@ -49,7 +49,7 @@ def main() -> None:
     y = np.repeat([0, 1], 100)  # 0 = AI, 1 = 실사 (06 이 클래스 순서를 확인함)
     pipe = make_pipeline(StandardScaler(), LogisticRegression(max_iter=200)).fit(x, y)
     joblib.dump({"pipeline": pipe, "bench_dummy": True}, out)
-    print(f"✅ 측정용 임시 헤드 저장: {rel(out)} (차원 {dim}) · 점수는 의미 없음")
+    print(f"측정용 임시 헤드 저장: {rel(out)} (차원 {dim}) · 점수는 의미 없음")
 
 
 if __name__ == "__main__":

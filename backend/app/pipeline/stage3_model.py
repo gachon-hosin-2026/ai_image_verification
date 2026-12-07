@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 #    짧은 변이 256 보다 작으면 256 으로 확대 (BICUBIC, ml/scripts/02_normalize.py 와 같음)
 # 2. 가운데 256×256 자르기 (02_normalize --size 256) → 224 로 BICUBIC 리사이즈 (ml/backbones.py load_image)
 # 3. 그다음 ImageNet 평균/표준편차 정규화 (CLIP 정규화로 바꾸는 건 ONNX 안에서 함)
-# ⚠️ Stage 0 의 model_tensor(원본 전체를 224 로 축소)는 학습 방식과 달라서 쓰지 않음
-# ⚠️ 예전 규칙(원본 가운데 256 을 그대로 자름)은 exp002 까지의 모델용. exp004 부터(현재 exp013) 는 이 규칙
+# Stage 0 의 model_tensor(원본 전체를 224 로 축소)는 학습 방식과 달라서 쓰지 않음
+# 예전 규칙(원본 가운데 256 을 그대로 자름)은 exp002 까지의 모델용. exp004 부터(현재 exp013) 는 이 규칙
 RESIZE_SHORT = 288
 CROP_SIZE = 256
 INPUT_SIZE = 224
@@ -71,8 +71,8 @@ def load_model(model_path: Path) -> Any:
     if len(session.get_inputs()) != 1 or "p_real" not in outputs:
         raise ValueError(f"모델 형식이 다릅니다 (입력 1개 + 출력 p_real 필요). 출력: {outputs}")
     if "patch_map" not in outputs:
-        logger.warning("⚠️ 모델에 patch_map 출력이 없어 히트맵 없이 동작합니다. 06_export_onnx.py 로 다시 내보내세요.")
-    logger.info("✅ 딥러닝 모델 로드: %s (출력 %s)", model_path.name, outputs)
+        logger.warning("모델에 patch_map 출력이 없어 히트맵 없이 동작합니다. 06_export_onnx.py 로 다시 내보내세요.")
+    logger.info("딥러닝 모델 로드: %s (출력 %s)", model_path.name, outputs)
     return session
 
 
@@ -102,7 +102,7 @@ def run_model(
     try:
         write_heatmap(original_rgb, None if patch_map is None else np.asarray(patch_map)[0], box, gradcam_out_path)
     except Exception:  # 히트맵은 표시용이라 실패해도 점수 계산은 계속
-        logger.warning("⚠️ 히트맵 저장 실패 → 원본만 저장", exc_info=True)
+        logger.warning("히트맵 저장 실패 → 원본만 저장", exc_info=True)
         _save_plain(original_rgb, gradcam_out_path)
 
     return ModelResult(
@@ -208,7 +208,7 @@ def _save_plain(original_rgb: np.ndarray, out: Path) -> None:
         out.parent.mkdir(parents=True, exist_ok=True)
         imwrite(out, _display_bgr(original_rgb))
     except Exception:
-        logger.warning("⚠️ 원본 저장도 실패: %s", out, exc_info=True)
+        logger.warning("원본 저장도 실패: %s", out, exc_info=True)
 
 
 # 원본 RGB → 표시용 BGR (긴 변 HEATMAP_MAX_SIDE 이하)

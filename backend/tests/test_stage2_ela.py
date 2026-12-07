@@ -163,7 +163,7 @@ def test_uniform_jpeg_no_penalty(tmp_path):
 
 
 # 7. _ela_stats 회귀: 상위 5% 가 고르게 퍼짐 → 0 근처 / 한 귀퉁이에 몰림 → 높음
-#    ⚠️ 상위 5% 가 모두 0 아닌 픽셀이면 원 하나에 몰려도 약 0.78 이 최대(640×480 실측)라서 기준은 0.7
+#    상위 5% 가 모두 0 아닌 픽셀이면 원 하나에 몰려도 약 0.78 이 최대(640×480 실측)라서 기준은 0.7
 #    (두 배열 모두 0 아닌 픽셀이 5% 보다 많음)
 def test_concentration_regression():
     h, w = 480, 640
@@ -332,7 +332,7 @@ def test_handmade_animated_webp():
 
 
 # 16. cv2 로 다시 읽은 결과 = Pillow 로 다시 읽은 결과 (픽셀 하나까지) → 피처 값이 바뀌지 않음
-#     ⚠️ CI 등에서 Pillow·OpenCV 버전이 달라 이 테스트만 깨지면, 라이브러리 차이로 ELA 피처 값이 달라졌다는 뜻
+#     CI 등에서 Pillow·OpenCV 버전이 달라 이 테스트만 깨지면, 라이브러리 차이로 ELA 피처 값이 달라졌다는 뜻
 #        → 결과를 확인하고 버전 고정을 검토할 것 (확인한 버전: Pillow libjpeg-turbo 3.2.0 / OpenCV 5.1.0)
 @pytest.mark.parametrize("seed,h,w", [(1, 480, 640), (2, 640, 480), (3, 33, 47), (4, 240, 320)])
 def test_decode_matches_pillow(seed, h, w):

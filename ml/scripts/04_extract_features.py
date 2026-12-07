@@ -41,7 +41,7 @@ def main() -> None:
     todo = sorted({r["path"] for r in rows} - set(cache))
     print(f"피처 캐시: {rel(cache_path)} (이미 {len(cache)}장, 새로 {len(todo)}장)")
     if not todo:
-        print("✅ 새로 뽑을 이미지가 없습니다.")
+        print("새로 뽑을 이미지가 없습니다.")
         return
 
     model, dim, mean, std = build_backbone(cfg)
@@ -61,7 +61,7 @@ def main() -> None:
     paths = np.array(sorted(cache))
     feats = np.stack([cache[p] for p in paths]).astype(np.float32)
     np.savez_compressed(cache_path, paths=paths, feats=feats)
-    print(f"✅ 저장: {rel(cache_path)} ({len(paths)}장 × {feats.shape[1]}차원)")
+    print(f"저장: {rel(cache_path)} ({len(paths)}장 × {feats.shape[1]}차원)")
 
 
 if __name__ == "__main__":

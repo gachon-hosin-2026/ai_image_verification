@@ -103,7 +103,7 @@ def main() -> None:
                 else:
                     img = exif_upright(im).convert("RGB")
         except Exception as e:  # 깨진 파일은 건너뜀
-            print(f"⚠️ 건너뜀 {src}: {e}")
+            print(f"건너뜀 {src}: {e}")
             skipped += 1
             continue
         img, resized = center_square(img, args.size)
@@ -117,7 +117,7 @@ def main() -> None:
 
     out_manifest = resolve(args.out_manifest) if args.out_manifest else resolve(args.manifest).with_name("normalized.csv")
     write_manifest(out_rows, out_manifest)
-    print(f"✅ {len(out_rows)}장 저장 → {rel(out_dir)}  (건너뜀 {skipped}, 작아서 확대 {upscaled})")
+    print(f"{len(out_rows)}장 저장 → {rel(out_dir)}  (건너뜀 {skipped}, 작아서 확대 {upscaled})")
     print(f"   manifest → {rel(out_manifest)}")
     if args.jpeg_match:
         print(f"   압축 맞추기 (품질 {args.jpeg_match}):")
@@ -129,7 +129,7 @@ def main() -> None:
             if c[(split, True)] or c[(split, False)]:
                 print(f"   세트 {split}: 실사 {c[(split, True)]:>6}  AI {c[(split, False)]:>6}")
     if upscaled > len(out_rows) * 0.2:
-        print("⚠️ 확대된 이미지가 20% 를 넘습니다. 확대 흔적이 실사/AI 한쪽에 몰려 있지 않은지 확인하세요.")
+        print("확대된 이미지가 20% 를 넘습니다. 확대 흔적이 실사/AI 한쪽에 몰려 있지 않은지 확인하세요.")
 
 
 if __name__ == "__main__":

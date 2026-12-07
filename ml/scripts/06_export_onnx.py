@@ -133,7 +133,7 @@ def main() -> None:
         pooled, patches = _patch_features(backbone, xb)
         gap = float((pooled - backbone(xb)).abs().max())
     if gap > 1e-4:
-        sys.exit(f"⚠️ 조각별 특징 경로의 전체 특징이 원래 백본 출력과 다릅니다 (최대 {gap:.5f}).")
+        sys.exit(f"조각별 특징 경로의 전체 특징이 원래 백본 출력과 다릅니다 (최대 {gap:.5f}).")
 
     outputs = ["p_real"] if patches is None else ["p_real", "patch_map"]
     axes = {"input": {0: "batch"}, **{name: {0: "batch"} for name in outputs}}
@@ -156,12 +156,12 @@ def main() -> None:
     got = sess.run(None, {"input": dummy.numpy()})
     diff = max(float(np.abs(r - g).max()) for r, g in zip(ref, got))
     if diff > 1e-3:
-        sys.exit(f"⚠️ PyTorch 와 ONNX 결과 차이가 큽니다 (최대 {diff:.5f}). 내보내기를 확인하세요.")
+        sys.exit(f"PyTorch 와 ONNX 결과 차이가 큽니다 (최대 {diff:.5f}). 내보내기를 확인하세요.")
 
     mb = onnx_path.stat().st_size / 1e6
     heat = "없음 (이 백본은 미지원)" if patches is None else f"patch_map(N,{patches.shape[1]},{patches.shape[2]})"
     ens = f" · 판단층 {len(folds)}개 평균 ({', '.join(names)})" if names else ""
-    print(f"✅ {rel(onnx_path)} ({mb:.1f} MB) · 입력 input(N,3,{size},{size}) → 출력 p_real(N,1) · 히트맵 {heat}{ens} · 오차 {diff:.2e}")
+    print(f"{rel(onnx_path)} ({mb:.1f} MB) · 입력 input(N,3,{size},{size}) → 출력 p_real(N,1) · 히트맵 {heat}{ens} · 오차 {diff:.2e}")
     print("   backend/models/detector.onnx 로 복사해서 사용하세요. (Git 에는 올리지 않음)")
 
 
