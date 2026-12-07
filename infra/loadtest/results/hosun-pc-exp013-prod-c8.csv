@@ -1,0 +1,3 @@
+time,label,cpu,logical_cores,model_file,vus,duration,images,reqs,rps,ok_rate,med_ms,p95_ms,max_ms,server_mem_peak_mb,server_mem_idle_mb,server_cpu_avg,mode,max_concurrent
+2026-12-06T16:53:31,hosun-pc-exp013-prod-c8,"Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",16,detector.onnx (1216MB),8,60s,24,104,1.62,1,3906,10061,15427,2406,1349,58.7,production,8
+2026-12-06T16:54:44,hosun-pc-exp013-prod-c8,"Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",16,detector.onnx (1216MB),16,60s,24,115,1.59,1,8374,15528,23121,2358,1349,56.8,production,8

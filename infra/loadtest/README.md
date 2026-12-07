@@ -9,18 +9,41 @@
 winget install GrafanaLabs.k6          # 한 번만
 pip install psutil                     # backend 패키지가 있는 파이썬에 (ml/.venv 등)
 # backend/models/detector.onnx 필요, 시험 사진은 OpenFake 목록에서 고름 (ml/scripts/00_download_openfake.py)
-python infra/loadtest/run_loadtest.py --label hosun-pc-exp013 --vus 1,2,4,8,16 --duration 60s
+python infra/loadtest/run_loadtest.py --label hosun-pc-exp013-prod --vus 1,2,4,8,16 --duration 60s
+# 동시 분석 수를 바꿔 재려면: MAX_CONCURRENT_ANALYSES=8 python infra/loadtest/run_loadtest.py --label ... (PowerShell 은 $env:MAX_CONCURRENT_ANALYSES=8)
 ```
 
 - 시험용 서버를 별도 포트(8765)로 띄움. 평소 `.env` 는 그대로 두고 아래만 덮어씀
-  - `USE_MOCK_PIPELINE=true` + `MOCK_STAGE3=true` → Stage 1·2·3 은 진짜 계산 (Stage 4·5 는 아직 Mock, 계산량은 작음)
+  - `--mode production` (기본): `USE_MOCK_PIPELINE=false` → 실제 서비스와 같은 Stage 0~5 (점수 방식 `SCORE_MODE`, 기본 dl)
+  - `--mode mock`: `USE_MOCK_PIPELINE=true` + `MOCK_STAGE3=true` → 점수만 Mock (12-04 측정 방식)
   - `CACHE_MATCH=off` (같은 사진도 매번 분석), `RATE_LIMIT_PER_MIN=0`, 접근 키 없음, 임시 DB
+  - 동시 분석 수 제한(`MAX_CONCURRENT_ANALYSES`, 기본 4)은 `.env` 값 그대로 → 결과 CSV 의 `max_concurrent` 칸
 - 시험 사진 24장: 실사·AI 반반 (OpenFake core·reddit, 0.1~11.3MB, 큰 폰 사진 크기 포함)
 - 가상 사용자는 응답을 받자마자 다음 사진을 올림 (쉬는 시간 없음 = 가장 나쁜 경우)
 - 끝나면 서버를 끄고 이번 시험이 만든 결과 이미지만 지움
 - 결과: `results/<label>.csv` 에 한 줄씩 추가
 
-## 결과 (2026-12-04, 호선 PC, exp013)
+## 결과 2 — 실제 모드 (2026-12-06, 호선 PC, exp013, 동시 분석 수 제한 + DQ 포함)
+
+i7-10700 (8코어 16스레드) · Windows 10 · 60초씩 · `results/hosun-pc-exp013-prod*.csv`
+
+| 동시 분석 수 | 동시 사용자 | 처리량 | 응답 중간값 | p95 | 최대 | 서버 메모리 최대 | 서버 CPU 평균 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 (기본) | 1 | 0.71건/초 | 1.1 s | 3.2 s | 5.5 s | 1,783 MB | 22% |
+| 4 | 2 | 1.14건/초 | 1.3 s | 4.3 s | 7.0 s | 2,137 MB | 35% |
+| 4 | 4 | 1.59건/초 | 2.0 s | 6.5 s | 9.6 s | 2,274 MB | 50% |
+| 4 | 8 | 1.43건/초 | 5.0 s | 10.1 s | 14.4 s | 2,101 MB | 47% |
+| 4 | 16 | 1.36건/초 | 11.1 s | 15.8 s | 21.6 s | 1,986 MB | 46% |
+| 8 | 8 | 1.62건/초 | 3.9 s | 10.1 s | 15.4 s | 2,406 MB | 59% |
+| 8 | 16 | 1.59건/초 | 8.4 s | 15.5 s | 23.1 s | 2,358 MB | 57% |
+
+- 모든 요청 성공 (오류 0). 대기 메모리 1,349 MB
+- **메모리는 사용자가 늘어도 약 2.1~2.4GB 에서 멈춤** (결과 1 의 16명 3,044MB → 제한 덕분)
+- 처리량은 결과 1 보다 약 20~30% 낮음: 의심 영역 지도에 DQ(이중 압축 흔적)가 더해짐 (12MP 기준 장당 약 0.35초, #57)
+- 동시 분석 수 8 은 4 보다 처리량 약 15% ↑, 메모리 약 300MB ↑ → 16스레드 PC 에서는 8 도 괜찮음. vCPU 2~4개 VM 은 기본 4 이하로
+- 16명이 동시에 계속 올리면 중간값 약 8~11초 (줄 서서 기다리는 시간). 20명(실행 4 + 대기 16)을 넘으면 503 SERVER_BUSY
+
+## 결과 1 — 점수 Mock (2026-12-04, 호선 PC, exp013, 동시 분석 수 제한 없음)
 
 i7-10700 (8코어 16스레드) · Windows 10 · 60초씩
 
@@ -34,14 +57,14 @@ i7-10700 (8코어 16스레드) · Windows 10 · 60초씩
 
 - 모든 요청 성공 (오류 0). 대기 메모리(모델만 올린 상태) 1,355 MB
 
-## 해석
+## 해석 (결과 1 기준)
 
 1. **처리량은 초당 약 2건에서 멈춤** (동시 8명부터). 그 뒤로 사람이 늘면 처리량은 그대로이고 기다리는 시간만 늘어남 (16명이면 중간값 6.8초)
 2. **큰 사진이 느림:** 1명일 때도 p95 3.6초. 12MP 폰 사진은 Stage 2(ELA·FFT, 원본 해상도)와 디코딩이 오래 걸림
-3. **동시 요청 1개당 메모리 약 100MB 증가.** 지금은 동시 분석 수 제한이 없어서(스레드풀 최대 40) 사람이 몰리면 메모리가 계속 늘어남 → 40명이면 약 5GB 예상
+3. **동시 요청 1개당 메모리 약 100MB 증가.** 당시에는 동시 분석 수 제한이 없어서(스레드풀 최대 40) 사람이 몰리면 메모리가 계속 늘어남 → 40명이면 약 5GB 예상
 4. 이 PC 는 16스레드라 클라우드 VM 보다 빠름. **vCPU 2개 VM 이면 처리량이 1/3~1/4 수준**으로 예상 → VM 에서 다시 재야 함
 
 ## 다음
 
-- 동시 분석 수 제한 (예: 2~4개, 나머지는 줄 서서 대기) → 메모리 상한을 정할 수 있음 (backend, 별도 PR)
-- 클라우드 VM 을 만들면 같은 명령으로 다시 재서 `results/<VM이름>.csv` 추가
+- ~~동시 분석 수 제한~~ → #49 로 완료 (`MAX_CONCURRENT_ANALYSES` 기본 4, 대기 16), 효과는 결과 2
+- 클라우드 VM 을 만들면 같은 명령으로 다시 재서 `results/<VM이름>.csv` 추가 → VM vCPU 에 맞춰 `MAX_CONCURRENT_ANALYSES` 정하기
