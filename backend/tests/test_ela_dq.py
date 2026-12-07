@@ -97,7 +97,7 @@ def test_spliced_region_scores_higher(seed):
     assert z[mask].mean() > z[~mask].mean() + 5
 
 
-# 2. q92 로 한 번만 저장 → 흔적 없음(None) 이거나, 결합 기준(z ≥ 4·8블록 덩어리)으로 칠할 덩어리 없음
+# 2. q92 로 한 번만 저장 → 흔적 없음(None) 이거나, 결합 기준(z ≥ 4·GHOST_DQ_MIN_REGION(12)블록 덩어리)으로 칠할 덩어리 없음
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_single_save_nothing_to_paint(seed):
     z = dq_z(_jpeg(_texture(384, 384, seed), 92))
@@ -713,17 +713,31 @@ def test_dq_map_matches_dq_z():
     assert ela_dq.dq_map(b"") is None
 
 
-# 35. Stage 2: DQ 가 모든 칸을 보류하면 결합 분기를 타고, 이 사진에서는 DQ 없을 때와 같은 그림
-#     → 모든 칸 보류면 칸마다 ghost 기준이라 덩어리 기준(결합 12 / ghost 만 8)만 다름
-#     → 이 사진은 붙인 조각 덩어리가 12블록 이상이고 8~11블록 덩어리가 없어서 그림이 같음 (일반 성질은 32번 테스트)
+# 35. Stage 2: DQ 가 모든 칸을 보류하면 결합 분기(combined_alpha)를 타고,
+#     그림 = ghost 기준(z ≥ GHOST_Z_LOW) + 결합 덩어리 기준(GHOST_DQ_MIN_REGION) 으로 ghost 점수만 칠한 것
+#     → 결합 분기가 돌려준 불투명도를 같은 ghost 점수의 ghost_alpha(min_region=GHOST_DQ_MIN_REGION) 와 직접 비교
+#       (사진의 덩어리 크기와 상관없이 성립, 덩어리 8~11블록 유무에 기대지 않음)
 def test_stage2_all_held_equals_ghost_only(tmp_path, monkeypatch):
     raw, _ = _web_spliced_jpeg()
     pre = preprocess_bytes(raw)
-    monkeypatch.setattr(s2.ela_dq, "dq_map", lambda b: None)
-    plain = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a.png", tmp_path / "a.jpg")
     shape = ghost_map(pre.original_rgb, True).shape
     monkeypatch.setattr(s2.ela_dq, "dq_map", lambda b: (np.zeros(shape, np.float32), np.ones(shape, bool)))
-    calls = _spy_alpha(monkeypatch)
-    held = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b.png", tmp_path / "b.jpg")
-    assert calls == [COMBINED]
-    np.testing.assert_array_equal(_read_rgb(held.ghost_image_path), _read_rgb(plain.ghost_image_path))
+    real_ghost, real_combined = s2.ela_ghost.ghost_alpha, s2.ela_ghost.combined_alpha
+    seen = []
+
+    def spy_ghost(*args, **kwargs):
+        seen.append("ghost")
+        return real_ghost(*args, **kwargs)
+
+    def spy_combined(ghost_z, dq, hold, h, w):
+        out = real_combined(ghost_z, dq, hold, h, w)
+        seen.append((COMBINED, ghost_z.copy(), h, w, out.copy()))
+        return out
+
+    monkeypatch.setattr(s2.ela_ghost, "ghost_alpha", spy_ghost)
+    monkeypatch.setattr(s2.ela_ghost, "combined_alpha", spy_combined)
+    s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b.png", tmp_path / "b.jpg")
+    assert len(seen) == 1 and seen[0][0] == COMBINED
+    _, ghost_z, h, w, alpha = seen[0]
+    assert alpha.any()
+    np.testing.assert_array_equal(alpha, real_ghost(ghost_z, h, w, z_low=GHOST_Z_LOW, min_region=GHOST_DQ_MIN_REGION))
