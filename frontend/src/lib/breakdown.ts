@@ -29,7 +29,7 @@ export function isDlMode(breakdown: BreakdownItem[]): boolean {
   return isReference(breakdown[1]) && isReference(breakdown[2]);
 }
 
-// 참고 줄 문구 안에 의심 신호가 있는지 ("AI 의심", "부분 편집 의심" 등)
+// 참고 줄 문구 안에 의심 신호가 있는지 ("부분 편집 의심")
 // 1. 있으면 화면에서 주의 색 점 → 점수에 안 들어가도 신호를 놓치지 않게
 export function hasSignal(detail: string): boolean {
   return detail.includes("의심");

@@ -27,7 +27,7 @@ FEATURES = {
 def _forensics(local: bool) -> ForensicsResult:
     return ForensicsResult(
         fft_hf_ratio=0.14, fft_slope=-1.85, ela_mean=4.2, ela_std=18.4, ela_top5_concentration=0.6 if local else 0.1,
-        fft_delta=-3, fft_detail="FFT 문구", ela_delta=-10 if local else 0,
+        fft_delta=0, fft_detail="FFT 문구", ela_delta=-10 if local else 0,
         ela_detail=DETAIL_ELA_LOCAL if local else DETAIL_ELA_UNIFORM, ela_image_path=Path("ela.png"),
     )
 
@@ -71,10 +71,10 @@ def test_dl_breakdown_sums_to_score(p, meta_delta):
     assert ("점만 반영" in rows[3].detail) == clipped
 
 
-# meta 모드: 각 단계 가감점을 그대로 보여줌
+# meta 모드: 각 단계 가감점을 그대로 보여줌 (FFT 는 판정하지 않아 0, 이슈 #71 → ELA −10·EXIF +5 로 전달 확인)
 def test_meta_breakdown_keeps_stage_deltas():
     rows = s5.build_breakdown(_model(0.9), _forensics(True), MetadataResult(score_delta=5, detail="x"), _ensemble(90))
-    assert [r.delta for r in rows] == [0, -3, -10, 5]
+    assert [r.delta for r in rows] == [0, 0, -10, 5]
 
 
 # ── 실제 모드 전체 흐름 (가짜 ONNX 모델, 메타 분류기 없음) ──────────

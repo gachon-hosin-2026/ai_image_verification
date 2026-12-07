@@ -93,8 +93,9 @@ DETAIL_ELA_LOSSY_WEBP = "WEBP 압축 원본이라 압축 잔차는 참고용"
 DETAIL_ELA_LOCAL = "일부 영역에 압축 잔차가 몰려 있음 (부분 편집 의심)"
 DETAIL_ELA_UNIFORM = "압축 잔차가 고르게 분포 (특이점 없음)"
 DETAIL_FFT_UNAVAILABLE = "FFT 계산 불가 (중립 처리)"
-# FFT 는 판정하지 않으므로 "의심" 단어를 넣지 않음 (화면이 "의심" 이 든 줄에 주의 점을 띄움)
-# 실제 모드는 Stage 5 가 뒤에 " (참고, 점수 미반영)" 을 붙이므로 괄호를 쓰지 않음 (괄호가 겹치지 않게)
+# FFT 수치만 표시 문구 (Stage 5 "FFT 고주파 스펙트럼" 줄, 판정하지 않으므로 계산 불가 아닐 때 항상 이 문구)
+# 1. "의심" 단어를 넣지 않음 → 화면이 "의심" 이 든 참고 줄에 주의 점을 띄우므로 FFT 줄에는 점이 안 뜸
+# 2. 괄호를 쓰지 않음 → 실제 모드는 Stage 5 가 뒤에 " (참고, 점수 미반영)" 을 붙이므로 괄호가 겹치지 않음
 DETAIL_FFT_VALUES_ONLY = "고주파 비율·기울기 수치만 표시, 넓은 사진 시험에서 AI 구분력이 낮아 판정하지 않음"
 
 # ELA 의심 영역 지도(ghost) 이미지 저장 설정 (화면 표시 전용, 이슈 #31)
@@ -336,8 +337,9 @@ def _compute_fft(original_rgb: np.ndarray) -> FftOutcome:
 
 
 # FFT 판정 → (fft_delta, fft_detail)
-# 1. 어떤 hf_ratio 든 0 + 수치만 표시 문구 → 바뀌는 점수는 fft_delta 를 더하던 Mock 모드 임시 점수뿐
-#    → dl 방식은 원래 FFT 를 점수에 안 넣고, meta 방식은 fft_delta 대신 fft_hf_ratio·fft_slope 값만 피처로 써서 그대로
+# 1. 어떤 hf_ratio 든 0 + 수치만 표시 문구 → 점수는 모든 방식에서 그대로
+#    → 바뀌는 건 내역서 FFT 줄 (Mock·meta 의 delta −5/−3 → 0, 모든 방식의 문구)
+#    → 점수 계산은 fft_delta 를 쓰지 않음 (Mock 은 고정·해시 점수, meta 는 fft_hf_ratio·fft_slope 값만 피처로 씀)
 # 2. 인자는 호출 모양을 유지하려고 남김 → 나중에 판정을 다시 넣을 때 여기만 바꾸면 됨
 def _fft_verdict(hf_ratio: float) -> tuple[int, str]:
     return 0, DETAIL_FFT_VALUES_ONLY

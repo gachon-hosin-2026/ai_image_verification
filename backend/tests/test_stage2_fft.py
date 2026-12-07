@@ -129,8 +129,9 @@ def test_verdict_is_always_zero(hf_ratio):
     assert _fft_verdict(hf_ratio) == (0, DETAIL_FFT_VALUES_ONLY)
 
 
-# 문구에 "의심" 이 없음 (화면이 "의심" 이 든 줄에 주의 점을 띄우므로) → 계산 불가 문구도 같음
-# 수치만 표시 문구는 괄호 없음 → 실제 모드에서 Stage 5 가 붙이는 " (참고, 점수 미반영)" 과 괄호가 겹치지 않음
+# FFT 문구 형식 확인
+# 1. 수치만 표시 문구·계산 불가 문구 모두 "의심" 없음 → 화면이 FFT 줄에 주의 점을 띄우지 않음
+# 2. 수치만 표시 문구는 괄호 없음 → 실제 모드에서 Stage 5 가 붙이는 " (참고, 점수 미반영)" 과 괄호가 겹치지 않음
 def test_details_have_no_suspect_word():
     assert DETAIL_FFT_VALUES_ONLY == "고주파 비율·기울기 수치만 표시, 넓은 사진 시험에서 AI 구분력이 낮아 판정하지 않음"
     assert "의심" not in DETAIL_FFT_VALUES_ONLY

@@ -49,7 +49,7 @@ DL_NEUTRAL_PROB = 0.5
 # 8. 7 = 실제 모드 Stage 4 dl 방식(딥러닝 점수 + 메타데이터 가감점) + Stage 5 조작 범위 판정 (feat/stage4-5-demo)
 # 9. 8 = 의심 영역 지도에 DQ 결합 (그림만 바뀜, 점수·수치 그대로)
 # 10. 9 = FFT 내역서 판정 끔 (delta 항상 0, 수치만 표시 문구, feat/forensics-fft-spectrum, 이슈 #71)
-#     → hf_ratio·slope 값 그대로라 meta 점수도 그대로, 바뀌는 점수는 Mock 모드 임시 점수뿐
+#     → 점수는 모든 방식에서 그대로. 바뀌는 건 내역서 FFT 줄 (Mock·meta 의 delta −5/−3 → 0, 모든 방식의 문구)
 # models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
 PIPELINE_VERSION = 9
 
