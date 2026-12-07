@@ -93,6 +93,8 @@ class LoadedModels:
     meta_classifier: Any = None
     score_mode: str = stage4_ensemble.SCORE_MODE_DL
 
+    # 실제 분석을 할 수 있는지
+    # 1. ONNX 모델은 항상 필요, 메타 분류기는 meta 모드일 때만 필요
     @property
     def ready(self) -> bool:
         if self.onnx_session is None:
@@ -110,6 +112,7 @@ class ArtifactPaths:
     ela: Path
     ghost: Path | None = None
 
+    # 분석 ID 로 결과 이미지 경로 만들기
     @classmethod
     def for_id(cls, analysis_id: str, ext: str) -> "ArtifactPaths":
         return cls(

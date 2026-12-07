@@ -119,6 +119,7 @@ async def _run(request: Request, func, *args, **kwargs):
         raise AppError(f"{e} (개발 중에는 USE_MOCK_PIPELINE=true 로 실행하세요)", code=ErrorCode.NOT_IMPLEMENTED) from e
 
 
+# 서버 시작 때 불러온 모델 묶음 꺼내기
 def _models(request: Request) -> LoadedModels:
     return request.app.state.models
 
@@ -145,6 +146,7 @@ def _analyze_url_sync(url: str, settings: Settings, models: LoadedModels, train_
     )
 
 
+# URL 분석 API (기사·게시글 주소 → 대표 이미지를 받아 분석)
 @router.post("/analyze/url", response_model=AnalysisResponse, summary="URL 이미지 추출 & 분석")
 async def analyze_url(request: Request, body: AnalyzeUrlRequest):
     return await _run(request, _analyze_url_sync, str(body.url), get_settings(), _models(request), body.train_consent)
@@ -182,6 +184,7 @@ def _recompress_sync(analysis_id: str, settings: Settings, models: LoadedModels)
     )
 
 
+# SNS 재압축 테스트 API (저장된 원본을 축소·재압축해서 다시 분석)
 @router.post("/analyze/recompress-test", response_model=RecompressTestResponse, summary="SNS 재압축 스트레스 테스트")
 async def recompress_test(request: Request, body: RecompressTestRequest):
     return await _run(request, _recompress_sync, body.analysis_id, get_settings(), _models(request))
@@ -198,6 +201,7 @@ def _feedback_sync(body: FeedbackRequest) -> FeedbackResponse:
         return FeedbackResponse(feedback_id=fb.id, analysis_id=fb.analysis_id, status="received")
 
 
+# 사용자 피드백 저장 API
 @router.post("/feedback", response_model=FeedbackResponse, status_code=status.HTTP_201_CREATED, summary="사용자 피드백 제출")
 async def submit_feedback(body: FeedbackRequest):
     return await run_in_threadpool(_feedback_sync, body)

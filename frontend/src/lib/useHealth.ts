@@ -18,17 +18,20 @@ const listeners = new Set<() => void>();
 let state: HealthState = INITIAL;
 let timer: ReturnType<typeof setInterval> | null = null;
 
+// /health 한 번 확인 → 실패하면 마지막 서버 정보는 두고 offline 만 표시
 function check() {
   getHealth()
     .then((health) => update({ health, offline: false }))
     .catch(() => update({ health: state.health, offline: true }));
 }
 
+// 상태 바꾸고 쓰는 화면들에 알림
 function update(next: HealthState) {
   state = next;
   listeners.forEach((fn) => fn());
 }
 
+// 화면 등록 (첫 화면이면 확인 시작) → 돌려준 함수로 해제 (마지막 화면이면 멈춤)
 function subscribe(fn: () => void) {
   listeners.add(fn);
   if (!timer) {
@@ -44,6 +47,7 @@ function subscribe(fn: () => void) {
   };
 }
 
+// 화면에서 쓰는 훅: 서버 상태를 돌려줌 (서버 렌더 때는 확인 전 상태)
 export function useHealth(): HealthState {
   return useSyncExternalStore(subscribe, () => state, () => INITIAL);
 }

@@ -30,17 +30,20 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
 
+# 테스트용 API 클라이언트 (서버 시작·종료 과정까지 실행)
 @pytest.fixture(scope="session")
 def client():
     with TestClient(app) as c:
         yield c
 
 
+# 접근 키 헤더
 @pytest.fixture
 def auth():
     return {"X-Access-Key": TEST_KEY}
 
 
+# 무작위 무늬 이미지를 지정한 형식으로 저장한 바이트
 def _image_bytes(fmt: str) -> bytes:
     rng = np.random.default_rng(0)
     arr = (rng.random((120, 160, 3)) * 255).astype("uint8")
@@ -49,11 +52,13 @@ def _image_bytes(fmt: str) -> bytes:
     return buf.getvalue()
 
 
+# 테스트용 JPEG
 @pytest.fixture
 def jpeg_bytes():
     return _image_bytes("JPEG")
 
 
+# 테스트용 PNG
 @pytest.fixture
 def png_bytes():
     return _image_bytes("PNG")

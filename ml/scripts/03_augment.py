@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import read_manifest, rel, resolve, write_manifest  # noqa: E402
 
 
+# JPEG 으로 저장했다 다시 읽기 (압축 흔적 넣기)
 def jpeg(img: Image.Image, quality: int) -> Image.Image:
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=quality)
@@ -26,6 +27,7 @@ def jpeg(img: Image.Image, quality: int) -> Image.Image:
     return Image.open(buf).convert("RGB")
 
 
+# s 배로 크기 바꾸기
 def scale(img: Image.Image, s: float, method=Image.BICUBIC) -> Image.Image:
     w, h = img.size
     return img.resize((max(1, round(w * s)), max(1, round(h * s))), method)
@@ -47,6 +49,7 @@ VARIANTS = {
 }
 
 
+# 원본마다 유통 경로 변형 이미지 저장 → 새 manifest (group_id·split 은 원본 것 그대로)
 def main() -> None:
     ap = argparse.ArgumentParser(description="유통 경로 변형 생성")
     ap.add_argument("--manifest", required=True, help="02_normalize 결과 (normalized.csv)")

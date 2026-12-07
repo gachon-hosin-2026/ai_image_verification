@@ -19,6 +19,7 @@ from common import LABEL_AI, LABEL_REAL, SPLIT_UNSEEN, assign_split, rel, resolv
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
 
+# 폴더 안 이미지 파일 목록 (하위 폴더 포함)
 def scan(folder: Path) -> list[Path]:
     return sorted(p for p in folder.rglob("*") if p.suffix.lower() in IMAGE_EXTS)
 
@@ -32,6 +33,7 @@ def parse_spec(spec: str) -> tuple[Path, str]:
     return resolve(path), gen
 
 
+# 실사·AI·처음 보는 생성기 폴더 → manifest CSV
 def main() -> None:
     ap = argparse.ArgumentParser(description="이미지 목록 만들기 + 세트 분리")
     ap.add_argument("--real", action="append", default=[], help="실사 이미지 폴더 (여러 번 가능). '경로:출처이름' 가능")

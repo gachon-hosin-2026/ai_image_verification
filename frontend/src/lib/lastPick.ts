@@ -15,6 +15,7 @@ const EMPTY: LastPick = { method: null, source: null };
 const listeners = new Set<() => void>();
 let cache: LastPick | null = null;
 
+// 마지막으로 고른 값 읽기 (한 번 읽으면 메모리에 보관, 깨졌으면 빈 값)
 function read(): LastPick {
   if (cache) return cache;
   try {
@@ -26,6 +27,7 @@ function read(): LastPick {
   return cache;
 }
 
+// 고른 값 저장 → 쓰는 화면들에 알림
 function write(next: LastPick) {
   cache = next;
   try {

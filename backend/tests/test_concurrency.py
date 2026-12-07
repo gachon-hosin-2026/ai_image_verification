@@ -14,6 +14,7 @@ from app.core.errors import AppError, ErrorCode
 from app.main import app
 
 
+# 1. 동시에 실행되는 수가 limit 를 넘지 않음
 def test_limit_caps_running():
     async def main():
         slots = AnalysisSlots(limit=2, max_waiting=0)
@@ -33,6 +34,7 @@ def test_limit_caps_running():
     assert running == 0 and waiting == 0
 
 
+# 1. limit 0 이면 제한 없이 한꺼번에 실행
 def test_zero_limit_means_no_limit():
     async def main():
         slots = AnalysisSlots(limit=0)
@@ -53,6 +55,7 @@ def test_zero_limit_means_no_limit():
     assert asyncio.run(main()) == 5
 
 
+# 2. 대기 줄이 꽉 차면 SERVER_BUSY(503) + Retry-After
 def test_full_queue_raises_server_busy():
     async def main():
         slots = AnalysisSlots(limit=1, max_waiting=1)
@@ -79,6 +82,7 @@ def test_full_queue_raises_server_busy():
     assert err.headers and err.headers["Retry-After"].isdigit()
 
 
+# 3. 기다리다 취소돼도 자리·대기 수가 원래대로 돌아옴
 def test_cancel_while_waiting_frees_counters():
     async def main():
         slots = AnalysisSlots(limit=1, max_waiting=0)
@@ -106,6 +110,7 @@ def test_cancel_while_waiting_frees_counters():
     assert asyncio.run(main()) == (0, 0)
 
 
+# 4. API 응답이 503 오류 형식으로 나옴
 def test_api_returns_503_when_queue_full(client, auth, png_bytes):
     # 자리 0개 + 대기 줄 꽉 참 상태를 흉내 냄 → 분석 전에 바로 503
     busy = AnalysisSlots(limit=1, max_waiting=1)

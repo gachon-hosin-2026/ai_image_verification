@@ -31,10 +31,12 @@ def _jpeg(seed: int) -> bytes:
     return buf.getvalue()
 
 
+# API 를 거치지 않고 분석 함수만 바로 실행
 def _analyze(raw: bytes, models: LoadedModels | None = None) -> AnalysisResponse:
     return _analyze_sync(raw, settings=_settings(), models=models or LoadedModels(), source_type="upload")
 
 
+# client 를 먼저 띄워 DB 테이블을 만들어 둠 (모든 테스트에 자동 적용)
 @pytest.fixture(autouse=True)
 def _db_ready(client):
     yield

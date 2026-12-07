@@ -23,6 +23,7 @@ from common import (  # noqa: E402
 )
 
 
+# 백본으로 이미지 특징을 뽑아 캐시 파일(.npz)에 저장
 def main() -> None:
     ap = argparse.ArgumentParser(description="백본 피처 추출")
     ap.add_argument("--config", required=True)

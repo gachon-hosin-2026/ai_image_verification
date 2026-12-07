@@ -10,10 +10,12 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.database import Base
 
 
+# 저장 시각 (UTC)
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# 분석 결과 1건 (캐시·재압축 테스트·피드백에 씀)
 class Analysis(Base):
     __tablename__ = "analyses"
 
@@ -42,6 +44,7 @@ class Analysis(Base):
     feedbacks: Mapped[list["Feedback"]] = relationship(back_populates="analysis")
 
 
+# 사용자 피드백 1건 (어느 분석에 대한 것인지 analysis_id 로 연결)
 class Feedback(Base):
     __tablename__ = "feedbacks"
 

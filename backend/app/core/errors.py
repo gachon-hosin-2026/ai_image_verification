@@ -80,6 +80,7 @@ _DEFAULT_MESSAGES: dict[ErrorCode, str] = {
 # 3. main.py 의 전역 핸들러가 {"error_code", "message"} 로 바꿔서 응답
 # 4. headers: 응답에 붙일 헤더 (예: 503 SERVER_BUSY 의 Retry-After)
 class AppError(Exception):
+    # 문구·오류 코드·추가 헤더 저장 (상태 코드는 오류 코드에서 정해짐)
     def __init__(self, message: str, *, code: ErrorCode, headers: dict[str, str] | None = None):
         super().__init__(message)
         self.message = message
@@ -124,6 +125,7 @@ _STATUS_TO_CODE: dict[int, ErrorCode] = {
 _HANGUL = re.compile(r"[가-힣]")
 
 
+# HTTP 상태 코드 → 오류 코드 (표에 없으면 500 이상은 INTERNAL_ERROR, 나머지는 BAD_REQUEST)
 def code_for_status(status_code: int) -> ErrorCode:
     if status_code in _STATUS_TO_CODE:
         return _STATUS_TO_CODE[status_code]

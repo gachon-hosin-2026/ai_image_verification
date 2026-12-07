@@ -38,6 +38,7 @@ INDEX_COLS = ["model", "label", "row_id"]
 SAVE_COLS = ["image", "model", "label", "type", "row_id"]
 
 
+# 파일 앞부분으로 확장자 추측
 def guess_ext(data: bytes) -> str:
     if data[:3] == b"\xff\xd8\xff":
         return ".jpg"
@@ -48,10 +49,12 @@ def guess_ext(data: bytes) -> str:
     return ".bin"
 
 
+# 파일 이름에 쓸 수 없는 글자 제거
 def safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", name)[:80] or "x"
 
 
+# 생성기·라벨별 개수를 세는 키
 def key(model: str, label: str) -> str:
     return f"{label}|{model}"
 
@@ -129,6 +132,8 @@ def read_manifest(path: Path) -> dict[str, dict]:
     return listed
 
 
+# 생성기별 목표 장수를 채우는 묶음만 골라 받아 저장 + manifest 작성
+# 1. 이미 받은 파일·줄은 건너뜀 → 중간에 끊겨도 다시 실행하면 이어서 받음
 def main() -> None:
     ap = argparse.ArgumentParser(description="OpenFake 시험용 일부 내려받기 (원본 바이트 그대로)")
     ap.add_argument("--config", default="core", choices=["core", "reddit"])

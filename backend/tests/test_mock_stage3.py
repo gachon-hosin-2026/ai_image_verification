@@ -84,6 +84,7 @@ def _paths(tmp_path: Path, name: str) -> ArtifactPaths:
     return ArtifactPaths(original=tmp_path / f"{name}_orig.jpg", gradcam=tmp_path / f"{name}_gradcam.png", ela=tmp_path / f"{name}_ela.png")
 
 
+# 저장된 이미지를 RGB 배열로 읽기
 def _read(path: Path) -> np.ndarray:
     return cv2.imread(str(path))
 

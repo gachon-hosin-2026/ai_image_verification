@@ -23,6 +23,7 @@ const EMPTY: HistoryItem[] = [];
 let cache: HistoryItem[] | null = null;
 const listeners = new Set<() => void>();
 
+// 저장된 기록 읽기 (한 번 읽으면 메모리에 보관, 깨졌으면 빈 목록)
 function read(): HistoryItem[] {
   if (cache) return cache;
   try {
@@ -33,6 +34,7 @@ function read(): HistoryItem[] {
   return cache ?? EMPTY;
 }
 
+// 기록 저장 → 기록을 쓰는 화면들에 알림
 function write(items: HistoryItem[]) {
   cache = items;
   try {

@@ -7,6 +7,7 @@ const KEY = "jinwi-access-key";
 const listeners = new Set<() => void>();
 let cache: string | null = null;
 
+// 저장된 접근 키 읽기 (한 번 읽으면 메모리에 보관, 없으면 빈 문자열)
 function read(): string {
   if (cache !== null) return cache;
   try {

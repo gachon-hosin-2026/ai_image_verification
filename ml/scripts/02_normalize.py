@@ -73,6 +73,7 @@ def out_name(r: dict[str, str], shared: set[tuple[str, str]]) -> str:
     return f"{gid}__{r['source']}_{r['generator']}_{Path(r['path']).stem}".replace("/", "__")
 
 
+# manifest 의 이미지를 RGB·정사각형·같은 크기 PNG 로 맞춰 저장 → 새 manifest
 def main() -> None:
     ap = argparse.ArgumentParser(description="형식·크기 통일, 메타데이터 제거")
     ap.add_argument("--manifest", required=True)

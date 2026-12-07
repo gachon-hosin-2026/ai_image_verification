@@ -24,15 +24,18 @@ FEATURES = {
 # 가짜 분류기: 실사 확률 = 첫 번째 피처(dl_human_prob)
 # classes 순서를 바꿔서 "실사 열" 을 classes_ 로 찾는지 확인
 class FakeModel:
+    # classes 순서를 바꿔서 실사 클래스 위치를 찾는지 확인할 수 있게 함
     def __init__(self, classes=(0, 1)):
         self.classes_ = np.array(classes)
 
+    # 실사 확률 p 를 classes 순서에 맞게 돌려줌
     def predict_proba(self, x):
         p = np.asarray(x, dtype=np.float64)[:, 0]
         cols = {1: p, 0: 1 - p}
         return np.stack([cols[int(c)] for c in self.classes_], axis=1)
 
 
+# 메타 분류기 파일 묶음 저장
 def _save(tmp_path, model, features=s4.FEATURE_ORDER, name="meta_xgb.joblib"):
     path = tmp_path / name
     joblib.dump({"model": model, "features": list(features), "info": {"name": "test"}}, path)
@@ -41,11 +44,13 @@ def _save(tmp_path, model, features=s4.FEATURE_ORDER, name="meta_xgb.joblib"):
 
 # ── 불러오기 ──────────────────────────────────────────
 
+# 파일이 없으면 FileNotFoundError
 def test_load_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError):
         s4.load_meta_classifier(tmp_path / "none.joblib")
 
 
+# 묶음 형식이 아닌 모델만 저장한 파일은 거부
 def test_load_rejects_bare_model(tmp_path):
     path = tmp_path / "bare.joblib"
     joblib.dump(FakeModel(), path)
@@ -53,6 +58,7 @@ def test_load_rejects_bare_model(tmp_path):
         s4.load_meta_classifier(path)
 
 
+# 피처 순서가 다르면 거부
 def test_load_rejects_feature_order_mismatch(tmp_path):
     swapped = list(s4.FEATURE_ORDER)
     swapped[0], swapped[1] = swapped[1], swapped[0]
@@ -60,11 +66,13 @@ def test_load_rejects_feature_order_mismatch(tmp_path):
         s4.load_meta_classifier(_save(tmp_path, FakeModel(), swapped))
 
 
+# 실사 클래스가 없는 모델은 거부
 def test_load_rejects_model_without_real_class(tmp_path):
     with pytest.raises(ValueError, match="실사"):
         s4.load_meta_classifier(_save(tmp_path, FakeModel(classes=(0, 2))))
 
 
+# 정상 파일은 불러짐
 def test_load_ok(tmp_path):
     clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
     assert clf.real_index == 1 and clf.info["name"] == "test"
@@ -72,6 +80,7 @@ def test_load_ok(tmp_path):
 
 # ── 점수 계산 ──────────────────────────────────────────
 
+# 점수 방향: 실사 확률이 높을수록 점수가 높음 (클래스 순서와 상관없이)
 @pytest.mark.parametrize("classes", [(0, 1), (1, 0)])
 @pytest.mark.parametrize("p, score, grade", [
     (0.9, 90, Grade.SAFE_LIKELY_REAL),
@@ -86,18 +95,21 @@ def test_score_direction(tmp_path, classes, p, score, grade):
     assert r.authenticity_score == score and r.grade == grade
 
 
+# 점수는 0~100 으로 잘림
 @pytest.mark.parametrize("p, score", [(1.7, 100), (-0.4, 0)])
 def test_score_clipped(tmp_path, p, score):
     clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
     assert s4.compute_score({**FEATURES, "dl_human_prob": p}, clf).authenticity_score == score
 
 
+# 피처가 빠지면 오류
 def test_missing_feature_raises(tmp_path):
     clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
     with pytest.raises(KeyError):
         s4.compute_score({k: v for k, v in FEATURES.items() if k != "ela_std"}, clf)
 
 
+# NaN·무한대 피처면 오류
 @pytest.mark.parametrize("bad", [math.nan, math.inf])
 def test_non_finite_feature_raises(tmp_path, bad):
     clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
@@ -105,6 +117,7 @@ def test_non_finite_feature_raises(tmp_path, bad):
         s4.compute_score({**FEATURES, "ela_mean": bad}, clf)
 
 
+# 필요 없는 피처는 무시
 def test_extra_features_ignored(tmp_path):
     clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
     assert s4.compute_score({**FEATURES, "unused": 1.0}, clf).authenticity_score == 90
@@ -112,6 +125,7 @@ def test_extra_features_ignored(tmp_path):
 
 # ── 진짜 XGBoost ──────────────
 
+# 작은 XGBoost 분류기 (첫 피처가 클수록 실사로 학습)
 def _xgb_model():
     xgb = pytest.importorskip("xgboost")
     rng = np.random.default_rng(0)
@@ -120,6 +134,7 @@ def _xgb_model():
     return xgb.XGBClassifier(n_estimators=20, max_depth=2).fit(x, y), x
 
 
+# dl_human_prob 가 높을수록 점수가 높은지 확인
 def _assert_direction(clf):
     high = s4.compute_score({**FEATURES, "dl_human_prob": 2.0}, clf).authenticity_score
     low = s4.compute_score({**FEATURES, "dl_human_prob": -2.0}, clf).authenticity_score
@@ -144,6 +159,7 @@ def test_xgboost_ubj_bundle(tmp_path):
     _assert_direction(clf)
 
 
+# 깨진 ubj 바이트 → 알아볼 수 있는 오류
 def test_xgboost_ubj_broken_bytes(tmp_path):
     pytest.importorskip("xgboost")
     path = tmp_path / "meta_xgb.joblib"
@@ -162,6 +178,7 @@ def test_unreadable_file_raises_value_error(tmp_path):
 
 # ── dl 방식 (classifier=None): 딥러닝 점수 + 메타데이터 가감점 ──────────────
 
+# dl 모드 점수 = 실사 확률 × 100 + 메타데이터 가감점 (0~100 으로 자름)
 @pytest.mark.parametrize("p,delta,score,applied", [
     (0.9, 0, 90, 0),
     (0.9, -15, 75, -15),   # AI 표시 → 감점
@@ -178,11 +195,13 @@ def test_dl_mode_score(p, delta, score, applied):
     assert r.grade == s4.score_to_grade(score)
 
 
+# dl 모드: 실사 확률이 NaN 이면 오류
 def test_dl_mode_rejects_non_finite():
     with pytest.raises(ValueError):
         s4.compute_score({**FEATURES, "ela_mean": math.nan}, None)
 
 
+# meta 모드: 메타데이터 가감점을 따로 더하지 않음 (분류기가 이미 반영)
 def test_meta_mode_ignores_meta_delta(tmp_path):
     clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
     r = s4.compute_score(FEATURES, clf, meta_delta=-15)

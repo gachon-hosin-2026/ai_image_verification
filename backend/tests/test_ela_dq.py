@@ -139,6 +139,7 @@ def _png() -> bytes:
     return buf.getvalue()
 
 
+# CMYK JPEG (DQ 계산을 건너뛰어야 하는 입력)
 def _cmyk_jpeg() -> bytes:
     buf = io.BytesIO()
     Image.fromarray(_texture(256, 256, 10)).convert("CMYK").save(buf, format="JPEG", quality=90)
@@ -295,6 +296,7 @@ def _numbers(r: s2.ForensicsResult) -> tuple:
 COMBINED = "combined"
 
 
+# Stage 2 가 어떤 투명도 함수를 어떤 값으로 불렀는지 기록
 def _spy_alpha(monkeypatch) -> list:
     calls = []
     real_ghost, real_combined = s2.ela_ghost.ghost_alpha, s2.ela_ghost.combined_alpha
@@ -532,6 +534,7 @@ def test_rgb_stored_jpeg_full_path(tmp_path, monkeypatch, caplog):
 
 # 가짜 Pillow 이미지 (info·layer·quantization 만) → _stored_as_rgb·_luma_table 분기 확인용
 class _FakeJpeg:
+    # Pillow JPEG 이미지 흉내 (layer·quantization·info 만 가짐)
     def __init__(self, layer=None, quantization=None, info=None):
         self.layer = layer
         self.quantization = quantization or {}
