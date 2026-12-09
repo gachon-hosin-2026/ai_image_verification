@@ -97,7 +97,7 @@ def test_spliced_region_scores_higher(seed):
     assert z[mask].mean() > z[~mask].mean() + 5
 
 
-# 2. q92 로 한 번만 저장 → 흔적 없음(None) 이거나, 결합 기준(z ≥ 4·8블록 덩어리)으로 칠할 덩어리 없음
+# 2. q92 로 한 번만 저장 → 흔적 없음(None) 이거나, 결합 기준(z ≥ 4·GHOST_DQ_MIN_REGION(12)블록 덩어리)으로 칠할 덩어리 없음
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_single_save_nothing_to_paint(seed):
     z = dq_z(_jpeg(_texture(384, 384, seed), 92))
@@ -232,8 +232,8 @@ def test_ghost_alpha_default_unchanged(seed):
 # 10. z_low·min_region 인자: 같은 점수라도 기준을 올리면 덜 칠하고, 덩어리 기준을 올리면 작은 덩어리는 안 칠함
 def test_ghost_alpha_threshold_args():
     score = np.zeros((12, 12), np.float32)
-    score[1:4, 1:4] = 3.5          # 9블록, z 3.5 → 기본(3) 칠함 / 결합 기준(4) 안 칠함
-    score[6:9, 6:9] = 5.0          # 9블록, z 5
+    score[1:4, 1:4] = 3.5          # 9블록, z 3.5 → 기본(3·8) 칠함 / 결합 기준(4) 안 칠함
+    score[6:9, 6:10] = 5.0         # 12블록, z 5 → 결합 기준(4·12) 칠함 / 덩어리 16 안 칠함
     h = w = 12 * GHOST_BLOCK
     a_default = ghost_alpha(score, h, w)
     a_dq = ghost_alpha(score, h, w, z_low=GHOST_DQ_Z_LOW, min_region=GHOST_DQ_MIN_REGION)
@@ -609,7 +609,7 @@ def _cell(alpha: np.ndarray, r: int, c: int) -> int:
 
 
 # 29. 칸별 기준 경계: 보류 칸은 ghost z 3 칠함 / 2.9 안 칠함, 나머지 칸은 결합 4 칠함 / 3.9 안 칠함
-#     (각 경우 3×3 = 9칸 덩어리라 덩어리 기준 8 은 넘음)
+#     (각 경우 3×4 = 12칸 덩어리라 덩어리 기준 GHOST_DQ_MIN_REGION(12) 을 채움)
 @pytest.mark.parametrize("held,ghost,dq,painted", [
     (True, 3.0, 0.0, True), (True, 2.9, 0.0, False), (True, 2.9, 10.0, False),
     (False, 4.0, 4.0, True), (False, 3.9, 3.9, False), (False, 8.0, 0.0, True), (False, 7.8, 0.0, False),
@@ -618,27 +618,44 @@ def test_combined_alpha_thresholds(held, ghost, dq, painted):
     g = np.zeros((8, 8), np.float32)
     d = np.zeros((8, 8), np.float32)
     hold = np.zeros((8, 8), bool)
-    g[2:5, 2:5], d[2:5, 2:5], hold[2:5, 2:5] = ghost, dq, held
+    g[2:5, 2:6], d[2:5, 2:6], hold[2:5, 2:6] = ghost, dq, held
     a = combined_alpha(g, d, hold, 8 * GHOST_BLOCK, 8 * GHOST_BLOCK)
     assert (_cell(a, 3, 3) > 0) == painted
     assert _cell(a, 0, 0) == 0
 
 
-# 30. 덩어리는 보류 칸·결합 칸을 합쳐서 셈: 보류 4칸(ghost 3) + 결합 4칸(결합 4) 이 붙으면 8칸이라 칠함
-#     → 따로 떨어뜨리면 4칸씩이라 둘 다 안 칠함
+# 30. 덩어리는 보류 칸·결합 칸을 합쳐서 셈: 보류 6칸(ghost 3) + 결합 6칸(결합 4) 이 붙으면 12칸이라 칠함
+#     → 따로 떨어뜨리면 6칸씩이라 둘 다 안 칠함
 def test_combined_alpha_joint_region():
     def run(gap: int) -> np.ndarray:
         g = np.zeros((6, 12), np.float32)
         d = np.zeros((6, 12), np.float32)
         hold = np.zeros((6, 12), bool)
-        g[1:3, 1:3], hold[1:3, 1:3] = 3.0, True                   # 보류 4칸
-        c0 = 3 + gap
-        g[1:3, c0:c0 + 2] = d[1:3, c0:c0 + 2] = 4.0               # 결합 4칸
+        g[1:3, 1:4], hold[1:3, 1:4] = 3.0, True                   # 보류 6칸
+        c0 = 4 + gap
+        g[1:3, c0:c0 + 3] = d[1:3, c0:c0 + 3] = 4.0               # 결합 6칸
         return combined_alpha(g, d, hold, 6 * GHOST_BLOCK, 12 * GHOST_BLOCK)
 
     together, apart = run(0), run(2)
-    assert _cell(together, 1, 1) > 0 and _cell(together, 1, 3) > 0
+    assert _cell(together, 1, 1) > 0 and _cell(together, 1, 4) > 0
     assert not apart.any()
+
+
+# 30-1. 결합 덩어리 경계 (GHOST_DQ_MIN_REGION = 12): 결합 4 인 칸 11개 덩어리는 안 칠함 / 12개는 칠함
+#       → 보류 칸(ghost 기준)도 같은 덩어리 기준 (ghost 만 쓸 때 기준 GHOST_MIN_REGION 8 과 다름)
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("n,painted", [(11, False), (12, True)])
+def test_combined_alpha_region_boundary(held, n, painted):
+    assert GHOST_DQ_MIN_REGION == 12
+    g = np.zeros((6, 16), np.float32)
+    d = np.zeros((6, 16), np.float32)
+    hold = np.zeros((6, 16), bool)
+    g[2, 1:1 + n] = 3.0 if held else 4.0                      # 한 줄로 이어진 n칸
+    d[2, 1:1 + n] = 0.0 if held else 4.0
+    hold[2, 1:1 + n] = held
+    a = combined_alpha(g, d, hold, 6 * GHOST_BLOCK, 16 * GHOST_BLOCK)
+    assert (_cell(a, 2, 1) > 0) == painted
+    assert bool(a.any()) == painted
 
 
 # 31. 불투명도 시작점도 칸마다: 보류 칸 z 3 = GHOST_ALPHA_MIN, 결합 칸 4 = GHOST_ALPHA_MIN, z ≥ 8 = GHOST_ALPHA_MAX
@@ -655,7 +672,9 @@ def test_combined_alpha_opacity_per_cell():
     assert _cell(a, 0, 7) == round(GHOST_ALPHA_MAX * 255)
 
 
-# 32. 모든 칸 보류 = ghost 만 쓸 때 그림 / 보류 없음 = 예전 결합(평균 4·8) 그림 (무작위 지도, NaN·Inf 포함)
+# 32. 모든 칸 보류 = ghost 기준(z ≥ 3) + 결합 덩어리 기준(GHOST_DQ_MIN_REGION) 그림 / 보류 없음 = 결합 평균 기준 그림
+#     (무작위 지도, NaN·Inf 포함)
+#     → 덩어리 8 때는 모든 칸 보류 = ghost 만 쓸 때(3·8) 그림과 같았지만, 12 부터는 덩어리 기준만 다름 (이슈 #70)
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_combined_alpha_extremes_match_simple_rules(seed):
     rng = np.random.default_rng(seed)
@@ -663,7 +682,10 @@ def test_combined_alpha_extremes_match_simple_rules(seed):
     d = rng.gamma(1.5, 1.6, (20, 27)).astype(np.float32)
     g[3, 4], g[5, 6], d[7, 8] = np.nan, np.inf, -np.inf
     h, w = 20 * GHOST_BLOCK + 7, 27 * GHOST_BLOCK + 3
-    np.testing.assert_array_equal(combined_alpha(g, np.zeros_like(d), np.ones(g.shape, bool), h, w), ghost_alpha(g, h, w))
+    np.testing.assert_array_equal(
+        combined_alpha(g, np.zeros_like(d), np.ones(g.shape, bool), h, w),
+        ghost_alpha(g, h, w, z_low=GHOST_Z_LOW, min_region=GHOST_DQ_MIN_REGION),
+    )
     np.testing.assert_array_equal(
         combined_alpha(g, d, np.zeros(g.shape, bool), h, w),
         ghost_alpha(combine_dq(g, d), h, w, z_low=GHOST_DQ_Z_LOW, min_region=GHOST_DQ_MIN_REGION),
@@ -691,15 +713,31 @@ def test_dq_map_matches_dq_z():
     assert ela_dq.dq_map(b"") is None
 
 
-# 35. Stage 2: DQ 가 모든 칸을 보류하면 결합 분기를 타도 DQ 없을 때와 같은 그림
+# 35. Stage 2: DQ 가 모든 칸을 보류하면 결합 분기(combined_alpha)를 타고,
+#     그림 = ghost 기준(z ≥ GHOST_Z_LOW) + 결합 덩어리 기준(GHOST_DQ_MIN_REGION) 으로 ghost 점수만 칠한 것
+#     → 결합 분기가 돌려준 불투명도를 같은 ghost 점수의 ghost_alpha(min_region=GHOST_DQ_MIN_REGION) 와 직접 비교
+#       (사진의 덩어리 크기와 상관없이 성립, 덩어리 8~11블록 유무에 기대지 않음)
 def test_stage2_all_held_equals_ghost_only(tmp_path, monkeypatch):
     raw, _ = _web_spliced_jpeg()
     pre = preprocess_bytes(raw)
-    monkeypatch.setattr(s2.ela_dq, "dq_map", lambda b: None)
-    plain = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a.png", tmp_path / "a.jpg")
     shape = ghost_map(pre.original_rgb, True).shape
     monkeypatch.setattr(s2.ela_dq, "dq_map", lambda b: (np.zeros(shape, np.float32), np.ones(shape, bool)))
-    calls = _spy_alpha(monkeypatch)
-    held = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b.png", tmp_path / "b.jpg")
-    assert calls == [COMBINED]
-    np.testing.assert_array_equal(_read_rgb(held.ghost_image_path), _read_rgb(plain.ghost_image_path))
+    real_ghost, real_combined = s2.ela_ghost.ghost_alpha, s2.ela_ghost.combined_alpha
+    seen = []
+
+    def spy_ghost(*args, **kwargs):
+        seen.append("ghost")
+        return real_ghost(*args, **kwargs)
+
+    def spy_combined(ghost_z, dq, hold, h, w):
+        out = real_combined(ghost_z, dq, hold, h, w)
+        seen.append((COMBINED, ghost_z.copy(), h, w, out.copy()))
+        return out
+
+    monkeypatch.setattr(s2.ela_ghost, "ghost_alpha", spy_ghost)
+    monkeypatch.setattr(s2.ela_ghost, "combined_alpha", spy_combined)
+    s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b.png", tmp_path / "b.jpg")
+    assert len(seen) == 1 and seen[0][0] == COMBINED
+    _, ghost_z, h, w, alpha = seen[0]
+    assert alpha.any()
+    np.testing.assert_array_equal(alpha, real_ghost(ghost_z, h, w, z_low=GHOST_Z_LOW, min_region=GHOST_DQ_MIN_REGION))

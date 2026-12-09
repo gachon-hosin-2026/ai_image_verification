@@ -50,8 +50,9 @@ DL_NEUTRAL_PROB = 0.5
 # 9. 8 = 의심 영역 지도에 DQ 결합 (그림만 바뀜, 점수·수치 그대로)
 # 10. 9 = FFT 내역서 판정 끔 (delta 항상 0, 수치만 표시 문구, feat/forensics-fft-spectrum, 이슈 #71)
 #     → 점수는 모든 방식에서 그대로. 바뀌는 건 내역서 FFT 줄 (Mock·meta 의 delta −5/−3 → 0, 모든 방식의 문구)
+# 11. 10 = 의심 영역 지도 결합 덩어리 기준 8 → 12 블록 (feat/forensics-ela-precision, 그림만 바뀜, 점수·수치 그대로)
 # models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
-PIPELINE_VERSION = 9
+PIPELINE_VERSION = 10
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
