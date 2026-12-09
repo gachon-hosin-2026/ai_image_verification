@@ -72,19 +72,18 @@ FFT_MIN_SIDE = 32
 FFT_HF_START = 0.7
 FFT_FLAT_EPS = 1e-6
 
-# FFT 내역서 판정 기준 (이슈 #41)
-# 1. hf_ratio ≥ 0.015 → -5 (AI 의심) / ≥ 0.0071 → -3 (약한 AI 의심) / 그 외 → 0 (특이점 없음)
-# 2. 기준값: 테스트셋에 넣지 않은 폰 원본 실사 40장(원본 + SNS식 재압축 = 80개)의 hf_ratio 로 정함
-#    → -5 = 실사 오판 5% 선, -3 = 실사 오판 12.5% 선, 유효숫자 2자리로 올림 (올려도 오판은 늘지 않음)
-#    → -3 은 10% 선(0.011) 보다 기준이 크게 내려가는데 실사 오판은 80개 중 2개만 늘어나는 12.5% 선으로 정함
-#    → 예전 0.03은 임시값이라 AI 를 거의 못 잡았음
-# 3. 효과 확인: 기준값 정할 때 안 쓴 새 사진으로 시험
-#    → AI 사진 중 감점 받은 비율: 예전 0.03은 14.3%, 새 기준은 57.1%
-#    → 실사 중 잘못 감점 받은 비율: 예전 0%, 새 기준 8.7%
-FFT_SUSPECT_HF_MIN = 0.015
-FFT_SUSPECT_DELTA = -5
-FFT_WEAK_HF_MIN = 0.0071
-FFT_WEAK_DELTA = -3
+# FFT 내역서 판정 없음 (이슈 #71) → delta 항상 0, 수치(hf_ratio·slope)만 표시
+# 1. 예전 기준(#41·#44): hf_ratio ≥ 0.015 → -5, ≥ 0.0071 → -3 (폰 원본 실사 40장으로 정함)
+#    → 이 상수들(FFT_SUSPECT_*·FFT_WEAK_*)은 다른 곳에서 쓰지 않아 지움
+# 2. 지운 이유: 넓은 사진으로 다시 재 보니 방향이 거꾸로였음 (AI 가 실사보다 고주파가 적음)
+#    → OpenFake core 2974장 + 폰·줌 사진 33장: hf AUC 0.33 (높으면 AI 기준), OpenFake 실사 오판 53%, AI 감점 24%
+# 3. 대안 비교(벤치): 고주파 꼬리 상승·고주파 구간 기울기·주기 피크·잔차·타일 스펙트럼 15개 + 두 피처 조합
+#    → 합격선(폰·줌 실사 원본 오판 ≤ 5%, SNS 재압축 ≤ 10%, 줌 0, OpenFake 실사 ≤ 10%)을 넘은 최선은
+#      "hf_ratio < 0.001143 AND 주기 피크 비율 < 0.002809" 였지만 AI 잡은 비율이 12~14% 뿐
+# 4. 기준 정할 때 안 쓴 OpenFake reddit 1199장(튜닝 전): 예전 기준은 실사 오판 23.4%·AI 7.8%,
+#    위 조합은 실사 오판 11.0%·AI 31.2% → 미리 정한 기준(실사 오판 ≤ 5%)을 넘어 판정하지 않기로 함
+# 5. 측정 데이터 OpenFake 는 CC BY-NC·시험 전용. 기준을 정하는 데는 반으로 나눈 묶음1 만 예외로 씀
+#    → 측정 코드는 저장소 밖 벤치(fft_bench), 이슈 #71 에 결과 표
 
 # 내역서 detail 문구 (Stage 5 "ELA 압축 잔차" 줄에 표시)
 # 1. 형식·판정마다 하나씩. 손실 압축 원본이 아닌 PNG·WEBP 는 해석이 달라 점수는 주지 않고 참고 문구만
@@ -94,9 +93,10 @@ DETAIL_ELA_LOSSY_WEBP = "WEBP 압축 원본이라 압축 잔차는 참고용"
 DETAIL_ELA_LOCAL = "일부 영역에 압축 잔차가 몰려 있음 (부분 편집 의심)"
 DETAIL_ELA_UNIFORM = "압축 잔차가 고르게 분포 (특이점 없음)"
 DETAIL_FFT_UNAVAILABLE = "FFT 계산 불가 (중립 처리)"
-DETAIL_FFT_SUSPECT = "고주파 성분이 생성 이미지처럼 많음 (AI 의심)"
-DETAIL_FFT_WEAK = "고주파 성분이 조금 많음 (약한 AI 의심, 촬영·압축 영향일 수 있음)"
-DETAIL_FFT_NORMAL = "고주파 분포 특이점 없음"
+# FFT 수치만 표시 문구 (Stage 5 "FFT 고주파 스펙트럼" 줄, 판정하지 않으므로 계산 불가 아닐 때 항상 이 문구)
+# 1. "의심" 단어를 넣지 않음 → 화면이 "의심" 이 든 참고 줄에 주의 점을 띄우므로 FFT 줄에는 점이 안 뜸
+# 2. 괄호를 쓰지 않음 → 실제 모드는 Stage 5 가 뒤에 " (참고, 점수 미반영)" 을 붙이므로 괄호가 겹치지 않음
+DETAIL_FFT_VALUES_ONLY = "고주파 비율·기울기 수치만 표시, 넓은 사진 시험에서 AI 구분력이 낮아 판정하지 않음"
 
 # ELA 의심 영역 지도(ghost) 이미지 저장 설정 (화면 표시 전용, 이슈 #31)
 # 1. JPEG 품질 90·4:2:0 으로 저장 → 12MP 실제 폰 사진 실측: PNG(compress_level=1) 10~15MB·0.3~0.4초 / JPEG 1.4~2.2MB·0.05초
@@ -313,7 +313,7 @@ def _safe_dq(raw_bytes: bytes) -> tuple[np.ndarray, np.ndarray] | None:
 # 2. 원형 평균: 중심에서 같은 거리(반올림한 정수 반경)에 있는 에너지를 모음 (정사각형 안에 꽉 차는 원까지)
 # 3. hf_ratio = 바깥 30% 반경의 에너지 합 ÷ 전체 에너지 합 (0번 반경 = 평균 밝기는 제외) → 항상 0~1
 # 4. slope = log(반경) 과 log(반경별 평균 에너지) 의 np.polyfit 1차 기울기 (log-log, 보통 음수)
-# 5. delta·detail 은 _fft_verdict 로 정함 → 고주파가 많을수록 감점(-5·-3)을 하고 아니면 0 (특이점 없음)
+# 5. delta·detail 은 _fft_verdict 로 정함 → 판정 없이 항상 0 + 수치만 표시 문구 (이유는 위 상수 주석, 이슈 #71)
 # 6. 입력은 읽기만 함. 짧은 변 < 32 이거나 단색이면 "계산 불가" (중립)
 #    → 그 밖의 실패는 예외 → _safe_fft 가 잡아서 중립 + 경고 로그
 def _compute_fft(original_rgb: np.ndarray) -> FftOutcome:
@@ -338,15 +338,12 @@ def _compute_fft(original_rgb: np.ndarray) -> FftOutcome:
 
 
 # FFT 판정 → (fft_delta, fft_detail)
-# 1. 고주파 비율이 FFT_SUSPECT_HF_MIN 이상 → -5 + AI 의심 문구
-# 2. FFT_WEAK_HF_MIN 이상 → -3 + 약한 AI 의심 문구
-# 3. 그 외 → 0 + 특이점 없음
+# 1. 어떤 hf_ratio 든 0 + 수치만 표시 문구 → 점수는 모든 방식에서 그대로
+#    → 바뀌는 건 내역서 FFT 줄 (Mock·meta 의 delta −5/−3 → 0, 모든 방식의 문구)
+#    → 점수 계산은 fft_delta 를 쓰지 않음 (Mock 은 고정·해시 점수, meta 는 fft_hf_ratio·fft_slope 값만 피처로 씀)
+# 2. 인자는 호출 모양을 유지하려고 남김 → 나중에 판정을 다시 넣을 때 여기만 바꾸면 됨
 def _fft_verdict(hf_ratio: float) -> tuple[int, str]:
-    if hf_ratio >= FFT_SUSPECT_HF_MIN:
-        return FFT_SUSPECT_DELTA, DETAIL_FFT_SUSPECT
-    if hf_ratio >= FFT_WEAK_HF_MIN:
-        return FFT_WEAK_DELTA, DETAIL_FFT_WEAK
-    return 0, DETAIL_FFT_NORMAL
+    return 0, DETAIL_FFT_VALUES_ONLY
 
 
 # 가운데 side×side 정사각형 잘라내기 (픽셀 그대로, 리사이즈 없음)

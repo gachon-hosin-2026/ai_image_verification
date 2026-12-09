@@ -2,7 +2,7 @@
 # 1. 극단 이미지(단색·아주 작은 이미지)는 "계산 불가" 중립, 여러 크기·투명 PNG 에서 NaN·Inf 없음
 # 2. 값의 성질: 백색 노이즈는 기울기 약 0·고주파 비율 약 0.51, 1/f 노이즈(자연 사진과 비슷)는 기울기 약 -2, 흐리면 둘 다 내려감
 # 3. 큰 이미지는 가운데 1024 만 사용, 입력 배열을 바꾸지 않음, 같은 입력이면 같은 결과
-# 4. 내역서: 고주파 비율이 강한 기준 이상이면 -5, 약한 기준 이상이면 -3, 아니면 0 (특이점 없음)
+# 4. 내역서: 판정하지 않음 (이슈 #71) → 어떤 값이든 delta 0 + 수치만 표시 문구, 문구에 "의심" 없음. 계산 불가는 따로
 # 5. analyze_forensics 에 연결돼서 FFT 값이 채워지는지, 이상한 입력은 _safe_fft 가 중립으로 처리하는지
 # 6. 실행: backend 폴더에서 pytest tests/test_stage2_fft.py
 import io
@@ -15,15 +15,9 @@ from PIL import Image
 
 from app.pipeline.stage0_preprocess import preprocess_bytes
 from app.pipeline.stage2_forensics import (
-    DETAIL_FFT_NORMAL,
-    DETAIL_FFT_SUSPECT,
     DETAIL_FFT_UNAVAILABLE,
-    DETAIL_FFT_WEAK,
+    DETAIL_FFT_VALUES_ONLY,
     FFT_CROP_SIZE,
-    FFT_SUSPECT_DELTA,
-    FFT_SUSPECT_HF_MIN,
-    FFT_WEAK_DELTA,
-    FFT_WEAK_HF_MIN,
     FftOutcome,
     _compute_fft,
     _fft_verdict,
@@ -129,37 +123,30 @@ def test_same_input_same_output():
 
 
 # ── 내역서 ──
-def test_verdict_suspect_when_hf_high():
-    assert _fft_verdict(FFT_SUSPECT_HF_MIN) == (FFT_SUSPECT_DELTA, DETAIL_FFT_SUSPECT)
-    assert _fft_verdict(0.5) == (FFT_SUSPECT_DELTA, DETAIL_FFT_SUSPECT)
+# 어떤 고주파 비율이든 판정하지 않음 → delta 0 + 수치만 표시 문구 (예전 기준 0.0071·0.015 근처와 양 끝 포함)
+@pytest.mark.parametrize("hf_ratio", [0.0, 0.0005, 0.0071, 0.011, 0.015, 0.5, 1.0])
+def test_verdict_is_always_zero(hf_ratio):
+    assert _fft_verdict(hf_ratio) == (0, DETAIL_FFT_VALUES_ONLY)
 
 
-# 두 기준 사이 값 → 약한 의심
-def test_verdict_weak_between_thresholds():
-    assert _fft_verdict(FFT_WEAK_HF_MIN) == (FFT_WEAK_DELTA, DETAIL_FFT_WEAK)
-    assert _fft_verdict(FFT_SUSPECT_HF_MIN - 0.001) == (FFT_WEAK_DELTA, DETAIL_FFT_WEAK)
+# FFT 문구 형식 확인
+# 1. 수치만 표시 문구·계산 불가 문구 모두 "의심" 없음 → 화면이 FFT 줄에 주의 점을 띄우지 않음
+# 2. 수치만 표시 문구는 괄호 없음 → 실제 모드에서 Stage 5 가 붙이는 " (참고, 점수 미반영)" 과 괄호가 겹치지 않음
+def test_details_have_no_suspect_word():
+    assert DETAIL_FFT_VALUES_ONLY == "고주파 비율·기울기 수치만 표시, 넓은 사진 시험에서 AI 구분력이 낮아 판정하지 않음"
+    assert "의심" not in DETAIL_FFT_VALUES_ONLY
+    assert "(" not in DETAIL_FFT_VALUES_ONLY and ")" not in DETAIL_FFT_VALUES_ONLY
+    assert "의심" not in DETAIL_FFT_UNAVAILABLE
 
 
-# 고주파 비율이 낮으면 → 정상
-def test_verdict_normal_when_hf_low():
-    assert _fft_verdict(FFT_WEAK_HF_MIN - 0.001) == (0, DETAIL_FFT_NORMAL)
-    assert _fft_verdict(0.0) == (0, DETAIL_FFT_NORMAL)
-
-
-# 판정 기준 값의 순서가 맞음
-def test_tiers_are_ordered():
-    # 강한 기준이 약한 기준보다 높고 감점도 더 커야 단계가 의미 있음
-    assert 0 < FFT_WEAK_HF_MIN < FFT_SUSPECT_HF_MIN < 1
-    assert FFT_SUSPECT_DELTA < FFT_WEAK_DELTA < 0
-
-
-# 판정에 따라 가감점이 정해짐
-def test_delta_follows_verdict():
-    # 백색 노이즈(고주파 많음) → 감점 / 많이 흐린 이미지(고주파 적음) → 0
+# 실제 계산에서도 고주파가 많든 적든 delta 0 + 수치만 표시 문구, 수치는 그대로 계산됨
+def test_compute_fft_never_penalizes():
+    # 백색 노이즈(고주파 많음, 예전 기준이면 -5) / 많이 흐린 이미지(고주파 적음)
     noisy = _compute_fft(_noise(256, 256))
     smooth = _compute_fft(cv2.GaussianBlur(_noise(256, 256), (0, 0), 4))
-    assert (noisy.delta, noisy.detail) == (FFT_SUSPECT_DELTA, DETAIL_FFT_SUSPECT)
-    assert (smooth.delta, smooth.detail) == (0, DETAIL_FFT_NORMAL)
+    assert (noisy.delta, noisy.detail) == (0, DETAIL_FFT_VALUES_ONLY)
+    assert (smooth.delta, smooth.detail) == (0, DETAIL_FFT_VALUES_ONLY)
+    assert noisy.hf_ratio > 0.4 and smooth.hf_ratio < noisy.hf_ratio
 
 
 # ── analyze_forensics 연결 ──
