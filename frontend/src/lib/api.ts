@@ -9,7 +9,8 @@
 //    → 503 MODEL_NOT_READY 등 나머지는 서버 문구 그대로
 // 4. 저장된 접근 키를 모든 요청에 X-Access-Key 헤더로 붙임. 401 이면 AuthError 로 구분해서 던짐
 import { accessKey } from "./accessKey";
-import type { AnalysisResult, Health, RecompressResult, UserLabel } from "./types";
+import type { SourceType } from "./sources";
+import type { AnalysisResult, FeedbackResult, Generator, Health, RecompressResult, ResultCheck, UserLabel } from "./types";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "").replace(/\/$/, "");
 
@@ -94,19 +95,19 @@ export function getHealth() {
   return request<Health>("/health");
 }
 
-// trainConsent: 학습 데이터 활용 동의 여부 (업로드 화면 체크박스)
+// 이미지 파일 분석 요청
+// 학습 데이터 동의는 결과 화면 피드백 카드에서 받음 (sendFeedback) → 분석 요청에는 보내지 않음
 // file 은 사용자가 올린 원본 그대로 보냄 (리사이즈·재인코딩 금지: 백엔드가 원본 픽셀을 분석해야 함)
-// TODO: 백엔드에 source_type 필드가 생기면 analyzeImage·analyzeUrl 에 같이 보내기 (지금은 화면에서만 씀, lib/sources.ts)
-export function analyzeImage(file: File, trainConsent = false) {
+// TODO: 백엔드에 source_type 필드가 생기면 analyzeImage, analyzeUrl 에 같이 보내기 (지금은 피드백의 route 로만 저장, lib/sources.ts)
+export function analyzeImage(file: File) {
   const form = new FormData();
   form.append("file", file);
-  form.append("train_consent", String(trainConsent));
   return request<AnalysisResult>("/api/v1/analyze/image", { method: "POST", body: form });
 }
 
 // URL 분석 요청
-export function analyzeUrl(url: string, trainConsent = false) {
-  return request<AnalysisResult>("/api/v1/analyze/url", json({ url, train_consent: trainConsent }));
+export function analyzeUrl(url: string) {
+  return request<AnalysisResult>("/api/v1/analyze/url", json({ url }));
 }
 
 // SNS 재압축 테스트 요청
@@ -114,7 +115,30 @@ export function recompressTest(analysisId: string) {
   return request<RecompressResult>("/api/v1/analyze/recompress-test", json({ analysis_id: analysisId }));
 }
 
-// 사용자 피드백 보내기
-export function sendFeedback(analysisId: string, label: UserLabel, comment?: string) {
-  return request<{ feedback_id: number }>("/api/v1/feedback", json({ analysis_id: analysisId, user_label: label, comment }));
+// 피드백 설문 답 (FeedbackCard → sendFeedback)
+// 1. route: 분석하기 2단계에서 고른 사진 출처 (lib/sources.ts 값 그대로)
+// 2. trainConsent: 이 사진을 학습 데이터로 보내는 데 동의했는지 (파일로 올린 사진만 true)
+export interface FeedbackInput {
+  label: UserLabel;
+  generator?: Generator;
+  route?: SourceType;
+  resultCheck: ResultCheck;
+  comment?: string;
+  trainConsent: boolean;
+}
+
+// 사용자 피드백(설문) 보내기 → 응답의 saved_for_training 으로 사진까지 저장됐는지 알 수 있음
+export function sendFeedback(analysisId: string, f: FeedbackInput) {
+  return request<FeedbackResult>(
+    "/api/v1/feedback",
+    json({
+      analysis_id: analysisId,
+      user_label: f.label,
+      generator: f.generator,
+      route: f.route,
+      result_check: f.resultCheck,
+      comment: f.comment,
+      train_consent: f.trainConsent,
+    }),
+  );
 }

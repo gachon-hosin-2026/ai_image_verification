@@ -36,6 +36,7 @@ def init_db() -> None:
 # 3. 컬럼을 새로 만들면 이 목록에 한 줄 추가하세요
 _LATER_COLUMNS = {
     "analyses": {"train_consent": ("BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE")},  # (SQLite, PostgreSQL)
+    "feedbacks": {"answers": ("JSON", "JSON")},  # 결과 화면 설문 답 (예전 기록은 NULL)
 }
 
 
@@ -47,6 +48,8 @@ def _add_missing_columns(eng=None) -> None:
     is_sqlite = eng.dialect.name == "sqlite"
     with eng.begin() as conn:
         for table, cols in _LATER_COLUMNS.items():
+            if not insp.has_table(table):  # 아직 없는 테이블은 create_all 이 새로 만듦 → 건너뜀
+                continue
             existing = {c["name"] for c in insp.get_columns(table)}
             for name, (sqlite_type, pg_type) in cols.items():
                 if name not in existing:

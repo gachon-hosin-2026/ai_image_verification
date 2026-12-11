@@ -1,7 +1,7 @@
 // 사진 출처(어디서 온 사진인지) 목록과 해석 도움말을 모아 둔 코드
 // 1. 분석하기 2단계에서 이 목록을 버튼으로 보여줌 → 고른 id 가 기록(history)과 결과 화면에 같이 표시됨
 // 2. hint 는 결과 카드 위에 한 줄로 보여주는 해석 도움말 → 같은 점수라도 출처에 따라 읽는 법이 다름을 알려줌
-// 3. 지금은 화면에서만 씀. 백엔드 요청에는 보내지 않음 (api.ts 의 TODO 참고)
+// 3. 분석 요청에는 보내지 않음 (api.ts 의 TODO 참고). 결과 화면 피드백을 보낼 때 route 로 같이 저장 (FeedbackCard)
 
 export type SourceType = "camera" | "kakaotalk" | "sns" | "web" | "capture" | "unknown";
 

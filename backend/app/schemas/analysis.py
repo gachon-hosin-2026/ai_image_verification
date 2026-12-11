@@ -21,11 +21,40 @@ class ManipulationScope(str, Enum):
     GLOBAL_AI_GENERATED = "GLOBAL_AI_GENERATED"      # AI 전면 생성 의심
 
 
-# 피드백 선택지 (실제 사진 / AI / 맞아요)
+# 피드백 선택지 (이미지 종류)
+# 1. REAL / AI / EDITED / UNKNOWN: 결과 화면 설문의 "실제 사진" / "AI로 만든 이미지" / "AI로 일부만 고친 사진" / "잘 모르겠어요"
+# 2. CORRECT(판정이 맞아요): 예전 버튼 값. 예전 기록과 예전 요청을 위해 남겨 둠 (새 설문은 안 씀)
 class UserLabel(str, Enum):
     REAL = "REAL"
     AI = "AI"
     CORRECT = "CORRECT"
+    EDITED = "EDITED"
+    UNKNOWN = "UNKNOWN"
+
+
+# 설문: 만든 도구 (이미지 종류가 AI 또는 EDITED 일 때만 저장)
+class Generator(str, Enum):
+    CHATGPT = "CHATGPT"
+    GEMINI = "GEMINI"
+    OTHER = "OTHER"
+    UNKNOWN = "UNKNOWN"
+
+
+# 설문: 이미지를 받은 경로 (분석하기 2단계 "사진 출처"에서 고른 값을 그대로 받음, frontend/src/lib/sources.ts 와 같은 값)
+class ImageRoute(str, Enum):
+    CAMERA = "camera"        # 직접 찍은 원본
+    KAKAOTALK = "kakaotalk"  # 카카오톡으로 받음
+    SNS = "sns"              # 인스타그램, 페이스북 등
+    WEB = "web"              # 웹사이트에서 저장
+    CAPTURE = "capture"      # 화면 캡처
+    UNKNOWN = "unknown"      # 잘 모르겠음
+
+
+# 설문: 결과 평가
+class ResultCheck(str, Enum):
+    RIGHT = "RIGHT"
+    WRONG = "WRONG"
+    UNSURE = "UNSURE"
 
 
 # ── 응답 ──
@@ -95,10 +124,12 @@ class RecompressTestResponse(BaseModel):
 
 
 # 피드백 API 응답
+# 1. saved_for_training: 학습 데이터 폴더에 복사까지 됐는지 (기본값이 있는 추가 필드)
 class FeedbackResponse(BaseModel):
     feedback_id: int
     analysis_id: str
     status: str
+    saved_for_training: bool = False
 
 
 # 오류 응답 (팀 가이드 3.4) — 모든 4xx·5xx JSON 이 이 형식
@@ -122,8 +153,14 @@ class RecompressTestRequest(BaseModel):
     analysis_id: str
 
 
-# 피드백 요청 (분석 ID + 사용자 선택 + 의견)
+# 피드백 요청 (분석 ID + 이미지 종류 + 설문 답 + 학습 데이터 동의)
+# 1. generator, route, result_check, train_consent 는 기본값이 있는 추가 필드 → 예전 요청(user_label 만)도 그대로 동작
+# 2. train_consent=true 이면 분석 기록에 동의 표시 + 업로드 사진이면 TRAIN_EXPORT_DIR 로 복사
 class FeedbackRequest(BaseModel):
     analysis_id: str
     user_label: UserLabel
     comment: str | None = Field(default=None, max_length=2000)
+    generator: Generator | None = None
+    route: ImageRoute | None = None
+    result_check: ResultCheck | None = None
+    train_consent: bool = False

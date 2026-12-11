@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     # 2. meta: 메타 분류기(META_CLASSIFIER_FILE)로 점수. 파일이 없으면 분석이 503
     SCORE_MODE: Literal["dl", "meta"] = "dl"
 
+    # 학습 데이터 내보내기 폴더 (core/train_export.py)
+    # 1. 결과 화면 설문에서 사진 학습 데이터 동의를 하면 원본, 분석 결과, 설문 답을 이 폴더에 복사함
+    # 2. 구글 드라이브 데스크톱 앱이 동기화하는 폴더로 지정하면 드라이브에 올라감
+    # 3. 비어 있으면 폴더로 복사하지 않음. 그래도 동의 여부와 설문 답은 DB 에 저장됨
+    TRAIN_EXPORT_DIR: str = ""
+
     ONNX_MODEL_FILE: str = "detector.onnx"
     META_CLASSIFIER_FILE: str = "meta_xgb.joblib"
 

@@ -5,7 +5,7 @@
 // 4. Ctrl+V 로 이미지·http(s) 주소를 붙여넣으면 방식을 자동 선택 → 이번에 출처를 직접 골랐으면 바로 분석, 아니면 2단계로
 //    (붙여넣기·Esc 감지는 이 카드가 화면에 있을 때만 켜짐 → 결과·기록·안내 화면에서는 아무 일도 안 함)
 // 5. 3단계에서 접근 키가 없으면 미리 안내하고, 서버가 연결 안 됨(offline)일 때만 분석을 막음
-// 6. 고른 출처는 화면에서만 씀 → onFile·onUrl 로 Home 에 넘겨 기록·결과 표시에 사용 (백엔드 요청에는 안 보냄)
+// 6. 고른 출처는 onFile, onUrl 로 Home 에 넘겨 기록과 결과 표시에 사용 → 분석 요청에는 안 보내고, 결과 화면 피드백을 보낼 때 같이 저장 (route)
 "use client";
 
 import { ArrowLeft, ImageUp, KeyRound, Link2, Paperclip, WifiOff } from "lucide-react";
@@ -15,7 +15,6 @@ import { accessKey } from "@/lib/accessKey";
 import { lastPick, type Method } from "@/lib/lastPick";
 import { findSource, SOURCES, type SourceType } from "@/lib/sources";
 import { AccessKeyBox } from "./AccessKeyBox";
-import { ConsentCheck } from "./ConsentCheck";
 import { ActionButton, Card, CardFooter, Chip, NewBadge } from "./ui";
 import { checkImage, UploadStage } from "./UploadStage";
 import { UrlInput } from "./UrlInput";
@@ -36,8 +35,6 @@ export function AnalyzeSteps({
   preview,
   offline,
   keyAsked,
-  consent,
-  onConsent,
   onFile,
   onUrl,
   onError,
@@ -46,8 +43,6 @@ export function AnalyzeSteps({
   preview: string | null;
   offline: boolean;
   keyAsked: boolean; // 401 오류 아래에 이미 키 입력칸이 떠 있으면 true → 여기서는 중복으로 안 보여줌
-  consent: boolean;
-  onConsent: (v: boolean) => void;
   onFile: (file: File, source: SourceType) => void;
   onUrl: (url: string, source: SourceType) => void;
   onError: (msg: string) => void;
@@ -158,8 +153,8 @@ export function AnalyzeSteps({
     2: { title: "사진 출처", sub: "출처에 따라 점수 읽는 법이 달라집니다 · 분석 요청에는 보내지 않습니다" },
     3:
       method === "file"
-        ? { title: "이미지 업로드", sub: "원본 화질 그대로 분석합니다 · 아래에 동의한 경우에만 학습 데이터로 보관합니다" }
-        : { title: "URL 분석", sub: "기사·게시글의 대표 이미지를 원본 그대로 분석합니다 · 아래에 동의한 경우에만 학습 데이터로 보관합니다" },
+        ? { title: "이미지 업로드", sub: "원본 화질 그대로 분석합니다" }
+        : { title: "URL 분석", sub: "기사나 게시글의 대표 이미지를 원본 그대로 분석합니다" },
   }[step];
 
   return (
@@ -279,7 +274,6 @@ export function AnalyzeSteps({
               </div>
             </div>
           )}
-          <ConsentCheck checked={consent} onChange={onConsent} />
         </>
       )}
     </Card>
@@ -287,7 +281,7 @@ export function AnalyzeSteps({
 }
 
 // 지금 글자 입력칸에서 입력 중인지 확인 (그럴 땐 붙여넣기를 가로채지 않음)
-// 1. 체크박스·버튼처럼 글자를 넣지 않는 input 은 제외 → 동의 체크박스를 누른 직후에도 붙여넣기가 됨
+// 1. 체크박스·버튼처럼 글자를 넣지 않는 input 은 제외 → 그런 칸을 누른 직후에도 붙여넣기가 됨
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable || target.tagName === "TEXTAREA") return true;
