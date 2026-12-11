@@ -273,8 +273,15 @@ def _numbers(r: s2.ForensicsResult) -> tuple:
             r.fft_delta, r.fft_detail, r.ela_delta, r.ela_detail, r.ela_active_area_ratio)
 
 
+# stage2 가 받는 DQ 상태를 DQ_SKIP(계산 대상 아님)으로 고정 → ghost 단독 경로(3·8)
+# 1. 14·15 는 ghost 저장·방향 따라가기를 보는 테스트라 DQ 판단과 분리함 (이 사진은 실제로는 DQ 흔적 없음 → 안 칠함, 20 참고)
+def _ghost_only(monkeypatch) -> None:
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", lambda _raw: (s2.ela_dq.DQ_SKIP, None))
+
+
 # 14. JPEG → ghost 이미지 저장(원본과 같은 크기) + ELA·FFT 수치는 ghost 없이 부른 것과 완전히 같음
-def test_stage2_saves_ghost_and_keeps_numbers(tmp_path):
+def test_stage2_saves_ghost_and_keeps_numbers(tmp_path, monkeypatch):
+    _ghost_only(monkeypatch)
     raw, mask = _spliced_jpeg()
     pre = preprocess_bytes(raw)
     without = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
@@ -290,7 +297,8 @@ def test_stage2_saves_ghost_and_keeps_numbers(tmp_path):
 #     칠한 위치도 화면 방향으로 돌아감 (16 배수가 아닌 크기 → 가장자리 포함)
 #     → 기대 위치 = stage2 _TO_DISPLAY[방향](저장 방향 마스크), 방향 1 은 그대로
 @pytest.mark.parametrize("orientation", [1, 2, 3, 4, 5, 6, 7, 8])
-def test_stage2_ghost_follows_orientation(tmp_path, orientation):
+def test_stage2_ghost_follows_orientation(tmp_path, monkeypatch, orientation):
+    _ghost_only(monkeypatch)
     raw, mask = _spliced_jpeg(orientation=orientation)
     pre = preprocess_bytes(raw)
     shown_mask = s2._TO_DISPLAY[orientation](mask) if orientation != 1 else mask
@@ -356,3 +364,25 @@ def test_stage2_large_photo_skips_ghost(tmp_path, monkeypatch, caplog):
     assert not (tmp_path / "ghost.jpg").exists()
     assert any(rec.levelno == logging.INFO and "건너뜀" in rec.getMessage() for rec in caplog.records)
     assert not any(rec.levelno >= logging.WARNING for rec in caplog.records)  # 실패가 아니라 경고 로그 없음
+
+
+# 20. 같은 편집 사진(압축 안 한 바탕 + 예전 q70 JPEG 조각 + q92 한 번 저장)을 고정 없이 돌리면 DQ 흔적 없음 → 안 칠함 (이슈 #73)
+#     → 이런 편집은 이 지도로 찾지 않음: 실제 사진으로 같은 방식의 합성(g 벤치)을 만들면 ghost 단독(3·8) 정밀도 4.9% 였음
+#     → 이미지는 만들어지고 칠한 곳이 없음 (stage2 가 돌려주는 불투명도 전부 0)
+def test_stage2_single_save_splice_not_painted(tmp_path, monkeypatch):
+    raw, mask = _spliced_jpeg()
+    assert s2.ela_dq.dq_map_status(raw)[0] == s2.ela_dq.DQ_NO_TRACE
+    pre = preprocess_bytes(raw)
+    seen = []
+    real = s2._ghost_alpha_with_dq
+
+    def spy(*args, **kwargs):
+        out = real(*args, **kwargs)
+        seen.append(out)
+        return out
+
+    monkeypatch.setattr(s2, "_ghost_alpha_with_dq", spy)
+    r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    assert r.ghost_image_path == tmp_path / "ghost.jpg" and (tmp_path / "ghost.jpg").exists()
+    assert len(seen) == 1 and seen[0].dtype == np.uint8 and seen[0].shape == mask.shape
+    assert not seen[0].any()
