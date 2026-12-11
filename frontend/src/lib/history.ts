@@ -4,9 +4,12 @@
 // 3. 사진 출처(source_type)도 같이 저장. 예전에 저장된 기록에는 없을 수 있어 선택 항목(?)으로 둠 → 없으면 화면에서 생략
 // 4. 분석한 때의 서버 모드(mode)도 같이 저장 → 공용 서버를 실제 모드로 바꾼 뒤에도 Mock 때 기록은 "(임시)" 로 보임
 //    → 예전 기록에는 mode 가 없음 → 내역서 형식으로 정함 (localStorage 형식·키는 그대로라 예전 기록도 읽힘)
+// 5. 넣는 방식(method: file / url)도 같이 저장 → 결과 화면 피드백 카드가 파일로 올린 사진일 때만 학습 데이터 동의 칸을 보여줌
+//    → 예전 기록에는 없음 → 동의 칸을 숨기고 설문만 받음
 // TODO: 백엔드에 GET /api/v1/analyses 목록 API 가 생기면 이 파일 대신 서버 기록을 불러오도록 교체
 import type { SourceType } from "./sources";
 import { isDlMode } from "./breakdown";
+import type { Method } from "./lastPick";
 import type { AnalysisResult, Health } from "./types";
 
 export interface HistoryItem {
@@ -14,6 +17,7 @@ export interface HistoryItem {
   source: string; // 파일 이름 또는 URL
   source_type?: SourceType; // 2단계에서 고른 사진 출처
   mode?: Health["mode"]; // 분석한 때의 서버 모드 (예전 기록엔 없음 → recordMock 이 내역서 형식으로 정함)
+  method?: Method; // 넣는 방식 (file / url). 예전 기록엔 없음
   at: number;
 }
 
@@ -60,9 +64,9 @@ export const history = {
   },
   getSnapshot: read,
   getServerSnapshot: () => EMPTY,
-  add(result: AnalysisResult, source: string, sourceType: SourceType | undefined, mode: Health["mode"]) {
+  add(result: AnalysisResult, source: string, sourceType: SourceType | undefined, mode: Health["mode"], method: Method) {
     const rest = read().filter((h) => h.result.analysis_id !== result.analysis_id);
-    write([{ result, source, source_type: sourceType, mode, at: Date.now() }, ...rest].slice(0, MAX));
+    write([{ result, source, source_type: sourceType, mode, method, at: Date.now() }, ...rest].slice(0, MAX));
   },
   clear() {
     write([]);

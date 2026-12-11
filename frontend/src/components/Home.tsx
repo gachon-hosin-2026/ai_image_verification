@@ -9,6 +9,7 @@
 // 7. 결과를 새로 보여줄 때마다(새 분석·기록 열기) shownSeq 를 올려 결과 카드 key 에 붙임
 //    → 같은 analysis_id(캐시·같은 기록 다시 열기)여도 카드를 새로 그림 → 시각 증거 기본 탭 등이 그 결과 기준으로 다시 정해짐
 //    → key 가 analysis_id 만이면 사라지는 중인 카드가 그대로 다시 쓰여 예전에 고른 탭이 남을 수 있음 (AnimatePresence)
+// 8. 학습 데이터 동의는 결과 화면 피드백 카드에서만 받음 → 파일로 올린 결과(method)일 때만 동의 칸을 보여줌
 "use client";
 
 import { Info, RotateCcw, TriangleAlert, X } from "lucide-react";
@@ -16,6 +17,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AuthError, analyzeImage, analyzeUrl, assetUrl } from "@/lib/api";
 import { history, recordMock, type HistoryItem } from "@/lib/history";
+import type { Method } from "@/lib/lastPick";
 import { findSource, type SourceType } from "@/lib/sources";
 import { isDlMode } from "@/lib/breakdown";
 import { isMock } from "@/lib/stages";
@@ -76,7 +78,7 @@ export function Home() {
   const [error, setError] = useState<string | null>(null);
   const [needKey, setNeedKey] = useState(false);
   const [retryable, setRetryable] = useState(false); // 요청이 실패한 오류일 때만 [다시 시도] (형식·용량 오류는 제외)
-  const [consent, setConsent] = useState(false);
+  const [method, setMethod] = useState<Method | undefined>(undefined); // 지금 결과를 파일로 올렸는지 링크로 넣었는지 (피드백 카드 동의 칸용)
   const [filter, setFilter] = useState<Filter>("all");
   const [stepsKey, setStepsKey] = useState(0);
   const items = useSyncExternalStore(history.subscribe, history.getSnapshot, history.getServerSnapshot);
@@ -127,16 +129,17 @@ export function Home() {
       if (blob?.file !== job.file) setBlob({ file: job.file, url: URL.createObjectURL(job.file) });
     } else setBlob(null);
     try {
-      const r = await (job.kind === "file" ? analyzeImage(job.file, consent) : analyzeUrl(job.url, consent));
+      const r = await (job.kind === "file" ? analyzeImage(job.file) : analyzeUrl(job.url));
       // 서버 상태를 아직 못 받았으면(첫 확인 전) 내역서 형식으로 정함 → 실제 모드 결과가 임시로 저장되지 않음
       const mock = healthRef.current ? isMock(healthRef.current) : !isDlMode(r.breakdown);
-      history.add(r, label, job.source, mock ? "mock" : "production");
+      history.add(r, label, job.source, mock ? "mock" : "production", job.kind);
       if (id !== runId.current) return;
       setResult(r);
       setResultMock(mock);
       setShownSeq((n) => n + 1);
       setSource(label);
       setSourceType(job.source);
+      setMethod(job.kind);
       setBlob(null);
       setPreview(assetUrl(r.visual_artifacts.original_url));
     } catch (e) {
@@ -188,6 +191,7 @@ export function Home() {
     setShownSeq((n) => n + 1);
     setSource(h.source);
     setSourceType(h.source_type);
+    setMethod(h.method);
     setPreview(assetUrl(h.result.visual_artifacts.original_url));
     setFilter("all");
     setView("analyze");
@@ -292,8 +296,6 @@ export function Home() {
                         preview={shownPreview}
                         offline={offline}
                         keyAsked={needKey}
-                        consent={consent}
-                        onConsent={setConsent}
                         onFile={(file, s) => start({ kind: "file", file, source: s })}
                         onUrl={(url, s) => start({ kind: "url", url, source: s })}
                         onError={(msg) => {
@@ -307,7 +309,7 @@ export function Home() {
                     {result && show("evidence") && <BreakdownCard key={`bd-${cardKey}`} result={result} mock={resultMock} />}
                     {result && show("evidence") && <MetricsCard key={`mt-${cardKey}`} result={result} mock={resultMock} />}
                     {result && show("verify") && <RecompressCard key={`rc-${cardKey}`} result={result} originMock={resultMock} />}
-                    {result && show("verify") && <FeedbackCard key={`fb-${cardKey}`} result={result} />}
+                    {result && show("verify") && <FeedbackCard key={`fb-${cardKey}`} result={result} sourceType={sourceType} upload={method === "file"} />}
                   </AnimatePresence>
                 </ul>
               </>

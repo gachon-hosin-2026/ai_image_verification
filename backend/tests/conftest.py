@@ -22,6 +22,7 @@ os.environ.update(
         "DATABASE_URL": f"sqlite:///{_tmp}/test.db",
         "CACHE_MATCH": "off",
         "ALLOW_ORIGINS": "*",
+        "TRAIN_EXPORT_DIR": "",  # 내 .env 에 드라이브 폴더가 있어도 테스트가 그리로 복사하지 않게 (복사 테스트는 tmp_path 로 따로)
     }
 )
 

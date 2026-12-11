@@ -9,7 +9,20 @@ export type Grade =
 
 export type Scope = "LIKELY_AUTHENTIC" | "LOCAL_EDIT_SUSPECTED" | "GLOBAL_AI_GENERATED";
 
-export type UserLabel = "REAL" | "AI" | "CORRECT";
+// 피드백 설문 선택지 (backend schemas 의 UserLabel, Generator, ResultCheck 와 같은 값)
+// 1. UserLabel: 이미지 종류. CORRECT("판정이 맞아요")는 예전 버튼 값이라 남겨 둠 (새 설문은 쓰지 않음)
+export type UserLabel = "REAL" | "AI" | "CORRECT" | "EDITED" | "UNKNOWN";
+export type Generator = "CHATGPT" | "GEMINI" | "OTHER" | "UNKNOWN";
+export type ResultCheck = "RIGHT" | "WRONG" | "UNSURE";
+
+// 피드백 API 응답
+// 1. saved_for_training: 사진까지 학습 데이터 폴더로 복사됐는지
+export interface FeedbackResult {
+  feedback_id: number;
+  analysis_id: string;
+  status: string;
+  saved_for_training: boolean;
+}
 
 export interface Metrics {
   dl_human_prob: number;

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from app.core.config import BASE_DIR, RESULTS_DIR, Settings, get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.security import read_upload_limited
+from app.core.train_export import export_for_training
 from app.db.database import SessionLocal
 from app.db.models import Analysis, Feedback
 from app.pipeline.orchestrator import LoadedModels, PipelineUnavailableError, pipeline_signature, run_pipeline
@@ -25,6 +26,7 @@ from app.schemas.analysis import (
     FeedbackResponse,
     RecompressTestRequest,
     RecompressTestResponse,
+    UserLabel,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["analysis"])
@@ -190,18 +192,36 @@ async def recompress_test(request: Request, body: RecompressTestRequest):
     return await _run(request, _recompress_sync, body.analysis_id, get_settings(), _models(request))
 
 
-# POST /api/v1/feedback — 사용자 피드백 저장 (나중에 재학습 데이터로 사용)
-def _feedback_sync(body: FeedbackRequest) -> FeedbackResponse:
+# POST /api/v1/feedback — 사용자 피드백(설문) 저장 (나중에 재학습 데이터로 사용)
+# 1. 설문 답(도구, 경로, 결과 평가, 동의)은 feedbacks.answers 에 저장. 도구는 AI 또는 일부 편집을 골랐을 때만 남김
+# 2. train_consent=true 이면 분석 기록에 동의 표시 + 학습 데이터 폴더로 복사 (core/train_export.py)
+#    → 복사가 안 돼도(설정 없음, URL 분석, 실패) 피드백 저장은 성공. 응답의 saved_for_training 으로 알려줌
+# 3. 복사에 성공하면 설문 답에 exported=true 를 남김 → 나중에 드라이브로 보낸 사진만 골라 셀 수 있음
+def _feedback_sync(body: FeedbackRequest, settings: Settings) -> FeedbackResponse:
     with SessionLocal() as db:
-        if db.get(Analysis, body.analysis_id) is None:
+        row = db.get(Analysis, body.analysis_id)
+        if row is None:
             raise AppError("해당 analysis_id 의 분석 기록을 찾을 수 없습니다.", code=ErrorCode.ANALYSIS_NOT_FOUND)
-        fb = Feedback(analysis_id=body.analysis_id, user_label=body.user_label.value, comment=body.comment)
+        ai_like = body.user_label in (UserLabel.AI, UserLabel.EDITED)
+        answers = {
+            "generator": body.generator.value if body.generator and ai_like else None,
+            "route": body.route.value if body.route else None,
+            "result_check": body.result_check.value if body.result_check else None,
+            "train_consent": body.train_consent,
+        }
+        fb = Feedback(analysis_id=row.id, user_label=body.user_label.value, comment=body.comment, answers=answers)
         db.add(fb)
+        if body.train_consent:
+            row.train_consent = True
         db.commit()
-        return FeedbackResponse(feedback_id=fb.id, analysis_id=fb.analysis_id, status="received")
+        saved = body.train_consent and export_for_training(settings.TRAIN_EXPORT_DIR, row, fb)
+        if saved:
+            fb.answers = {**answers, "exported": True}  # 새 dict 로 바꿔 넣어야 SQLAlchemy 가 바뀐 걸 알아챔
+            db.commit()
+        return FeedbackResponse(feedback_id=fb.id, analysis_id=fb.analysis_id, status="received", saved_for_training=saved)
 
 
 # 사용자 피드백 저장 API
 @router.post("/feedback", response_model=FeedbackResponse, status_code=status.HTTP_201_CREATED, summary="사용자 피드백 제출")
 async def submit_feedback(body: FeedbackRequest):
-    return await run_in_threadpool(_feedback_sync, body)
+    return await run_in_threadpool(_feedback_sync, body, get_settings())
