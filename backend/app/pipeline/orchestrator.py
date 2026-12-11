@@ -55,8 +55,10 @@ DL_NEUTRAL_PROB = 0.5
 #     (fix/forensics-ghost-single-jpeg, 이슈 #73, 그림만 바뀜, 점수·수치 그대로)
 # 13. 12 = Stage 1: EXIF Software 에 편집 프로그램이 있으면 카메라 +1 대신 중립 + 편집 문구
 #     (fix/stage1-editing-no-camera-bonus, 카메라 EXIF + 편집 흔적 사진의 점수·meta_status_code·내역서 EXIF 줄이 바뀜)
+# 14. 13 = 의심 영역 지도: 칠할 곳이 없으면 그림을 만들지 않음, DQ 흔적 없음이면 ghost 점수 계산 안 함
+#     (fix/forensics-empty-ghost, 이슈 #79, 그림·ghost_url 만 바뀜, 점수·수치 그대로)
 # models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
-PIPELINE_VERSION = 12
+PIPELINE_VERSION = 13
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)

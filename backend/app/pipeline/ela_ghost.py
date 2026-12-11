@@ -83,7 +83,7 @@ GHOST_COLOR = (255, 32, 32)
 #      / 보류 칸은 ghost z 를 결합 점수로 쓰기(4 기준) 23.4%·79.1% / 거기에 보류 > 50% 면 ghost 만 = 같음
 #      / 보류 칸 ghost ≥ 3 (지금) 23.5%·80.8%·0.23%·4장, 폰 원본 8장 0% → 하나만 정밀도·칠함이 함께 올라 채택
 # 3. DQ 가 없을 때(표본 부족·계산 대상 아님·크기 다름·실패)는 위의 GHOST_Z_LOW·GHOST_MIN_REGION 그대로
-#    → 단, DQ 흔적 없음(ela_dq.DQ_NO_TRACE)은 칠하지 않음 (6번)
+#    → 단, DQ 흔적 없음(ela_dq.DQ_NO_TRACE)은 칠하지 않음 (6번) → 그림도 만들지 않음 (ghost 점수도 계산 안 함, 이슈 #79)
 # 4. 불투명도는 칸마다 자기 기준 → GHOST_Z_HIGH 일 때 GHOST_ALPHA_MIN → GHOST_ALPHA_MAX (직선)
 #    → 결합 칸은 GHOST_DQ_Z_LOW(4) 부터, 보류 칸은 GHOST_Z_LOW(3) 부터
 # 5. 결합 덩어리 8 → 12 블록 (이슈 #70) → 작은 덩어리(8~11 블록, 약 2,000~2,800 픽셀)는 더 이상 칠하지 않음
@@ -100,7 +100,8 @@ GHOST_COLOR = (255, 32, 32)
 #      DQ 를 32·48 픽셀 창으로도 계산: 정밀도 53~78%, 칠해진 깨끗한 9~21/69
 #      어긋난 8×8 격자 보조 지도: 새 세트 편집 칠함은 올랐지만 기존 정밀도 54~79%, 격자 기준이 낮으면 폰 원본도 칠해짐
 #      ghost z ≥ 1·2 일 때만 결합 칸 칠함: 칠해진 깨끗한 사진이 덩어리 12 보다 줄지 않거나(16 = 16), 편집 칠함이 1%p 넘게 줄어듦
-# 6. DQ 흔적 없음(ela_dq.DQ_NO_TRACE)이면 칠하지 않음 (이슈 #73, stage2 _ghost_alpha_with_dq)
+# 6. DQ 흔적 없음(ela_dq.DQ_NO_TRACE)이면 칠하지 않음 (이슈 #73, stage2 _safe_ghost)
+#    → 그림도 만들지 않고 ghost 점수도 계산하지 않음 (이슈 #79, 칠할 곳이 없으면 이유와 상관없이 그림 없음)
 #    → 표본은 충분한데 이중 압축 무늬가 없음 = 대개 고품질(q95 안팎 이상)로 한 번만 저장한 사진
 #      → 다시 저장한 적이 없어 압축 흔적 차이로 찾을 편집이 없음
 #      → 반대는 아님: 한 번만 저장해도 q92 이하면 무늬가 잡혀 결합 경로로 감 (합성 실측 q50~92 ok, q95~100 흔적 없음)
@@ -134,7 +135,20 @@ _BLEND_ROWS = 512
 # 3. None: JPEG 아님(PNG·WebP 는 이전 JPEG 저장 흔적이 없어 의미 없음) / 형태 이상 / 짧은 변 < 64 / 긴 변 > 65500
 #    / 24MP 초과(too_large) / 단색
 # 4. 실패는 예외 → 부르는 쪽(stage2 _safe_ghost)이 잡아서 경고 로그 + 이미지 없음
+# 5. ghost_gray(검사 + 밝기) → ghost_map_from_gray(점수) 를 이어 부름 (이슈 #79)
+#    → stage2 는 두 조각 사이에서 DQ 상태를 먼저 보고, 흔적 없음이면 점수 계산을 건너뜀
 def ghost_map(stored_rgb: np.ndarray, is_jpeg: bool) -> np.ndarray | None:
+    gray = ghost_gray(stored_rgb, is_jpeg)
+    if gray is None:
+        return None
+    return ghost_map_from_gray(gray)
+
+
+# 의심 점수를 계산할 밝기 배열 (ghost_map 앞 조각) → (bh·16, bw·16) uint8 또는 None
+# 1. None 인 경우 = ghost_map 이 None 인 경우 전부 (3번: JPEG 아님·형태 이상·작음·너무 큼·24MP 초과·단색)
+#    → stage2 는 이게 None 이면 DQ 도 계산하지 않음 (예전에 ghost 점수가 None 이면 DQ 를 안 부르던 것과 같은 사진들)
+# 2. 16 배수가 안 되는 오른쪽·아래 가장자리는 잘라냄
+def ghost_gray(stored_rgb: np.ndarray, is_jpeg: bool) -> np.ndarray | None:
     if not is_jpeg or not _is_rgb_uint8(stored_rgb):
         return None
     h, w = stored_rgb.shape[:2]
@@ -146,9 +160,14 @@ def ghost_map(stored_rgb: np.ndarray, is_jpeg: bool) -> np.ndarray | None:
     gray = np.ascontiguousarray(gray[: bh * GHOST_BLOCK, : bw * GHOST_BLOCK])
     if int(gray.max()) - int(gray.min()) < GHOST_FLAT_PTP:
         return None
+    return gray
 
+
+# 밝기 배열 → 의심 점수 지도 (ghost_map 뒤 조각) → (bh, bw) float32, 0~GHOST_Z_MAX
+# 1. 입력은 ghost_gray 가 돌려준 배열 (16 배수 크기) → 품질마다 다시 저장한 차이로 점수 (비싼 부분)
+def ghost_map_from_gray(gray: np.ndarray) -> np.ndarray:
+    bh, bw = gray.shape[0] // GHOST_BLOCK, gray.shape[1] // GHOST_BLOCK
     diffs = np.stack([_block_mse(gray, q, bh, bw) for q in GHOST_QUALITIES])
-    del gray
     return _ghost_score(diffs)
 
 

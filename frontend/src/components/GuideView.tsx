@@ -112,7 +112,7 @@ export function GuideView() {
                 </div>
               ))}
               <p className="text-[11px] leading-snug text-faint">
-                부분 편집 의심이면 시각 증거의 [의심 영역] 탭(JPEG 원본만)에서 위치를 볼 수 있습니다.
+                부분 편집 의심이면 시각 증거의 [의심 영역] 탭(JPEG 원본이고 표시할 곳이 있을 때)에서 위치를 볼 수 있습니다.
               </p>
             </div>
           </div>

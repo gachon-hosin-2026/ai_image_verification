@@ -140,7 +140,7 @@ class ForensicsResult:
     # 잔차가 평균 + 2.5·표준편차를 넘는 면적 비율 (0~1)
     # 새로 넣은 필드라 맨 끝·기본값 0.0 → FFT 쪽 코드가 이 필드를 몰라도 안 깨짐
     ela_active_area_ratio: float = 0.0
-    # 저장된 의심 영역 지도(ghost) 이미지 경로 → 저장 못 했거나 계산 안 함(JPEG 아님 등)이면 None
+    # 저장된 의심 영역 지도(ghost) 이미지 경로 → 저장 못 했거나 계산 안 함(JPEG 아님 등)·칠할 곳 없음(DQ 흔적 없음 포함)·24MP 초과면 None
     # 화면 표시 전용 (점수·판정·Stage 4 피처에 안 쓰임). 맨 끝·기본값 None → 기존 코드가 몰라도 안 깨짐
     ghost_image_path: Path | None = None
 
@@ -183,6 +183,7 @@ class _ElaStats:
 # 2. FFT·ELA 를 따로 계산해서 합치기만 함 → 한쪽이 실패해도 다른 쪽 결과는 그대로 씀
 # 3. 예외를 밖으로 던지지 않음 → 실패한 쪽은 중립값(0점)으로 들어가서 orchestrator 가 멈추지 않음
 # 4. ghost_out_path 를 주면 ELA 다음에 의심 영역 지도(ghost) 이미지도 저장 → 화면 표시 전용, 수치·판정과 무관
+#    → 칠할 곳이 있을 때만 저장 (없으면 ghost_image_path None, 이슈 #79)
 #    → ELA 큰 배열을 다 버린 뒤에 계산하므로 최대 메모리가 ELA 와 겹치지 않음
 def analyze_forensics(
     original_rgb: np.ndarray,
@@ -240,13 +241,20 @@ def _safe_ela(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, ela_out_pat
 # 4. 어떤 예외도 밖으로 던지지 않음 → 경고 로그 + None (반쯤 쓴 파일은 지움) → ELA·FFT 결과와 분석 전체는 그대로
 # 5. 24MP(가로×세로 24,000,000) 초과면 계산 전에 건너뜀 → info 로그 + None (ELA·FFT 는 그대로)
 #    → 방향을 돌린 사본도 만들지 않아 큰 사진에서 메모리·시간이 늘지 않음 (60MP 실측: ghost 10.4~12.7초·추가 0.40GB)
-# 6. ghost 점수 다음에 JPEG 이면 DQ(이중 압축 흔적, ela_dq.py) 점수도 계산해 평균으로 칠함 (이슈 #54)
+# 6. JPEG 이면 DQ(이중 압축 흔적, ela_dq.py) 점수도 계산해 ghost 점수와 평균으로 칠함 (이슈 #54)
 #    → DQ 가 있고 크기가 같으면 결합 기준 (DQ 판단 보류 칸만 ghost 기준, 설명은 _ghost_alpha_with_dq)
-#    → DQ 흔적 없음(표본은 충분한데 이중 압축 무늬가 없음, 대개 고품질로 한 번만 저장)이면 칠하지 않음
-#      → 칠한 곳 없는 이미지가 만들어짐 (q90 저장 오차만, 이슈 #73)
-#    → DQ 표본 부족·계산 대상 아님·크기 다름·실패면 ghost 점수 + 지금 기준(GHOST_Z_LOW·GHOST_MIN_REGION) → 이미지는 계속 만들어짐
+#    → DQ 흔적 없음(표본은 충분한데 이중 압축 무늬가 없음, 대개 고품질로 한 번만 저장)이면 칠하지 않음 (이슈 #73)
+#      → 그림을 만들지 않고 ghost 점수도 계산하지 않음 → info 로그 + None (이슈 #79)
+#    → DQ 표본 부족·계산 대상 아님·크기 다름·실패면 ghost 점수 + 지금 기준(GHOST_Z_LOW·GHOST_MIN_REGION)
 #    → DQ 도 파일에 저장된 방향이라 ghost 점수와 같은 방향 → 아래 화면 방향 회전이 그대로 맞음 (12MP 실측 약 0.35초·추가 최대 85MB)
-#    → 24MP 초과(5번)·ghost 점수 None 이면 DQ 도 계산하지 않음 (그림 자체가 없음)
+# 7. 순서 (이슈 #79): ghost_gray(검사 + 밝기) → DQ 상태 → 흔적 없음이면 끝 → ghost 점수 → 불투명도 → 칠할 곳 있으면 저장
+#    → DQ 는 ghost_gray 가 None 이 아닐 때만, 사진마다 한 번만 계산 (예전에 ghost 점수가 None 이면 DQ 를 안 부르던 것과 같은 사진들)
+#    → 24MP 초과(5번)·JPEG 아님·작음·단색이면 DQ 도 계산하지 않음 (그림 자체가 없음)
+#    → DQ 계산 중에는 밝기 배열(H×W 바이트)을 들고 있음
+#      → 방향 1 사진은 예전(원본을 그대로 가리킴)보다 DQ 구간에서 그만큼 더 씀, 방향을 돌린 사진은 RGB 사본(3×H×W)을 일찍 버려 덜 씀
+#      → 전체 최대 메모리는 ghost 점수 계산 구간이 정해서 늘지 않음
+# 8. 칠할 곳이 없으면(불투명도 전부 0, 이유 상관없이) 그림을 저장하지 않음 → info 로그 + None (이슈 #79)
+#    → orchestrator 가 ghost_url 을 주지 않아 화면에서 [의심 영역] 탭이 숨겨짐 (칠한 곳 없는 그림을 보여주지 않음)
 def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path: Path) -> Path | None:
     try:
         if not _is_rgb_uint8(original_rgb):
@@ -260,11 +268,22 @@ def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path:
         is_jpeg = _source_kind(raw_bytes, mime) == KIND_JPEG
         orientation = _stored_orientation(raw_bytes) if is_jpeg else 1
         stored = _TO_STORED[orientation](original_rgb) if orientation != 1 else original_rgb
-        score = ela_ghost.ghost_map(stored, is_jpeg)
-        if score is None:
+        h, w = stored.shape[0], stored.shape[1]
+        gray = ela_ghost.ghost_gray(stored, is_jpeg)
+        del stored
+        if gray is None:
             return None
-        alpha = _ghost_alpha_with_dq(score, raw_bytes, is_jpeg, stored.shape[0], stored.shape[1])
-        del stored, score
+        status, dq = _safe_dq(raw_bytes)
+        if status == ela_dq.DQ_NO_TRACE:
+            logger.info("ELA 의심 영역 지도 칠할 곳 없음 (DQ 흔적 없음, 이미지 없음): %s", out_path)
+            return None
+        score = ela_ghost.ghost_map_from_gray(gray)
+        del gray
+        alpha = _ghost_alpha_with_dq(score, dq, h, w)
+        del score, dq
+        if not alpha.any():
+            logger.info("ELA 의심 영역 지도 칠할 곳 없음 (기준 넘는 칸 없음, 이미지 없음): %s", out_path)
+            return None
         if orientation != 1:
             alpha = np.ascontiguousarray(_TO_DISPLAY[orientation](alpha))
         shown = ela_ghost.blend_overlay(original_rgb, alpha)
@@ -283,26 +302,25 @@ def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path:
 
 
 # ghost 점수 (+ 있으면 DQ 점수) → 저장 방향 불투명도 (h, w) uint8
-# 1. JPEG 이면 _safe_dq 로 DQ 점수·판단 보류 칸을 구함 → ghost 점수와 크기가 같을 때만 combined_alpha
+# 1. DQ 상태·지도는 _safe_ghost 가 _safe_dq 로 한 번 구해서 넘김 (여기서 다시 계산하지 않음, 이슈 #79)
+#    → 지도가 있고 ghost 점수와 크기가 같을 때만 combined_alpha
 #    → 보류 칸은 ghost z ≥ GHOST_Z_LOW, 나머지는 (ghost + DQ)/2 ≥ GHOST_DQ_Z_LOW, 덩어리는 합쳐서 GHOST_DQ_MIN_REGION 이상
 # 2. 크기가 다르면 info 로그 후 ghost 만 (Pillow 디코드 크기와 Stage 0 배열 크기가 다른 드문 파일)
-# 3. DQ 흔적 없음(ela_dq.DQ_NO_TRACE)이면 칠하지 않음 → 전부 0 인 (h, w) uint8 (이슈 #73)
+# 3. DQ 흔적 없음(ela_dq.DQ_NO_TRACE)은 여기까지 오지 않음 → _safe_ghost 가 ghost 점수 전에 끝냄 (이슈 #73·#79)
 #    → 표본은 충분한데 이중 압축 무늬가 없음 = 대개 고품질(q95 안팎 이상)로 한 번만 저장한 사진
 #      → 다시 저장한 적이 없어 압축 흔적 차이로 찾을 편집이 없음 (측정·버린 후보는 ela_ghost GHOST_DQ_* 6번)
 #    → 반대는 아님: 한 번만 저장해도 q92 이하면 무늬가 잡혀 결합 경로로 감 (합성 실측 q50~92 ok, q95~100 흔적 없음)
 #    → ghost 단독 기준(3·8)은 이런 사진의 질감 차이를 칠했음 (공개 폰 원본 22장 중 18장)
 #    → 한계: 편집 후 고품질로 한 번 저장한 사진도 이 경로로 와서 칠하지 않음 (g 벤치 근거는 ela_ghost GHOST_DQ_* 6번)
-# 4. 나머지(DQ 표본 부족·계산 대상 아님·실패·JPEG 아님)는 ghost 만 + 지금 기준 → 예전과 같은 그림
+# 4. 나머지(DQ 표본 부족·계산 대상 아님·실패)는 ghost 만 + 지금 기준 → 예전과 같은 칸
+#    → 분기는 dq 지도 유무로만 정함 (흔적 없음은 _safe_ghost 에서 먼저 끝나서 상태는 받지 않음)
 # 5. 모든 칸이 보류여도 결합 분기를 탐 → 칸마다 ghost 기준(z ≥ GHOST_Z_LOW)이지만 덩어리는 GHOST_DQ_MIN_REGION(12)
 #    → ghost 만 쓸 때(덩어리 GHOST_MIN_REGION 8)보다 작은 덩어리(8~11 블록)를 덜 칠함 (이슈 #70, 측정도 이 규칙으로 함)
-def _ghost_alpha_with_dq(score: np.ndarray, raw_bytes: bytes, is_jpeg: bool, h: int, w: int) -> np.ndarray:
-    status, dq = _safe_dq(raw_bytes) if is_jpeg else (ela_dq.DQ_SKIP, None)
+def _ghost_alpha_with_dq(score: np.ndarray, dq: tuple[np.ndarray, np.ndarray] | None, h: int, w: int) -> np.ndarray:
     if dq is not None and dq[0].shape == score.shape and dq[1].shape == score.shape:
         return ela_ghost.combined_alpha(score, dq[0], dq[1], h, w)
     if dq is not None:
         logger.info("DQ 지도 크기 %s 가 ghost 지도 %s 와 달라 ghost 만 사용", dq[0].shape, score.shape)
-    elif status == ela_dq.DQ_NO_TRACE:
-        return np.zeros((h, w), dtype=np.uint8)
     return ela_ghost.ghost_alpha(score, h, w)
 
 

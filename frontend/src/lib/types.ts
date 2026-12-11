@@ -40,7 +40,7 @@ export interface AnalysisResult {
     original_url: string;
     gradcam_url: string;
     ela_url: string;
-    // ELA 의심 영역 지도 (화면 표시 전용) → JPEG 원본이고 서버가 만들었을 때만 있음
+    // ELA 의심 영역 지도 (화면 표시 전용) → JPEG 원본이고 칠할 곳이 있어서 서버가 만들었을 때만 있음
     // 예전 서버·예전 기록(히스토리)에는 키 자체가 없을 수 있어서 선택 칸
     ghost_url?: string | null;
   };

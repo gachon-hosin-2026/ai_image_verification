@@ -325,17 +325,23 @@ def test_stage2_non_jpeg_no_ghost(tmp_path, fmt, kwargs, mime):
 
 
 # 17. ghost 계산·저장이 예외를 내도 analyze_forensics 는 예외 없음 + 수치 그대로 + 이미지 없음
-@pytest.mark.parametrize("target", ["ghost_map", "blend_overlay"])
+#     → 이 사진은 실제로 DQ 흔적 없음이라 고정 없이는 ghost 점수·섞기 전에 끝남 → DQ_SKIP 으로 고정해 실패 함수까지 가게 함 (이슈 #79)
+@pytest.mark.parametrize("target", ["ghost_gray", "ghost_map_from_gray", "blend_overlay"])
 def test_stage2_ghost_failure_is_isolated(tmp_path, monkeypatch, target):
+    _ghost_only(monkeypatch)
     raw, _ = _spliced_jpeg()
     pre = preprocess_bytes(raw)
     normal = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
 
+    hits = []
+
     def boom(*args, **kwargs):
+        hits.append(target)
         raise RuntimeError("일부러 낸 오류")
 
     monkeypatch.setattr(s2.ela_ghost, target, boom)
     r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
+    assert hits == [target]                     # 실패 함수까지 실제로 감 (칠할 곳 없음으로 일찍 끝나 헛통과하지 않게)
     assert _numbers(r) == _numbers(normal)
     assert r.ghost_image_path is None
     assert not (tmp_path / "ghost.jpg").exists()
@@ -357,7 +363,9 @@ def test_stage2_large_photo_skips_ghost(tmp_path, monkeypatch, caplog):
     def must_not_run(*args, **kwargs):
         raise AssertionError("24MP 초과인데 ghost 를 계산함")
 
-    monkeypatch.setattr(s2.ela_ghost, "ghost_map", must_not_run)
+    for name in ("ghost_map", "ghost_gray", "ghost_map_from_gray"):
+        monkeypatch.setattr(s2.ela_ghost, name, must_not_run)
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", must_not_run)
     with caplog.at_level(logging.INFO, logger=s2.logger.name):
         out = s2._safe_ghost(big, b"\xff\xd8\xff", "image/jpeg", tmp_path / "ghost.jpg")
     assert out is None
@@ -368,21 +376,127 @@ def test_stage2_large_photo_skips_ghost(tmp_path, monkeypatch, caplog):
 
 # 20. 같은 편집 사진(압축 안 한 바탕 + 예전 q70 JPEG 조각 + q92 한 번 저장)을 고정 없이 돌리면 DQ 흔적 없음 → 안 칠함 (이슈 #73)
 #     → 이런 편집은 이 지도로 찾지 않음: 실제 사진으로 같은 방식의 합성(g 벤치)을 만들면 ghost 단독(3·8) 정밀도 4.9% 였음
-#     → 이미지는 만들어지고 칠한 곳이 없음 (stage2 가 돌려주는 불투명도 전부 0)
+#     → 그림을 만들지 않고, ghost 점수·불투명도도 계산하지 않음 (이슈 #79)
 def test_stage2_single_save_splice_not_painted(tmp_path, monkeypatch):
-    raw, mask = _spliced_jpeg()
+    raw, _ = _spliced_jpeg()
     assert s2.ela_dq.dq_map_status(raw)[0] == s2.ela_dq.DQ_NO_TRACE
     pre = preprocess_bytes(raw)
-    seen = []
-    real = s2._ghost_alpha_with_dq
 
-    def spy(*args, **kwargs):
-        out = real(*args, **kwargs)
-        seen.append(out)
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("DQ 흔적 없음인데 ghost 점수·불투명도를 계산함")
+
+    monkeypatch.setattr(s2.ela_ghost, "ghost_map_from_gray", must_not_run)
+    monkeypatch.setattr(s2, "_ghost_alpha_with_dq", must_not_run)
+    r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    assert r.ghost_image_path is None
+    assert not (tmp_path / "ghost.jpg").exists()
+
+
+# 21. ghost_map 을 두 조각(ghost_gray → ghost_map_from_gray)으로 나눠 불러도 결과가 비트까지 같음 (이슈 #79)
+#     → stage2 는 두 조각을 따로 부름 (사이에 DQ 상태 확인), 테스트·저장소 밖 측정은 ghost_map 그대로
+@pytest.mark.parametrize("seed", [0, 1])
+def test_ghost_map_split_matches(seed):
+    stored = _roundtrip(_spliced(seed)[0], 92)
+    gray = s2.ela_ghost.ghost_gray(stored, True)
+    assert gray is not None and gray.dtype == np.uint8 and gray.ndim == 2
+    np.testing.assert_array_equal(s2.ela_ghost.ghost_map_from_gray(gray), ghost_map(stored, True))
+
+
+# 22. ghost_gray 가 None 인 경우 = ghost_map 이 None 인 경우 (JPEG 아님·형태 이상·작음·단색)
+@pytest.mark.parametrize("arr,is_jpeg", [
+    (_texture(128, 128, 3), False),
+    (np.zeros((128, 128), np.uint8), True),
+    (_texture(40, 300, 4), True),
+    (np.full((128, 128, 3), 77, np.uint8), True),
+])
+def test_ghost_gray_none_matches_ghost_map(arr, is_jpeg):
+    assert s2.ela_ghost.ghost_gray(arr, is_jpeg) is None
+    assert ghost_map(arr, is_jpeg) is None
+
+
+# DQ 상태 spy: dq_map_status 를 부른 횟수를 셈 (진짜 계산은 그대로)
+def _count_dq(monkeypatch) -> list:
+    calls = []
+    real = s2.ela_dq.dq_map_status
+
+    def spy(raw):
+        out = real(raw)
+        calls.append(out[0])
         return out
 
-    monkeypatch.setattr(s2, "_ghost_alpha_with_dq", spy)
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", spy)
+    return calls
+
+
+# JPEG 바이트 (메모리에서만)
+def _jpeg_bytes(arr: np.ndarray, quality: int) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, format="JPEG", quality=quality)
+    return buf.getvalue()
+
+
+# 23. ghost 점수가 None 인 JPEG(단색·짧은 변 < 64) → DQ 를 부르지 않음 + 그림 없음 (순서를 바꿔도 계산이 늘지 않음, 이슈 #79)
+@pytest.mark.parametrize("arr", [np.full((256, 256, 3), 90, np.uint8), _texture(40, 300, 5)])
+def test_stage2_no_ghost_score_never_calls_dq(tmp_path, monkeypatch, arr):
+    def must_not_run(_raw):
+        raise AssertionError("ghost 점수가 없는 사진인데 DQ 를 계산함")
+
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", must_not_run)
+    pre = preprocess_bytes(_jpeg_bytes(arr, 92))
     r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
-    assert r.ghost_image_path == tmp_path / "ghost.jpg" and (tmp_path / "ghost.jpg").exists()
-    assert len(seen) == 1 and seen[0].dtype == np.uint8 and seen[0].shape == mask.shape
-    assert not seen[0].any()
+    assert r.ghost_image_path is None
+    assert not (tmp_path / "ghost.jpg").exists()
+
+
+# 24. DQ 흔적 없음 → ghost_gray 1번·DQ 1번, ghost 점수는 안 부름 → 그림 없음 + info 로그 한 줄 + 경고 없음 + 수치 그대로
+def test_stage2_no_trace_skips_ghost_score(tmp_path, monkeypatch, caplog):
+    raw, _ = _spliced_jpeg()
+    pre = preprocess_bytes(raw)
+    normal = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
+    dq_calls = _count_dq(monkeypatch)
+    seen = {"gray": 0, "score": 0}
+    real_gray, real_score = s2.ela_ghost.ghost_gray, s2.ela_ghost.ghost_map_from_gray
+
+    def spy_gray(*args, **kwargs):
+        seen["gray"] += 1
+        return real_gray(*args, **kwargs)
+
+    def spy_score(*args, **kwargs):
+        seen["score"] += 1
+        return real_score(*args, **kwargs)
+
+    monkeypatch.setattr(s2.ela_ghost, "ghost_gray", spy_gray)
+    monkeypatch.setattr(s2.ela_ghost, "ghost_map_from_gray", spy_score)
+    with caplog.at_level(logging.INFO, logger=s2.logger.name):
+        r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
+    assert dq_calls == [s2.ela_dq.DQ_NO_TRACE]
+    assert seen == {"gray": 1, "score": 0}
+    assert r.ghost_image_path is None and not (tmp_path / "ghost.jpg").exists()
+    assert _numbers(r) == _numbers(normal)
+    infos = [rec.getMessage() for rec in caplog.records if rec.levelno == logging.INFO and "칠할 곳 없음" in rec.getMessage()]
+    assert len(infos) == 1 and "DQ 흔적 없음" in infos[0]
+    assert not [rec for rec in caplog.records if rec.levelno >= logging.WARNING]
+
+
+# 25. 흔적 없음이 아닌데 기준을 넘는 칸이 없음(ghost 단독·결합 경로) → 그림 없음 + info 로그 한 줄 + 경고 없음 + 수치 그대로
+#     → 불투명도 함수를 0 배열로 바꿔 "칠할 곳 없음" 을 만듦 (칠하는 규칙과 무관하게 저장 여부만 확인)
+@pytest.mark.parametrize("path", ["ghost_only", "combined"])
+def test_stage2_nothing_to_paint_saves_nothing(tmp_path, monkeypatch, caplog, path):
+    raw, _ = _spliced_jpeg()
+    pre = preprocess_bytes(raw)
+    normal = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
+    if path == "ghost_only":
+        _ghost_only(monkeypatch)
+        monkeypatch.setattr(s2.ela_ghost, "ghost_alpha", lambda score, h, w, **kw: np.zeros((h, w), np.uint8))
+    else:
+        g = ghost_map(pre.original_rgb, True)  # 방향 태그 없음 → 저장 방향 = 화면 방향
+        fake = (np.zeros(g.shape, np.float32), np.zeros(g.shape, bool))
+        monkeypatch.setattr(s2.ela_dq, "dq_map_status", lambda _raw: (s2.ela_dq.DQ_OK, fake))
+        monkeypatch.setattr(s2.ela_ghost, "combined_alpha", lambda gz, dq, hold, h, w: np.zeros((h, w), np.uint8))
+    with caplog.at_level(logging.INFO, logger=s2.logger.name):
+        r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
+    assert r.ghost_image_path is None and not (tmp_path / "ghost.jpg").exists()
+    assert _numbers(r) == _numbers(normal)
+    infos = [rec.getMessage() for rec in caplog.records if rec.levelno == logging.INFO and "칠할 곳 없음" in rec.getMessage()]
+    assert len(infos) == 1 and "기준 넘는 칸 없음" in infos[0]
+    assert not [rec for rec in caplog.records if rec.levelno >= logging.WARNING]
