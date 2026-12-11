@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from app.pipeline import stage1_metadata, stage2_forensics
+from app.pipeline import ela_dq, stage1_metadata, stage2_forensics
 from app.pipeline.orchestrator import DETAIL_DL_NOT_READY, DISPLAY_MAX_SIDE
 from app.pipeline.stage0_preprocess import preprocess_bytes
 from app.pipeline.stage2_forensics import (
@@ -128,14 +128,50 @@ def test_fft_row_matches_stage2(client, auth, tmp_path):
     assert (d["metrics"]["fft_hf_ratio"], d["metrics"]["fft_slope"]) != (0.142, -1.85)
 
 
-# 7. 의심 영역 지도(ghost): JPEG → ghost_url 있음 + 원본과 같은 크기 / 세로 사진 → 세로 크기 (Mock 경로)
+# 칠할 곳이 있는 편집 JPEG: q75 로 저장된 바탕 + 압축 안 한 다른 텍스처 조각(16 배수 정렬) → q92 저장 (방향 태그 선택)
+# 1. 다시 저장한 사진이라 DQ 무늬가 있음 → 결합 기준으로 조각이 칠해짐 (test_ela_dq 의 _web_spliced_jpeg 와 같은 방식)
+def _edited_jpeg(orientation: int | None = None) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(_texture(6)).save(buf, format="JPEG", quality=75)
+    host = np.array(Image.open(io.BytesIO(buf.getvalue())).convert("RGB"))
+    host[192:448, 320:576] = _texture(16)[192:448, 320:576]
+    exif = Image.Exif()
+    if orientation is not None:
+        exif[TAG_ORIENTATION] = orientation
+    out = io.BytesIO()
+    Image.fromarray(host).save(out, format="JPEG", quality=92, exif=exif.tobytes())
+    return out.getvalue()
+
+
+# 7. 의심 영역 지도(ghost): 칠할 곳이 있는 JPEG → ghost_url 있음 + 원본과 같은 크기 / 세로 사진 → 세로 크기 (Mock 경로)
 @pytest.mark.parametrize("orientation,size", [(None, (W, H)), (6, (H, W))])
 def test_ghost_image(client, auth, orientation, size):
-    d = _analyze(client, auth, _jpeg(6, orientation=orientation))
+    d = _analyze(client, auth, _edited_jpeg(orientation=orientation))
     url = d["visual_artifacts"]["ghost_url"]
     assert url is not None and url.endswith("_ghost.jpg")
     assert _image_size(client, url) == size
     assert _image_size(client, d["visual_artifacts"]["ela_url"]) == size  # ELA 이미지와 겹침이 맞음
+
+
+# 7-1. 칠할 곳이 없는 JPEG(텍스처를 q90 으로 한 번 저장 → DQ 무늬는 있지만(DQ_OK) 결합 기준을 넘는 칸 없음)
+#      → ghost_url None (이슈 #79), ELA 주소는 그대로
+def test_ghost_none_when_nothing_to_paint(client, auth):
+    raw = _jpeg(6)
+    assert ela_dq.dq_map_status(raw)[0] == ela_dq.DQ_OK
+    d = _analyze(client, auth, raw)
+    assert d["visual_artifacts"]["ghost_url"] is None
+    assert _image_size(client, d["visual_artifacts"]["ela_url"]) == (W, H)
+
+
+# 7-2. DQ 흔적 없음 JPEG(텍스처를 q95 로 한 번만 저장) → ghost 점수 전에 끝남 → API 응답 ghost_url None (이슈 #79)
+def test_ghost_none_when_no_dq_trace(client, auth):
+    buf = io.BytesIO()
+    Image.fromarray(_texture(6)).save(buf, format="JPEG", quality=95)
+    raw = buf.getvalue()
+    assert ela_dq.dq_map_status(raw)[0] == ela_dq.DQ_NO_TRACE
+    d = _analyze(client, auth, raw)
+    assert d["visual_artifacts"]["ghost_url"] is None
+    assert _image_size(client, d["visual_artifacts"]["ela_url"]) == (W, H)
 
 
 # 8. PNG 업로드 → ghost_url 은 None (JPEG 저장 흔적이 없어 계산 안 함), 나머지 이미지 주소는 그대로

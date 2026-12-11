@@ -317,6 +317,20 @@ def _spy_alpha(monkeypatch) -> list:
     return calls
 
 
+# dq_map_status 를 부른 횟수·상태를 기록 (진짜 계산은 그대로)
+def _count_dq(monkeypatch) -> list:
+    calls = []
+    real = s2.ela_dq.dq_map_status
+
+    def spy(raw):
+        out = real(raw)
+        calls.append(out[0])
+        return out
+
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", spy)
+    return calls
+
+
 # 12. DQ 있음(실제 계산): 결합 기준(combined_alpha)으로 칠함 + 조각이 칠해짐 + ELA·FFT 수치는 ghost 없이 부른 것과 같음
 def test_stage2_combined_paints_splice(tmp_path, monkeypatch):
     raw, mask = _web_spliced_jpeg()
@@ -324,8 +338,10 @@ def test_stage2_combined_paints_splice(tmp_path, monkeypatch):
     calls = _spy_alpha(monkeypatch)
     pre = preprocess_bytes(raw)
     without = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
+    dq_calls = _count_dq(monkeypatch)
     r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "b_ghost.jpg")
     assert calls == [COMBINED]
+    assert dq_calls == [ela_dq.DQ_OK]                                # DQ 는 사진마다 한 번만 (이슈 #79)
     assert _numbers(r) == _numbers(without)
     shown = _read_rgb(r.ghost_image_path)
     assert shown.shape == pre.original_rgb.shape
@@ -357,8 +373,10 @@ def test_stage2_falls_back_to_ghost_only(tmp_path, monkeypatch, caplog, case):
     raw, mask = _web_spliced_jpeg()
     pre = preprocess_bytes(raw)
     normal = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
+    dq_calls = []
 
     def fake(_raw):
+        dq_calls.append(case)
         if case == "error":
             raise RuntimeError("일부러 낸 오류")
         if case == "skip":
@@ -374,6 +392,7 @@ def test_stage2_falls_back_to_ghost_only(tmp_path, monkeypatch, caplog, case):
     with caplog.at_level(logging.INFO, logger=s2.logger.name):
         r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
     assert calls == [(GHOST_Z_LOW, GHOST_MIN_REGION)]
+    assert dq_calls == [case]                                        # DQ 는 사진마다 한 번만 (이슈 #79)
     assert r.ghost_image_path == tmp_path / "ghost.jpg"
     assert (tmp_path / "ghost.jpg").exists()
     assert _numbers(r) == _numbers(normal)
@@ -780,7 +799,7 @@ def test_dq_map_status(make, status):
 
 
 # 37. 한 번만 압축된 깨끗한 JPEG 의 Stage 0 → Stage 2 전체 경로: 흔적 없음 → ghost_alpha·combined_alpha 를 안 부르고
-#     이미지는 만들어지며 원본 그대로 (칠한 곳 없음, 저장 JPEG 오차만), ELA·FFT 수치는 그대로
+#     그림을 만들지 않음 (이슈 #79, 예전엔 칠한 곳 없는 그림을 저장했음), ELA·FFT 수치는 그대로
 def test_stage2_single_save_not_painted(tmp_path, monkeypatch):
     raw = _jpeg(_texture(384, 512, 3), 95)
     assert ela_dq.dq_map_status(raw)[0] == ela_dq.DQ_NO_TRACE
@@ -789,32 +808,29 @@ def test_stage2_single_save_not_painted(tmp_path, monkeypatch):
     calls = _spy_alpha(monkeypatch)
     r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
     assert calls == []
-    assert r.ghost_image_path == tmp_path / "ghost.jpg" and (tmp_path / "ghost.jpg").exists()
+    assert r.ghost_image_path is None
+    assert not (tmp_path / "ghost.jpg").exists()
     assert _numbers(r) == _numbers(normal)
-    shown = _read_rgb(r.ghost_image_path)
-    assert abs(_redness(shown, np.ones(shown.shape[:2], bool))
-               - _redness(pre.original_rgb, np.ones(shown.shape[:2], bool))) < 2
 
 
 # 38. 흔적 없음이면 ghost 만으로는 칠했을 사진도 칠하지 않음 (가짜 상태, 조각을 붙인 사진)
-#     → 돌려준 불투명도는 "칠할 곳 없음" 일 때 _blocks_to_alpha 결과와 dtype·크기·값까지 같음
-def test_stage2_no_trace_returns_empty_alpha(monkeypatch):
+#     → _safe_ghost 가 불투명도를 만들기 전에 끝남 → 그림 없음 (이슈 #79, 예전엔 전부 0 인 불투명도를 돌려줬음)
+def test_stage2_no_trace_returns_no_image(tmp_path, monkeypatch):
     raw, _ = _web_spliced_jpeg()
     pre = preprocess_bytes(raw)
     score = ghost_map(pre.original_rgb, True)
     h, w = pre.original_rgb.shape[:2]
     assert ghost_alpha(score, h, w).any()                         # ghost 만(3·8)이면 칠함
     monkeypatch.setattr(s2.ela_dq, "dq_map_status", lambda b: (ela_dq.DQ_NO_TRACE, None))
-    out = s2._ghost_alpha_with_dq(score, pre.raw_bytes, True, h, w)
-    empty = s2.ela_ghost._blocks_to_alpha(
-        s2.ela_ghost._clean_z(score), GHOST_Z_LOW, np.zeros(score.shape, bool), h, w)
-    assert out.dtype == empty.dtype == np.uint8
-    assert out.shape == empty.shape == (h, w)
-    np.testing.assert_array_equal(out, empty)
-    assert not out.any()
+    calls = _spy_alpha(monkeypatch)
+    out = s2._safe_ghost(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ghost.jpg")
+    assert out is None
+    assert calls == []
+    assert not (tmp_path / "ghost.jpg").exists()
 
 
 # 39. 다시 저장한 편집 사진(q75 바탕 + 조각 → q92)은 지금처럼 결합 기준으로 칠함 (흔적 없음 처리와 무관)
+#     → _ghost_alpha_with_dq 는 DQ 결과를 인자로 받음 (이슈 #79, 안에서 다시 계산하지 않음)
 def test_stage2_resaved_edit_still_painted(monkeypatch):
     raw, mask = _web_spliced_jpeg()
     assert ela_dq.dq_map_status(raw)[0] == ela_dq.DQ_OK
@@ -822,12 +838,14 @@ def test_stage2_resaved_edit_still_painted(monkeypatch):
     score = ghost_map(pre.original_rgb, True)
     h, w = pre.original_rgb.shape[:2]
     calls = _spy_alpha(monkeypatch)
-    out = s2._ghost_alpha_with_dq(score, pre.raw_bytes, True, h, w)
+    _, dq = s2._safe_dq(pre.raw_bytes)
+    out = s2._ghost_alpha_with_dq(score, dq, h, w)
     assert calls == [COMBINED]
     assert (out[mask] > 0).mean() > 0.5
 
 
-# 40. 표본 부족(작은 JPEG 100×100, 짧은 변 ≥ 64): 흔적 없음이 아니라 DQ_SPARSE → 지금처럼 ghost 단독(3·8)으로 그림
+# 40. 표본 부족(작은 JPEG 100×100, 짧은 변 ≥ 64): 흔적 없음이 아니라 DQ_SPARSE → 지금처럼 ghost 단독(3·8)으로 판단
+#     → 이 사진은 기준 넘는 칸이 없어 그림을 만들지 않음 (이슈 #79, 예전엔 칠한 곳 없는 그림을 저장했음)
 def test_stage2_sparse_small_jpeg_ghost_only(tmp_path, monkeypatch):
     raw = _jpeg(_texture(100, 100, 2), 95)
     assert ela_dq.dq_map_status(raw)[0] == ela_dq.DQ_SPARSE
@@ -835,7 +853,8 @@ def test_stage2_sparse_small_jpeg_ghost_only(tmp_path, monkeypatch):
     pre = preprocess_bytes(raw)
     r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
     assert calls == [(GHOST_Z_LOW, GHOST_MIN_REGION)]
-    assert r.ghost_image_path == tmp_path / "ghost.jpg" and (tmp_path / "ghost.jpg").exists()
+    assert not ghost_alpha(ghost_map(pre.original_rgb, True), *pre.original_rgb.shape[:2]).any()
+    assert r.ghost_image_path is None and not (tmp_path / "ghost.jpg").exists()
 
 
 # 41. _block_scores 의 표본 충분 주파수 수: 흔적 없음 사진은 DQ_MIN_FREQ 이상, 작은 사진은 미만 (상태 나누기의 근거)
