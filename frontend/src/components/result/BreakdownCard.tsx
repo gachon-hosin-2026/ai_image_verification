@@ -99,7 +99,7 @@ export function BreakdownCard({ result, mock: mockProp }: { result: AnalysisResu
           </div>
         </div>
       </Stage>
-      <CardFooter title="점수 근거" sub={dlMode ? "딥러닝 점수 + EXIF 가감 · FFT·ELA 는 참고" : "항목별 가감점 내역"} />
+      <CardFooter title="점수 계산" sub={dlMode ? "딥러닝 점수 + EXIF 가감 · FFT·ELA 는 참고" : "항목별 가감점 내역"} />
     </Card>
   );
 }

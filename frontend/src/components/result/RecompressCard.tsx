@@ -166,7 +166,7 @@ export function RecompressCard({ result, originMock }: { result: AnalysisResult;
           </div>
         )}
       </Stage>
-      <CardFooter title="SNS 재압축 테스트" sub="판정이 재압축에도 버티는지 · 단계별로 무엇이 바뀌었는지 확인" />
+      <CardFooter title="메신저로 보낸 뒤에도 같을까?" sub="카톡·SNS처럼 사진을 줄이고 다시 저장한 뒤 다시 판별해요" />
       <div className="flex gap-1.5">
         <ActionButton onClick={run} disabled={loading}>
           {loading ? "테스트 중…" : data ? "다시 테스트" : "테스트 실행"}

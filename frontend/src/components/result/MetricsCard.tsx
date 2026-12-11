@@ -75,7 +75,7 @@ export function MetricsCard({ result, mock: mockProp }: { result: AnalysisResult
           })}
         </div>
       </Stage>
-      <CardFooter title="세부 지표" sub="분석 엔진이 계산한 원시 수치" />
+      <CardFooter title="세부 수치" sub="개발·확인용 수치예요" />
     </Card>
   );
 }

@@ -105,14 +105,14 @@ export function ScoreCard({
               className="mt-3 max-w-[300px] text-center text-[12px] leading-snug text-muted"
             >
               {result.visual_artifacts.ghost_url
-                ? "시각 증거의 [의심 영역] 탭에서 위치를 확인하세요"
-                : "이 사진은 의심 영역 지도가 없어요 ·시각 증거의 [ELA 비교] 탭을 참고하세요"}
+                ? "사진 카드의 [의심 부분] 탭에서 위치를 확인하세요"
+                : "이 사진은 의심 부분 지도가 없어요 · 사진 카드의 [고친 흔적] 탭을 참고하세요"}
             </motion.p>
           )}
         </div>
       </Stage>
       <CardFooter
-        title="진위 점수"
+        title="점수"
         sub={`높을수록 실제 촬영에 가까움 · ${source}${origin ? ` · ${origin.short}` : ""}`}
         right={
           <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-faint">

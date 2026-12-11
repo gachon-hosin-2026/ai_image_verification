@@ -33,16 +33,16 @@ const TABS: {
   stage?: StageKey;
   compare: boolean;
 }[] = [
-  { key: "ela", label: "ELA 비교", desc: "압축 잔차 (밝을수록 다시 압축할 때 많이 달라짐 → 편집 의심)", src: "ela_url", stage: "ela", compare: true },
+  { key: "ela", label: "고친 흔적", desc: "밝게 보이는 곳은 다시 저장할 때 많이 달라진 곳이에요. 고친 부분이 밝게 보일 수 있어요. 오른쪽으로 끌면 원본과 비교돼요.", src: "ela_url", stage: "ela", compare: true },
   {
     key: "ghost",
-    label: "의심 영역",
+    label: "의심 부분",
     desc: "색이 진한 곳은 사진의 다른 부분과 저장된 흔적이 달라요. 줄무늬·글자처럼 반복되는 무늬는 편집이 아니어도 칠해질 수 있어요. 확정이 아니라 참고용이에요.",
     src: "ghost_url",
     stage: "ela",
     compare: true,
   },
-  { key: "gradcam", label: "Grad-CAM 비교", desc: "AI 모델이 주목한 영역 (빨강일수록 강함) · 가운데 정사각형 영역만 분석 (바깥은 어둡게 표시)", src: "gradcam_url", stage: "dl", compare: true },
+  { key: "gradcam", label: "AI가 본 곳", desc: "AI 판별 모델이 특히 눈여겨본 곳이에요 (빨갈수록 강함). 사진 가운데 정사각형만 봐요.", src: "gradcam_url", stage: "dl", compare: true },
   { key: "original", label: "원본", desc: "업로드한 이미지 그대로", src: "original_url", compare: false },
 ];
 
@@ -56,7 +56,7 @@ export function EvidenceCard({ result, mock: mockProp }: { result: AnalysisResul
   const ready = resultStageReady(health, tab.stage, mock);
   const originalSrc = assetUrl(result.visual_artifacts.original_url);
   const src = assetUrl(result.visual_artifacts[tab.src] ?? "");
-  const shortLabel = tab.label.replace(" 비교", "");
+  const shortLabel = tab.label;
 
   return (
     <Card>
@@ -82,7 +82,7 @@ export function EvidenceCard({ result, mock: mockProp }: { result: AnalysisResul
         </AnimatePresence>
       </Stage>
       <CardFooter
-        title={`시각 증거 · ${tab.label}`}
+        title={`사진으로 확인하기 · ${tab.label}`}
         sub={ready ? tab.desc : health ? "AI 모델 연결 전이라 아직 표시할 수 없음" : "서버 상태 확인 중"}
         right={
           ready && (

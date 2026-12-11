@@ -1,7 +1,9 @@
 // 메인 화면 (왼쪽 열: 홈 상자 + 사이드바 / 오른쪽: 가운데 패널)
 // 1. view 값으로 가운데 패널 내용을 바꿈: 분석하기 / 분석 기록 / 점수 읽는 법
 // 2. 분석 흐름: 단계형 카드(AnalyzeSteps)에서 방식·출처를 고르고 파일·URL 입력 → API 호출 → result 저장 → 결과 카드 표시 + 기록에 추가
-// 3. 결과 카드는 상단 칩(전체/점수/근거/검증)으로 걸러볼 수 있고, 카드 위에 출처별 해석 도움말 한 줄을 보여줌
+// 3. 결과는 요약 카드(SummaryCard: 결론·이유·해 볼 일) + 사진 + 피드백을 먼저 보여주고,
+//    점수 게이지·내역서·재압축 확인·세부 수치는 [자세히 보기] 를 눌러야 보임 → 처음 쓰는 사람도 결론부터 읽음
+//    → 카드 위에 출처별 해석 도움말 한 줄
 // 4. 오류가 나면 [다시 시도] 로 같은 파일·URL·출처로 다시 요청. 401 이면 키 입력칸을 띄우고 저장하면 자동으로 다시 시도
 // 5. 홈 상자(좁은 화면은 본문 맨 위 로고)·'새 이미지 분석' 을 누르면 처음 1단계로 돌아감. 요청 번호(runId)로 늦게 온 응답이 화면을 덮어쓰지 않게 함
 // 6. 결과가 Mock(임시)인지(resultMock)는 그 결과를 만든 때의 서버 모드로 정함 → 결과 카드(점수·증거·근거·지표·재압축)에 mock 으로 넘김
@@ -12,8 +14,8 @@
 // 8. 학습 데이터 동의는 결과 화면 피드백 카드에서만 받음 → 파일로 올린 결과(method)일 때만 동의 칸을 보여줌
 "use client";
 
-import { Info, RotateCcw, TriangleAlert, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { ChevronDown, Info, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AuthError, analyzeImage, analyzeUrl, assetUrl } from "@/lib/api";
 import { history, recordMock, type HistoryItem } from "@/lib/history";
@@ -34,16 +36,8 @@ import { FeedbackCard } from "./result/FeedbackCard";
 import { MetricsCard } from "./result/MetricsCard";
 import { RecompressCard } from "./result/RecompressCard";
 import { ScoreCard } from "./result/ScoreCard";
+import { SummaryCard } from "./result/SummaryCard";
 import { Sidebar, type View } from "./Sidebar";
-import { Chip } from "./ui";
-
-type Filter = "all" | "score" | "evidence" | "verify";
-const FILTERS: { id: Filter; label: string }[] = [
-  { id: "all", label: "전체" },
-  { id: "score", label: "점수" },
-  { id: "evidence", label: "근거" },
-  { id: "verify", label: "검증" },
-];
 
 const HEAD: Record<View, { title: string; desc: string }> = {
   analyze: {
@@ -79,7 +73,7 @@ export function Home() {
   const [needKey, setNeedKey] = useState(false);
   const [retryable, setRetryable] = useState(false); // 요청이 실패한 오류일 때만 [다시 시도] (형식·용량 오류는 제외)
   const [method, setMethod] = useState<Method | undefined>(undefined); // 지금 결과를 파일로 올렸는지 링크로 넣었는지 (피드백 카드 동의 칸용)
-  const [filter, setFilter] = useState<Filter>("all");
+  const [details, setDetails] = useState(false); // [자세히 보기] 를 펼쳤는지
   const [stepsKey, setStepsKey] = useState(0);
   const items = useSyncExternalStore(history.subscribe, history.getSnapshot, history.getServerSnapshot);
   const { health, offline } = useHealth();
@@ -123,7 +117,7 @@ export function Home() {
     setError(null);
     setNeedKey(false);
     setResult(null);
-    setFilter("all");
+    setDetails(false);
     setPreview(null);
     if (job.kind === "file") {
       if (blob?.file !== job.file) setBlob({ file: job.file, url: URL.createObjectURL(job.file) });
@@ -170,7 +164,7 @@ export function Home() {
     setPreview(null);
     setError(null);
     setNeedKey(false);
-    setFilter("all");
+    setDetails(false);
     setLoading(false);
     setSourceType(undefined);
     setStepsKey((k) => k + 1);
@@ -193,15 +187,15 @@ export function Home() {
     setSourceType(h.source_type);
     setMethod(h.method);
     setPreview(assetUrl(h.result.visual_artifacts.original_url));
-    setFilter("all");
+    setDetails(false);
     setView("analyze");
   };
 
-  const show = (f: Filter) => filter === "all" || filter === f;
   const cardKey = result ? `${result.analysis_id}-${shownSeq}` : "";
   const hint = result ? findSource(sourceType)?.hint : undefined;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="flex min-h-screen gap-4 p-4">
       <Sidebar view={view} onChange={setView} onHome={goHome} historyCount={items.length} />
 
@@ -219,11 +213,8 @@ export function Home() {
 
             {view === "analyze" && (
               <>
-                {/* 필터 칩 + 새 분석 버튼 */}
-                <div className="mt-6 flex items-center gap-1.5 overflow-x-auto pb-1">
-                  {FILTERS.map((f) => (
-                    <Chip key={f.id} group="result" label={f.label} active={filter === f.id} onClick={() => setFilter(f.id)} />
-                  ))}
+                {/* 새 분석 버튼 */}
+                <div className="mt-6 flex min-h-7 items-center gap-1.5 pb-1">
                   {(result || error) && (
                     <button
                       onClick={goHome}
@@ -304,19 +295,40 @@ export function Home() {
                         }}
                       />
                     )}
-                    {result && show("score") && <ScoreCard key={`score-${cardKey}`} result={result} source={source} sourceType={sourceType} mock={resultMock} />}
-                    {result && show("evidence") && <EvidenceCard key={`ev-${cardKey}`} result={result} mock={resultMock} />}
-                    {result && show("evidence") && <BreakdownCard key={`bd-${cardKey}`} result={result} mock={resultMock} />}
-                    {result && show("evidence") && <MetricsCard key={`mt-${cardKey}`} result={result} mock={resultMock} />}
-                    {result && show("verify") && <RecompressCard key={`rc-${cardKey}`} result={result} originMock={resultMock} />}
-                    {result && show("verify") && <FeedbackCard key={`fb-${cardKey}`} result={result} sourceType={sourceType} upload={method === "file"} />}
+                    {result && <SummaryCard key={`sum-${cardKey}`} result={result} mock={resultMock} />}
+                    {result && <EvidenceCard key={`ev-${cardKey}`} result={result} mock={resultMock} />}
+                    {result && <FeedbackCard key={`fb-${cardKey}`} result={result} sourceType={sourceType} upload={method === "file"} />}
                   </AnimatePresence>
                 </ul>
+
+                {/* 자세히 보기: 점수 게이지·내역서·재압축 확인·세부 수치 */}
+                {result && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setDetails((d) => !d)}
+                      aria-expanded={details}
+                      className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-panel bg-box text-[15px] font-medium text-muted outline-none transition-colors hover:text-text focus-visible:ring-2 focus-visible:ring-white/40"
+                    >
+                      {details ? "자세한 내용 접기" : "자세히 보기 (점수 계산·세부 수치)"}
+                      <ChevronDown size={18} aria-hidden="true" className={`transition-transform ${details ? "rotate-180" : ""}`} />
+                    </button>
+                    <ul className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <AnimatePresence mode="popLayout">
+                        {details && <ScoreCard key={`score-${cardKey}`} result={result} source={source} sourceType={sourceType} mock={resultMock} />}
+                        {details && <BreakdownCard key={`bd-${cardKey}`} result={result} mock={resultMock} />}
+                        {details && <RecompressCard key={`rc-${cardKey}`} result={result} originMock={resultMock} />}
+                        {details && <MetricsCard key={`mt-${cardKey}`} result={result} mock={resultMock} />}
+                      </AnimatePresence>
+                    </ul>
+                  </>
+                )}
               </>
             )}
           </motion.div>
         </AnimatePresence>
       </main>
     </div>
+    </MotionConfig>
   );
 }

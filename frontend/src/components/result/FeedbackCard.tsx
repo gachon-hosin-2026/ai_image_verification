@@ -153,7 +153,7 @@ export function FeedbackCard({
           )}
         </AnimatePresence>
       </Stage>
-      <CardFooter title="피드백" sub="사용자 설문" />
+      <CardFooter title="판별 결과가 맞았나요?" sub="알려주시면 판별 정확도를 높이는 데 써요" />
     </Card>
   );
 }
