@@ -21,7 +21,7 @@ from PIL import Image
 # meta_status_code 규칙 (-1 / 0 / +1)
 # 1. -1 = 기계 칸(EXIF Software·XMP CreatorTool·PNG 생성 도구 키)의 AI 도구 흔적, 또는 C2PA·IPTC AI 생성 표시 → Stage 4 에서 AI 쪽 근거
 # 2.  0 = 중립 (정보 없음·SNS 재전송·편집 흔적·파싱 오류·사람 칸 언급·Software 단어 충돌·C2PA 서명 실패·읽기 실패·원격 정보) → 감점 금지
-# 3. +1 = 실제 카메라 촬영 정보(EXIF, Software 에 편집 프로그램 흔적 없음) 또는 C2PA 카메라 촬영 서명 → 실사 쪽 근거 (약하게)
+# 3. +1 = 실제 카메라 촬영 정보(EXIF, Software 편집 프로그램·삼성 갤러리 편집 흔적 없음) 또는 C2PA 카메라 촬영 서명 → 실사 쪽 근거 (약하게)
 META_AI_SIGNATURE = -1
 META_NEUTRAL = 0
 META_CAMERA = 1
@@ -42,6 +42,7 @@ DETAIL_NEUTRAL = "정보 없음 (SNS 재압축 가능성으로 중립 처리)"
 DETAIL_PARSE_ERROR = "메타데이터를 읽지 못함 (중립 처리)"
 DETAIL_EDITING = "편집 프로그램 사용 흔적 (중립 처리)"
 DETAIL_EDITING_CAMERA = "편집 프로그램 사용 흔적 (카메라 촬영 정보는 있지만 가점하지 않음, 중립 처리)"
+DETAIL_SAMSUNG_EDIT = "삼성 갤러리 편집기로 편집된 사진 (편집 종류는 파일에 없음, 중립 처리)"
 DETAIL_MENTION = "설명에 AI 도구 이름 언급 (참고, 중립)"
 DETAIL_WEAK_CONFLICT = "프로그램 이름에 AI 도구와 같은 단어 (참고, 중립)"
 DETAIL_C2PA_AI = "C2PA 서명: AI 생성 이미지로 표시됨"
@@ -124,6 +125,20 @@ _AI_WEAK: tuple[tuple[re.Pattern[str], str], ...] = (
 _EDITING_KEYWORDS: tuple[re.Pattern[str], ...] = tuple(
     _word(k) for k in ("photoshop", "lightroom", "snapseed", "gimp", "picsart", "vsco", "pixelmator", "affinity")
 )
+
+# 삼성 갤러리 편집 흔적 (JPEG 파일 끝 SEF 영역)
+# 1. 갤러리 편집기로 저장하면 EXIF 는 원본 그대로(Make samsung·Model·노출, Software = 펌웨어) → EXIF 만 보면 +1 이 나옴
+#    → SEF 항목 이름에 PhotoEditor_Re_Edit_Data 가 있으면 편집 흔적으로 보고 +1 을 주지 않음 (점수는 중립 0)
+# 2. 측정: S21+ 갤러리 편집본 3/3 에 있음, 같은 폰 원본 8장(real_phone 3·줌 5)·공개 삼성 S7·S8·Note8 원본에는 없음
+#    실제 파일 14장 모두 끝 크기 값 = 항목 표 크기 = 12 + 12×항목 수 (24~84바이트)
+# 3. 한계: 카톡 등으로 다시 보내면 SEF 가 지워져 표시 없음 / 표본은 S21+ AI 지우개 3장뿐 / 다른 SEF 항목(Image_UTC_Data 등)은 판정에 안 씀
+# 4. 종류 번호 0xba1 을 PhotoEditor_Re_Edit_Data 와 Original_Path_Hash_Key 가 같이 씀 → 종류 번호가 아니라 이름으로만 비교
+# 5. 항목 블록은 표보다 수 MB 앞에 있을 수 있음(공개 S8 18.4MB·Note8 4.2MB, 듀얼샷 이미지 내장) → offset 에는 상한을 두지 않음
+_SEF_TAIL = b"SEFT"
+_SEF_HEAD = b"SEFH"
+_SEF_EDIT_NAME = b"PhotoEditor_Re_Edit_Data"
+MAX_SEF_ENTRIES = 64
+MAX_SEF_NAME_LEN = 256
 
 # PNG·XMP 텍스트 칸 분류 (PNG 키는 소문자)
 # 1. 기계 칸 = 생성 도구가 자동으로 쓰는 PNG 키(parameters·prompt·workflow·software) → 강한+약한 키워드·구조 판정으로 -1 가능
@@ -319,6 +334,7 @@ def analyze_metadata(raw_bytes: bytes, exif_bytes: bytes | None, mime: str) -> M
 # 1. 각 단계가 -1 을 찾으면 바로 끝냄 → -1 우선 규칙
 # 2. +1 은 C2PA 카메라 서명 → EXIF 카메라 정보 순. C2PA 서명 실패·읽기 실패·원격 정보, Software 약한 키워드 충돌이면 +1 을 주지 않음
 #    EXIF 카메라 정보 +1 은 Software 에 편집 프로그램 흔적이 없을 때만 → 있으면 중립 + "카메라 정보는 있지만 가점하지 않음" 문구
+#    EXIF 카메라 정보 +1 은 삼성 SEF 편집 흔적(PhotoEditor_Re_Edit_Data)이 없을 때만 → 있으면 중립 + 삼성 편집 문구
 #    (C2PA 카메라 서명 +1 은 편집 흔적과 상관없이 그대로)
 # 3. 사람 칸(설명·코멘트·XMP 본문)의 AI 도구 이름은 -1 근거로 쓰지 않음 → 결과가 0 이고 언급 문구가 뽑힐 때만 ai_tag_found 에 남김
 # 4. 0 의 문구는 _neutral_detail 이 우선순위대로 고름
@@ -347,26 +363,33 @@ def _analyze(raw_bytes: bytes, exif_bytes: bytes | None, mime: str) -> MetadataR
         result.ai_tag_found = exif.ai_tool
         return _finish(result, META_AI_SIGNATURE, f"AI 생성 도구 흔적 발견 ({exif.ai_tool})")
 
+    # -1 이면 계산 전에 끝나 표시 없음, C2PA 카메라 +1 이어도 표시 (디버깅용, 응답·DB 로 안 나감)
+    samsung_edit = _has_samsung_edit(raw_bytes)
+    if samsung_edit:
+        _put_raw(result.raw_tags, "samsung:edit", "(있음)")
+
     if not (c2pa.blocks_camera or exif.weak_conflict):
         if c2pa.code == META_CAMERA and c2pa.detail:
             return _finish(result, META_CAMERA, c2pa.detail)
-        if exif.camera_detail and not exif.editing:
+        if exif.camera_detail and not exif.editing and not samsung_edit:
             return _finish(result, META_CAMERA, exif.camera_detail)
 
     # 아무것도 해당 없으면 중립 (이 분기는 지우지 말 것: EXIF 없음 = 감점 금지)
     mention = _first_match(meta.human) or exif.mention
-    detail = _neutral_detail(c2pa, exif, meta.error or exif.error, mention)
+    detail = _neutral_detail(c2pa, exif, meta.error or exif.error, mention, samsung_edit)
     if detail == DETAIL_MENTION:
         result.ai_tag_found = mention
     return _finish(result, META_NEUTRAL, detail)
 
 
 # 0 일 때 detail 고르기 (위에서부터 먼저 해당하는 것)
-# 1. C2PA 서명 실패·읽기 실패·원격 정보 → 2. Software 약한 키워드 충돌 → 3. 파싱 오류 → 4. 편집 흔적
+# 1. C2PA 서명 실패·읽기 실패·원격 정보 → 2. Software 약한 키워드 충돌 → 3. 파싱 오류 → 4. 편집 흔적(Software 편집 → 삼성 SEF 편집)
 #    → 5. 사람 칸 AI 도구 언급 → 6. "C2PA 정보 있음" → 7. 기존 중립 문구
 # 2. 4번 편집 흔적은 카메라 촬영 정보도 있으면 DETAIL_EDITING_CAMERA → +1 이 빠진 이유가 내역서에 보임
+#    Software 편집과 삼성 SEF 편집이 겹치면 Software 편집 문구가 먼저 → 점수는 같은 0
 # 3. 파싱 오류가 겹치면(예: 카메라 EXIF + 편집 Software 인데 PNG 청크가 깨짐) 파싱 오류 문구가 먼저 → 점수는 같은 0
-def _neutral_detail(c2pa: _C2paOutcome, exif: _ExifOutcome, parse_error: bool, mention: str | None) -> str:
+def _neutral_detail(c2pa: _C2paOutcome, exif: _ExifOutcome, parse_error: bool, mention: str | None,
+                    samsung_edit: bool) -> str:
     if c2pa.blocks_camera and c2pa.detail:
         return c2pa.detail
     if exif.weak_conflict:
@@ -375,6 +398,8 @@ def _neutral_detail(c2pa: _C2paOutcome, exif: _ExifOutcome, parse_error: bool, m
         return DETAIL_PARSE_ERROR
     if exif.editing:
         return DETAIL_EDITING_CAMERA if exif.camera_detail else DETAIL_EDITING
+    if samsung_edit:
+        return DETAIL_SAMSUNG_EDIT
     if mention:
         return DETAIL_MENTION
     if c2pa.detail == DETAIL_C2PA_PRESENT:
@@ -953,6 +978,44 @@ def _camera_name(make: str, model: str) -> str:
     if model.lower().startswith(make.lower()):
         return model
     return f"{make} {model}"
+
+
+# ── 삼성 SEF ────────────────────────────────────────────
+
+# 삼성 갤러리 편집 흔적이 있는지 (JPEG 파일 끝 SEF 영역의 항목 이름에 PhotoEditor_Re_Edit_Data)
+# 1. JPEG(FFD8 시작)만 봄 → PNG 등에 SEFT 꼬리가 붙어 있어도 False
+# 2. 끝 8바이트 = 크기(4, LE) + "SEFT" → 표 시작 = 파일 길이 - 8 - 크기, 거기에 "SEFH" + 버전(4) + 항목 수(4) + 항목 12바이트씩
+#    크기는 항목 표 크기라서 12 + 12×항목 수 ≤ 크기 ≤ 12 + 12×64 가 아니면 False, 항목 수 64 초과도 False
+# 3. 항목 = 종류(4)·offset(4)·length(4) → 항목 블록 = 표 시작 - offset, 블록 4~8바이트 = 이름 길이(LE), 그 뒤 이름
+#    블록이 파일 앞을 넘거나 이름 길이가 256 초과·표를 넘으면 그 항목만 건너뜀 (offset 상한 없음, 블록은 파일 어디에 있어도 됨)
+#    이름 길이 두 조건은 결과가 아니라 읽는 크기 상한용 (길이가 24 가 아니면 어차피 이름 비교에서 False)
+# 4. 읽는 범위: 끝 8바이트 + 항목 표(최대 780바이트) + 항목마다 이름 앞 8바이트·이름(최대 256)만 → 큰 파일에서도 작은 조각만 읽음
+# 5. 깨진·잘린 SEF, 예외는 모두 False → 밖으로 던지지 않고 파싱 오류로도 세지 않음
+def _has_samsung_edit(raw: bytes) -> bool:
+    try:
+        if raw[:2] != b"\xff\xd8" or len(raw) < 8 or raw[-4:] != _SEF_TAIL:
+            return False
+        (size,) = struct.unpack("<I", raw[-8:-4])
+        start = len(raw) - 8 - size
+        if start < 0 or raw[start:start + 4] != _SEF_HEAD:
+            return False
+        (count,) = struct.unpack("<I", raw[start + 8:start + 12])
+        if count > MAX_SEF_ENTRIES or not (12 + 12 * count <= size <= 12 + 12 * MAX_SEF_ENTRIES):
+            return False
+        for i in range(count):
+            pos = start + 12 + 12 * i
+            _kind, offset, _length = struct.unpack("<III", raw[pos:pos + 12])
+            block = start - offset
+            if block < 0:
+                continue
+            (name_len,) = struct.unpack("<I", raw[block + 4:block + 8])
+            if name_len > MAX_SEF_NAME_LEN or block + 8 + name_len > start:
+                continue
+            if raw[block + 8:block + 8 + name_len] == _SEF_EDIT_NAME:
+                return True
+        return False
+    except Exception:
+        return False
 
 
 # ── 공통 ────────────────────────────────────────────────

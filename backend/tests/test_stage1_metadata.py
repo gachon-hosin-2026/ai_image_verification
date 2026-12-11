@@ -23,6 +23,7 @@ from app.pipeline.stage1_metadata import (
     DETAIL_WEAK_CONFLICT,
     DETAIL_NEUTRAL,
     DETAIL_PARSE_ERROR,
+    DETAIL_SAMSUNG_EDIT,
     META_AI_SIGNATURE,
     META_CAMERA,
     META_NEUTRAL,
@@ -1338,3 +1339,198 @@ def test_inflate_boundary(size, error):
     out = s1._read_png_chunks(_png_with_chunks(chunk))
     assert out.error is error
     assert ("comment" in out.texts) is (not error)
+
+
+# ── 삼성 SEF 편집 흔적 ──────────────────────────────────
+
+_SEF_EDIT = b"PhotoEditor_Re_Edit_Data"
+_SEF_HASH = b"Original_Path_Hash_Key"
+_SEF_UTC = b"Image_UTC_Data"
+
+
+# 합성 삼성 SEF 꼬리 만들기 (JPEG 뒤에 붙임)
+# 1. 항목 블록들(앞 4바이트 + 이름 길이(LE) + 이름 + 데이터) → gap 만큼 0 바이트 → SEFH 표 → 크기(LE) + "SEFT"
+# 2. 진짜 SEF 처럼 크기 = 12 + 12×항목 수, offset = 표 시작 - 블록 위치 (꼬리 안 상대 위치라 앞에 무엇을 붙여도 같음)
+# 3. extra_count = 표에 적는 항목 수를 실제보다 늘림 / pad = 표 뒤 0 바이트(크기에 포함) → 크기 범위 검사용
+def _sef_tail(entries: list[tuple[int, bytes]], gap: int = 0, extra_count: int = 0, pad: int = 0) -> bytes:
+    blocks = b""
+    positions = []
+    for kind, name in entries:
+        positions.append(len(blocks))
+        blocks += struct.pack("<HH", 0, kind & 0xFFFF) + struct.pack("<I", len(name)) + name + b"\x00" * 16
+    table_start = len(blocks) + gap
+    table = b"SEFH" + struct.pack("<II", 107, len(entries) + extra_count)
+    for (kind, _name), pos in zip(entries, positions):
+        table += struct.pack("<III", kind, table_start - pos, 16)
+    table += b"\x00" * pad
+    return blocks + b"\x00" * gap + table + struct.pack("<I", len(table)) + b"SEFT"
+
+
+# SEF 꼬리를 붙인 JPEG (기본: EXIF 없는 JPEG)
+def _sef_jpeg(entries: list[tuple[int, bytes]], base: bytes | None = None, **kw) -> bytes:
+    return (base if base is not None else _jpeg()) + _sef_tail(entries, **kw)
+
+
+# SEF 파서: 편집 항목 유무와 같은 종류 번호(0xba1)
+# 1. 이름으로만 비교 → Original_Path_Hash_Key 만 있으면 False, 두 이름이 같이 있으면 True
+@pytest.mark.parametrize("entries, expected", [
+    ([(0x1, _SEF_UTC), (0xBA1, _SEF_EDIT)], True),
+    ([(0x1, _SEF_UTC)], False),
+    ([(0xBA1, _SEF_HASH)], False),
+    ([(0xBA1, _SEF_HASH), (0xBA1, _SEF_EDIT)], True),
+    ([(0xBA1, _SEF_EDIT + b"X")], False),
+])
+def test_samsung_sef_entry_names(entries, expected):
+    assert s1._has_samsung_edit(_sef_jpeg(entries)) is expected
+
+
+# SEF 파서: 깨진·잘린 입력은 모두 False, 예외 없음
+# 1. 깨진 SEFH / 끝을 자른 파일 / SEF 중간을 잘라 낸 파일 / 크기 값이 파일보다 큼 / 빈·짧은 입력 / bytes 가 아닌 값
+def test_samsung_sef_broken_inputs():
+    good = _sef_jpeg([(0xBA1, _SEF_EDIT)])
+    assert s1._has_samsung_edit(good) is True
+
+    i = good.rindex(b"SEFH")
+    assert s1._has_samsung_edit(good[:i] + b"SEFX" + good[i + 4:]) is False
+    assert s1._has_samsung_edit(good[:-3]) is False
+    base = len(_jpeg())
+    assert s1._has_samsung_edit(good[:base + 5] + good[base + 20:]) is False
+    huge = bytearray(good)
+    struct.pack_into("<I", huge, len(huge) - 8, len(huge) + 100)
+    assert s1._has_samsung_edit(bytes(huge)) is False
+    for raw in (b"", b"\xff\xd8", b"\xff\xd8SEFT", b"SEFT" * 4):
+        assert s1._has_samsung_edit(raw) is False
+    assert s1._has_samsung_edit(None) is False  # type: ignore[arg-type]
+
+
+# SEF 파서: 크기 값 범위 (12 + 12×항목 수 ≤ 크기 ≤ 12 + 12×64)
+# 1. 크기가 항목 표보다 작음(항목 수를 실제보다 크게 적음) → False
+# 2. 표 뒤 여유가 있어도 상한 안이면 True / 상한을 넘으면 False
+# 3. 항목 수 64 초과(65개) → False
+def test_samsung_sef_size_range():
+    edit = [(0xBA1, _SEF_EDIT)]
+    assert s1._has_samsung_edit(_sef_jpeg(edit, extra_count=1)) is False
+    assert s1._has_samsung_edit(_sef_jpeg(edit, pad=12)) is True
+    assert s1._has_samsung_edit(_sef_jpeg(edit, pad=12 * 64)) is False
+    assert s1._has_samsung_edit(_sef_jpeg([(0x1, _SEF_UTC)] * 63 + edit)) is True
+    assert s1._has_samsung_edit(_sef_jpeg([(0x1, _SEF_UTC)] * 64 + edit)) is False
+    assert s1._has_samsung_edit(_sef_jpeg(edit, extra_count=100_000)) is False
+
+
+# SEF 파서: 항목 하나가 이상하면 그 항목만 건너뜀
+# 1. 이름 길이 > 256 → False / offset 이 파일 앞을 넘음(블록 < 0) → False
+# 2. 이상한 항목 뒤에 정상 편집 항목이 있으면 True
+def test_samsung_sef_bad_entry_is_skipped():
+    base = _jpeg()
+    raw = bytearray(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=base))
+    struct.pack_into("<I", raw, len(base) + 4, 300)
+    assert s1._has_samsung_edit(bytes(raw)) is False
+
+    raw = bytearray(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=base))
+    struct.pack_into("<I", raw, raw.rindex(b"SEFH") + 12 + 4, len(raw) + 100)
+    assert s1._has_samsung_edit(bytes(raw)) is False
+
+    raw = bytearray(_sef_jpeg([(0x1, _SEF_UTC), (0xBA1, _SEF_EDIT)], base=base))
+    struct.pack_into("<I", raw, raw.rindex(b"SEFH") + 12 + 4, len(raw) + 100)
+    assert s1._has_samsung_edit(bytes(raw)) is True
+
+
+# SEF 파서: 항목 블록이 표보다 수 MB 앞에 있어도 읽음 (공개 S8·Note8 처럼)
+# 1. offset 에 상한이 생기면 이 테스트가 실패함
+# 2. 20MB 파일에서도 끝부분 조각만 읽어 빨리 끝남 (느슨한 상한 0.5초)
+def test_samsung_sef_far_block_and_speed():
+    assert s1._has_samsung_edit(_sef_jpeg([(0xBA1, _SEF_EDIT)], gap=5 * 1024 * 1024)) is True
+    raw = _sef_jpeg([(0x1, _SEF_UTC), (0xBA1, _SEF_EDIT)], gap=20 * 1024 * 1024)
+    t = time.perf_counter()
+    assert s1._has_samsung_edit(raw) is True
+    assert time.perf_counter() - t < 0.5
+
+
+# SEF 파서: JPEG 만 → PNG 뒤에 SEFT 꼬리가 있어도 False
+def test_samsung_sef_png_is_ignored():
+    raw = _png() + _sef_tail([(0xBA1, _SEF_EDIT)])
+    assert s1._has_samsung_edit(raw) is False
+    r = _run(raw, "image/png")
+    assert "samsung:edit" not in r.raw_tags
+
+
+# 카메라 EXIF + SEF 편집 → +1 대신 0 + 삼성 편집 문구, raw_tags 표시
+def test_camera_with_samsung_edit_is_neutral():
+    r = _run(_sef_jpeg([(0xBA1, _SEF_HASH), (0xBA1, _SEF_EDIT)], base=_jpeg(_CAMERA, _EXPOSURE)), "image/jpeg")
+    assert (r.status_code, r.score_delta, r.detail) == (META_NEUTRAL, 0, DETAIL_SAMSUNG_EDIT)
+    assert r.raw_tags["samsung:edit"] == "(있음)"
+    assert r.camera_make == "Canon"
+
+
+# 카메라 EXIF + Original_Path_Hash_Key 만 → +1 그대로, raw_tags 표시 없음
+def test_camera_with_samsung_hash_only_is_plus_one():
+    r = _run(_sef_jpeg([(0x1, _SEF_UTC), (0xBA1, _SEF_HASH)], base=_jpeg(_CAMERA, _EXPOSURE)), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_CAMERA, "카메라 촬영 정보 확인 (Canon EOS REBEL T3)")
+    assert "samsung:edit" not in r.raw_tags
+
+
+# C2PA 카메라 서명 + SEF 편집 → +1 그대로 (C2PA 경로는 바꾸지 않음)
+def test_c2pa_camera_with_samsung_edit_is_plus_one(monkeypatch):
+    monkeypatch.setattr(s1, "_read_c2pa", lambda raw, mime: ("present", _store("digitalCapture")))
+    r = _run(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=_jpeg(_CAMERA, _EXPOSURE)), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_CAMERA, "C2PA 서명: 카메라 촬영 원본")
+
+
+# AI Software + SEF 편집 → -1 그대로 (-1 우선)
+def test_ai_software_with_samsung_edit_is_minus_one():
+    r = _run(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=_jpeg({**_CAMERA, 305: "Midjourney v6"}, _EXPOSURE)), "image/jpeg")
+    assert (r.status_code, r.ai_tag_found) == (META_AI_SIGNATURE, "Midjourney")
+
+
+# 카메라 EXIF + GIMP Software + SEF 편집 → 0 + Software 편집 문구 먼저
+def test_camera_with_editing_and_samsung_edit_prefers_software_detail():
+    r = _run(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=_jpeg({**_CAMERA, 305: "GIMP 2.10"}, _EXPOSURE)), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_EDITING_CAMERA)
+    assert r.raw_tags["samsung:edit"] == "(있음)"
+
+
+# 카메라 EXIF 없음 + SEF 편집 → 0 + 삼성 편집 문구 (기존 중립 문구 대신)
+def test_no_camera_with_samsung_edit_is_neutral():
+    r = _run(_sef_jpeg([(0xBA1, _SEF_EDIT)]), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_SAMSUNG_EDIT)
+
+
+# SEF 편집 + 사람 칸(EXIF ImageDescription) AI 언급 → 삼성 편집 문구가 언급보다 먼저, ai_tag_found 는 남기지 않음
+def test_samsung_edit_wins_over_mention():
+    base = _jpeg({**_CAMERA, 270: "inspired by Midjourney art"}, _EXPOSURE)
+    r = _run(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=base), "image/jpeg")
+    assert (r.status_code, r.detail, r.ai_tag_found) == (META_NEUTRAL, DETAIL_SAMSUNG_EDIT, None)
+
+
+# SEF 편집 + 약한 키워드 충돌(카메라 + Software "FireFly 8SE") → 충돌 문구가 먼저
+def test_samsung_edit_with_weak_conflict_keeps_conflict_detail():
+    r = _run(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=_jpeg({**_CAMERA, 305: "FireFly 8SE"}, _EXPOSURE)), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_WEAK_CONFLICT)
+
+
+# SEF 편집 + 파싱 오류(깨진 EXIF 바이트) → 파싱 오류 문구가 먼저
+@pytest.mark.filterwarnings("ignore:Corrupt EXIF data")
+def test_samsung_edit_with_parse_error_keeps_parse_error_detail():
+    r = analyze_metadata(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=_jpeg(_CAMERA, _EXPOSURE)), b"garbage", "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_PARSE_ERROR)
+
+
+# SEF 편집 + C2PA 있음(카메라 서명 아님) → 삼성 편집 문구가 "C2PA 정보 있음" 보다 먼저
+def test_samsung_edit_wins_over_c2pa_present(monkeypatch):
+    plain = {"active_manifest": "urn:a", "manifests": {"urn:a": _m([("c2pa.edited", "composite")])}}
+    monkeypatch.setattr(s1, "_read_c2pa", lambda raw, mime: ("present", plain))
+    r = _run(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=_jpeg(_CAMERA, _EXPOSURE)), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_SAMSUNG_EDIT)
+
+
+# SEF 파서: 음수 블록은 건너뜀
+# 1. 표 뒤 여유(pad 32, 크기 범위 안)에 가짜 블록(앞 4바이트 + 이름 길이 24 + 편집 이름)을 넣고
+#    offset = 표 시작 + 40 → 블록 = -40 → 검사가 없으면 Python 음수 인덱스로 가짜 블록을 읽어 True 가 됨
+def test_samsung_sef_negative_block_is_skipped():
+    raw = bytearray(_sef_jpeg([(0x1, _SEF_UTC)], pad=32))
+    fake = len(raw) - 8 - 32
+    raw[fake:fake + 32] = b"\x00\x00\xa1\x0b" + struct.pack("<I", len(_SEF_EDIT)) + _SEF_EDIT
+    start = raw.rindex(b"SEFH")
+    struct.pack_into("<I", raw, start + 12 + 4, start - (fake - len(raw)))
+    assert start - struct.unpack_from("<I", raw, start + 16)[0] == -40
+    assert s1._has_samsung_edit(bytes(raw)) is False
