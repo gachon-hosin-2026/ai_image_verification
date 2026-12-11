@@ -20,7 +20,7 @@ import { Card } from "../ui";
 const VERDICT: Record<Grade, { title: string; sub: string; icon: LucideIcon; todo: string[] }> = {
   SAFE_LIKELY_REAL: {
     title: "실제로 찍은 사진으로 보여요",
-    sub: "AI로 만든 흔적이 거의 보이지 않아요.",
+    sub: "AI로 만든 흔적이 뚜렷하지 않아요.",
     icon: CircleCheck,
     todo: ["처음 올린 곳이나 찍은 사람을 확인하면 더 확실해요."],
   },
@@ -32,13 +32,13 @@ const VERDICT: Record<Grade, { title: string; sub: string; icon: LucideIcon; tod
   },
   WARNING_AI_SUSPECTED: {
     title: "AI로 만든 사진일 수 있어요",
-    sub: "AI 그림에서 자주 보이는 특징이 꽤 보여요.",
+    sub: "AI로 만든 사진에서 보이는 신호가 있어요.",
     icon: TriangleAlert,
     todo: ["처음 올린 사람이나 출처를 찾아보세요.", "같은 장면을 찍은 다른 사진이나 기사가 있는지 찾아보세요."],
   },
   DANGER_HIGHLY_LIKELY_AI: {
     title: "AI로 만든 사진일 가능성이 높아요",
-    sub: "AI 그림에서 자주 보이는 특징이 많이 보여요.",
+    sub: "AI로 만든 사진에서 보이는 신호가 강해요.",
     icon: OctagonAlert,
     todo: ["퍼뜨리기 전에 출처를 꼭 확인하세요.", "같은 장면을 찍은 다른 사진이나 기사가 있는지 찾아보세요."],
   },
