@@ -242,7 +242,9 @@ def _safe_ela(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, ela_out_pat
 #    → 방향을 돌린 사본도 만들지 않아 큰 사진에서 메모리·시간이 늘지 않음 (60MP 실측: ghost 10.4~12.7초·추가 0.40GB)
 # 6. ghost 점수 다음에 JPEG 이면 DQ(이중 압축 흔적, ela_dq.py) 점수도 계산해 평균으로 칠함 (이슈 #54)
 #    → DQ 가 있고 크기가 같으면 결합 기준 (DQ 판단 보류 칸만 ghost 기준, 설명은 _ghost_alpha_with_dq)
-#    → DQ 없음(None)·크기 다름·실패면 ghost 점수 + 지금 기준(GHOST_Z_LOW·GHOST_MIN_REGION) → 이미지는 계속 만들어짐
+#    → DQ 흔적 없음(표본은 충분한데 이중 압축 무늬가 없음, 대개 고품질로 한 번만 저장)이면 칠하지 않음
+#      → 칠한 곳 없는 이미지가 만들어짐 (q90 저장 오차만, 이슈 #73)
+#    → DQ 표본 부족·계산 대상 아님·크기 다름·실패면 ghost 점수 + 지금 기준(GHOST_Z_LOW·GHOST_MIN_REGION) → 이미지는 계속 만들어짐
 #    → DQ 도 파일에 저장된 방향이라 ghost 점수와 같은 방향 → 아래 화면 방향 회전이 그대로 맞음 (12MP 실측 약 0.35초·추가 최대 85MB)
 #    → 24MP 초과(5번)·ghost 점수 None 이면 DQ 도 계산하지 않음 (그림 자체가 없음)
 def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path: Path) -> Path | None:
@@ -284,26 +286,34 @@ def _safe_ghost(original_rgb: np.ndarray, raw_bytes: bytes, mime: str, out_path:
 # 1. JPEG 이면 _safe_dq 로 DQ 점수·판단 보류 칸을 구함 → ghost 점수와 크기가 같을 때만 combined_alpha
 #    → 보류 칸은 ghost z ≥ GHOST_Z_LOW, 나머지는 (ghost + DQ)/2 ≥ GHOST_DQ_Z_LOW, 덩어리는 합쳐서 GHOST_DQ_MIN_REGION 이상
 # 2. 크기가 다르면 info 로그 후 ghost 만 (Pillow 디코드 크기와 Stage 0 배열 크기가 다른 드문 파일)
-# 3. 나머지(DQ None·실패·JPEG 아님)는 ghost 만 + 지금 기준 → 예전과 같은 그림
-# 4. 모든 칸이 보류여도 결합 분기를 탐 → 칸마다 ghost 기준(z ≥ GHOST_Z_LOW)이지만 덩어리는 GHOST_DQ_MIN_REGION(12)
+# 3. DQ 흔적 없음(ela_dq.DQ_NO_TRACE)이면 칠하지 않음 → 전부 0 인 (h, w) uint8 (이슈 #73)
+#    → 표본은 충분한데 이중 압축 무늬가 없음 = 대개 고품질(q95 안팎 이상)로 한 번만 저장한 사진
+#      → 다시 저장한 적이 없어 압축 흔적 차이로 찾을 편집이 없음 (측정·버린 후보는 ela_ghost GHOST_DQ_* 6번)
+#    → 반대는 아님: 한 번만 저장해도 q92 이하면 무늬가 잡혀 결합 경로로 감 (합성 실측 q50~92 ok, q95~100 흔적 없음)
+#    → ghost 단독 기준(3·8)은 이런 사진의 질감 차이를 칠했음 (공개 폰 원본 22장 중 18장)
+#    → 한계: 편집 후 고품질로 한 번 저장한 사진도 이 경로로 와서 칠하지 않음 (g 벤치 근거는 ela_ghost GHOST_DQ_* 6번)
+# 4. 나머지(DQ 표본 부족·계산 대상 아님·실패·JPEG 아님)는 ghost 만 + 지금 기준 → 예전과 같은 그림
+# 5. 모든 칸이 보류여도 결합 분기를 탐 → 칸마다 ghost 기준(z ≥ GHOST_Z_LOW)이지만 덩어리는 GHOST_DQ_MIN_REGION(12)
 #    → ghost 만 쓸 때(덩어리 GHOST_MIN_REGION 8)보다 작은 덩어리(8~11 블록)를 덜 칠함 (이슈 #70, 측정도 이 규칙으로 함)
 def _ghost_alpha_with_dq(score: np.ndarray, raw_bytes: bytes, is_jpeg: bool, h: int, w: int) -> np.ndarray:
-    dq = _safe_dq(raw_bytes) if is_jpeg else None
+    status, dq = _safe_dq(raw_bytes) if is_jpeg else (ela_dq.DQ_SKIP, None)
     if dq is not None and dq[0].shape == score.shape and dq[1].shape == score.shape:
         return ela_ghost.combined_alpha(score, dq[0], dq[1], h, w)
     if dq is not None:
         logger.info("DQ 지도 크기 %s 가 ghost 지도 %s 와 달라 ghost 만 사용", dq[0].shape, score.shape)
+    elif status == ela_dq.DQ_NO_TRACE:
+        return np.zeros((h, w), dtype=np.uint8)
     return ela_ghost.ghost_alpha(score, h, w)
 
 
-# DQ 점수·판단 보류 칸을 예외 없이 구하기 → (z, hold) 또는 None
-# 1. ela_dq.dq_map 도 예외를 잡지만, 그 밖의 실패까지 여기서 한 번 더 막음 → 경고 로그 + None (ghost 만으로 그림)
-def _safe_dq(raw_bytes: bytes) -> tuple[np.ndarray, np.ndarray] | None:
+# DQ 상태·점수·판단 보류 칸을 예외 없이 구하기 → (상태, (z, hold) 또는 None)
+# 1. ela_dq.dq_map_status 도 예외를 잡지만, 그 밖의 실패까지 여기서 한 번 더 막음 → 경고 로그 + (DQ_FAILED, None) (ghost 만으로 그림)
+def _safe_dq(raw_bytes: bytes) -> tuple[str, tuple[np.ndarray, np.ndarray] | None]:
     try:
-        return ela_dq.dq_map(raw_bytes)
+        return ela_dq.dq_map_status(raw_bytes)
     except Exception:
         logger.warning("DQ 지도 계산 실패 (ghost 만 사용)", exc_info=True)
-        return None
+        return ela_dq.DQ_FAILED, None
 
 
 # ── FFT ─────────────────────────────────────────────────

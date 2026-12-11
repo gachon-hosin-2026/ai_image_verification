@@ -2,8 +2,9 @@
 # 1. numpy·Pillow 로 메모리에서 합성 사진을 만들어(무작위는 시드 고정) ela_dq.dq_z 를 직접 부름
 #    → "q75 로 저장된 사진에 압축 안 한 다른 사진 조각을 붙이고 q92 로 저장" 하면 붙인 블록 z 가 높아야 함
 # 2. 실행: backend 폴더에서 python -m pytest tests/test_ela_dq.py -q
-# 3. 뒤쪽 "Stage 2 결합" 절은 stage2_forensics._safe_ghost 의 결합 분기(DQ 있음·없음·실패·크기 다름, 방향 6)를 확인
-# 4. 마지막 "보류 칸 결합" 절은 ela_ghost.combined_alpha 의 칸별 기준(보류 칸 ghost ≥ 3 / 나머지 결합 ≥ 4)을 확인
+# 3. 뒤쪽 "Stage 2 결합" 절은 stage2_forensics._safe_ghost 의 결합 분기(DQ 있음·계산 대상 아님(DQ_SKIP)·실패·크기 다름, 방향 6)를 확인
+# 4. "보류 칸 결합" 절은 ela_ghost.combined_alpha 의 칸별 기준(보류 칸 ghost ≥ 3 / 나머지 결합 ≥ 4)을 확인
+# 5. 마지막 "DQ 흔적 없음" 절은 dq_map_status 상태 나누기와 흔적 없음이면 칠하지 않는 stage2 분기를 확인 (이슈 #73)
 import io
 import logging
 
@@ -170,6 +171,8 @@ def test_internal_error_is_caught(monkeypatch, caplog):
     raw, _ = _spliced(0)
     with caplog.at_level("WARNING", logger=ela_dq.logger.name):
         assert dq_z(raw) is None
+        assert ela_dq.dq_map(raw) is None
+        assert ela_dq.dq_map_status(raw) == (ela_dq.DQ_FAILED, None)
     assert any("DQ 지도 계산 실패" in rec.getMessage() for rec in caplog.records)
 
 
@@ -339,7 +342,7 @@ def test_stage2_uses_dq_map(tmp_path, monkeypatch):
     fake = np.zeros_like(base)
     fake[16:22, 22:30] = DQ_Z_MAX                                    # 48블록, 조각과 떨어진 곳
     assert not _paint_mask(base)[16:22, 22:30].any()                # ghost 만으로는 이 자리를 안 칠함
-    monkeypatch.setattr(s2.ela_dq, "dq_map", lambda b: (fake, np.zeros(fake.shape, bool)))
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", lambda b: (ela_dq.DQ_OK, (fake, np.zeros(fake.shape, bool))))
     r = s2.analyze_forensics(stored, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
     region = np.zeros(stored.shape[:2], bool)
     region[16 * GHOST_BLOCK:22 * GHOST_BLOCK, 22 * GHOST_BLOCK:30 * GHOST_BLOCK] = True
@@ -347,9 +350,9 @@ def test_stage2_uses_dq_map(tmp_path, monkeypatch):
     assert _redness(shown, region) > _redness(shown, ~region) + 20
 
 
-# 14. DQ 없음(None)·실패(예외)·크기 다름 → 지금 규칙(z ≥ 3·8블록)으로 ghost 만, 이미지는 그대로 만들어짐
-#     실패는 경고 로그, 크기 다름은 info 로그. ELA·FFT 수치는 그대로
-@pytest.mark.parametrize("case", ["none", "error", "shape"])
+# 14. DQ 계산 대상 아님(DQ_SKIP)·표본 부족(DQ_SPARSE)·DQ 쪽 실패(DQ_FAILED)·부르다 예외·크기 다름
+#     → 지금 규칙(z ≥ 3·8블록)으로 ghost 만, 이미지는 그대로 만들어짐. 예외는 경고 로그, 크기 다름은 info 로그. ELA·FFT 수치는 그대로
+@pytest.mark.parametrize("case", ["skip", "sparse", "failed", "error", "shape"])
 def test_stage2_falls_back_to_ghost_only(tmp_path, monkeypatch, caplog, case):
     raw, mask = _web_spliced_jpeg()
     pre = preprocess_bytes(raw)
@@ -358,9 +361,15 @@ def test_stage2_falls_back_to_ghost_only(tmp_path, monkeypatch, caplog, case):
     def fake(_raw):
         if case == "error":
             raise RuntimeError("일부러 낸 오류")
-        return None if case == "none" else (np.zeros((3, 3), np.float32), np.zeros((3, 3), bool))
+        if case == "skip":
+            return ela_dq.DQ_SKIP, None
+        if case == "sparse":
+            return ela_dq.DQ_SPARSE, None
+        if case == "failed":
+            return ela_dq.DQ_FAILED, None
+        return ela_dq.DQ_OK, (np.zeros((3, 3), np.float32), np.zeros((3, 3), bool))
 
-    monkeypatch.setattr(s2.ela_dq, "dq_map", fake)
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", fake)
     calls = _spy_alpha(monkeypatch)
     with caplog.at_level(logging.INFO, logger=s2.logger.name):
         r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
@@ -382,7 +391,7 @@ def test_stage2_png_never_calls_dq(tmp_path, monkeypatch):
     def must_not_run(_raw):
         raise AssertionError("PNG 인데 DQ 를 계산함")
 
-    monkeypatch.setattr(s2.ela_dq, "dq_map", must_not_run)
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", must_not_run)
     arr = _texture(256, 256, 32)
     buf = io.BytesIO()
     Image.fromarray(arr).save(buf, format="PNG")
@@ -721,7 +730,7 @@ def test_stage2_all_held_equals_ghost_only(tmp_path, monkeypatch):
     raw, _ = _web_spliced_jpeg()
     pre = preprocess_bytes(raw)
     shape = ghost_map(pre.original_rgb, True).shape
-    monkeypatch.setattr(s2.ela_dq, "dq_map", lambda b: (np.zeros(shape, np.float32), np.ones(shape, bool)))
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", lambda b: (ela_dq.DQ_OK, (np.zeros(shape, np.float32), np.ones(shape, bool))))
     real_ghost, real_combined = s2.ela_ghost.ghost_alpha, s2.ela_ghost.combined_alpha
     seen = []
 
@@ -741,3 +750,113 @@ def test_stage2_all_held_equals_ghost_only(tmp_path, monkeypatch):
     _, ghost_z, h, w, alpha = seen[0]
     assert alpha.any()
     np.testing.assert_array_equal(alpha, real_ghost(ghost_z, h, w, z_low=GHOST_Z_LOW, min_region=GHOST_DQ_MIN_REGION))
+
+
+# ── DQ 흔적 없음 (한 번만 압축, 이슈 #73) ─────────────────
+
+# 36. 상태 나누기: q95 로 한 번만 저장 = 흔적 없음 / 다시 저장한 편집 = 지도 있음 / RGB 그대로·짧은 변 < 64·PNG = 계산 대상 아님
+#     / 짧은 변 ≥ 64 지만 8×8 블록이 DQ_MIN_COEFS 개 미만인 작은 사진 = 표본 부족 (편집 유무와 상관없음)
+#     → 상태와 상관없이 dq_map 은 예전 반환 형식 그대로 (흔적 없음·대상 아님은 None)
+@pytest.mark.parametrize("make,status", [
+    (lambda: _jpeg(_texture(384, 512, 0), 95), ela_dq.DQ_NO_TRACE),
+    (lambda: _jpeg(_texture(384, 512, 1), 95), ela_dq.DQ_NO_TRACE),
+    (lambda: _web_spliced_jpeg()[0], ela_dq.DQ_OK),
+    (_rgb_stored_jpeg, ela_dq.DQ_SKIP),
+    (lambda: _jpeg(_texture(63, 400, 11), 90), ela_dq.DQ_SKIP),
+    (_png, ela_dq.DQ_SKIP),
+    (lambda: b"", ela_dq.DQ_SKIP),
+    (lambda: _jpeg(_texture(100, 100, 2), 95), ela_dq.DQ_SPARSE),
+    (lambda: _jpeg(_host_with_patch(96, 96, 54, 55, slice(16, 48), slice(16, 48)), 92), ela_dq.DQ_SPARSE),
+])
+def test_dq_map_status(make, status):
+    raw = make()
+    got, out = ela_dq.dq_map_status(raw)
+    assert got == status
+    assert (out is not None) == (status == ela_dq.DQ_OK)
+    if out is None:
+        assert ela_dq.dq_map(raw) is None
+    else:
+        np.testing.assert_array_equal(ela_dq.dq_map(raw)[0], out[0])
+
+
+# 37. 한 번만 압축된 깨끗한 JPEG 의 Stage 0 → Stage 2 전체 경로: 흔적 없음 → ghost_alpha·combined_alpha 를 안 부르고
+#     이미지는 만들어지며 원본 그대로 (칠한 곳 없음, 저장 JPEG 오차만), ELA·FFT 수치는 그대로
+def test_stage2_single_save_not_painted(tmp_path, monkeypatch):
+    raw = _jpeg(_texture(384, 512, 3), 95)
+    assert ela_dq.dq_map_status(raw)[0] == ela_dq.DQ_NO_TRACE
+    pre = preprocess_bytes(raw)
+    normal = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "a_ela.png")
+    calls = _spy_alpha(monkeypatch)
+    r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "b_ela.png", tmp_path / "ghost.jpg")
+    assert calls == []
+    assert r.ghost_image_path == tmp_path / "ghost.jpg" and (tmp_path / "ghost.jpg").exists()
+    assert _numbers(r) == _numbers(normal)
+    shown = _read_rgb(r.ghost_image_path)
+    assert abs(_redness(shown, np.ones(shown.shape[:2], bool))
+               - _redness(pre.original_rgb, np.ones(shown.shape[:2], bool))) < 2
+
+
+# 38. 흔적 없음이면 ghost 만으로는 칠했을 사진도 칠하지 않음 (가짜 상태, 조각을 붙인 사진)
+#     → 돌려준 불투명도는 "칠할 곳 없음" 일 때 _blocks_to_alpha 결과와 dtype·크기·값까지 같음
+def test_stage2_no_trace_returns_empty_alpha(monkeypatch):
+    raw, _ = _web_spliced_jpeg()
+    pre = preprocess_bytes(raw)
+    score = ghost_map(pre.original_rgb, True)
+    h, w = pre.original_rgb.shape[:2]
+    assert ghost_alpha(score, h, w).any()                         # ghost 만(3·8)이면 칠함
+    monkeypatch.setattr(s2.ela_dq, "dq_map_status", lambda b: (ela_dq.DQ_NO_TRACE, None))
+    out = s2._ghost_alpha_with_dq(score, pre.raw_bytes, True, h, w)
+    empty = s2.ela_ghost._blocks_to_alpha(
+        s2.ela_ghost._clean_z(score), GHOST_Z_LOW, np.zeros(score.shape, bool), h, w)
+    assert out.dtype == empty.dtype == np.uint8
+    assert out.shape == empty.shape == (h, w)
+    np.testing.assert_array_equal(out, empty)
+    assert not out.any()
+
+
+# 39. 다시 저장한 편집 사진(q75 바탕 + 조각 → q92)은 지금처럼 결합 기준으로 칠함 (흔적 없음 처리와 무관)
+def test_stage2_resaved_edit_still_painted(monkeypatch):
+    raw, mask = _web_spliced_jpeg()
+    assert ela_dq.dq_map_status(raw)[0] == ela_dq.DQ_OK
+    pre = preprocess_bytes(raw)
+    score = ghost_map(pre.original_rgb, True)
+    h, w = pre.original_rgb.shape[:2]
+    calls = _spy_alpha(monkeypatch)
+    out = s2._ghost_alpha_with_dq(score, pre.raw_bytes, True, h, w)
+    assert calls == [COMBINED]
+    assert (out[mask] > 0).mean() > 0.5
+
+
+# 40. 표본 부족(작은 JPEG 100×100, 짧은 변 ≥ 64): 흔적 없음이 아니라 DQ_SPARSE → 지금처럼 ghost 단독(3·8)으로 그림
+def test_stage2_sparse_small_jpeg_ghost_only(tmp_path, monkeypatch):
+    raw = _jpeg(_texture(100, 100, 2), 95)
+    assert ela_dq.dq_map_status(raw)[0] == ela_dq.DQ_SPARSE
+    calls = _spy_alpha(monkeypatch)
+    pre = preprocess_bytes(raw)
+    r = s2.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, tmp_path / "ela.png", tmp_path / "ghost.jpg")
+    assert calls == [(GHOST_Z_LOW, GHOST_MIN_REGION)]
+    assert r.ghost_image_path == tmp_path / "ghost.jpg" and (tmp_path / "ghost.jpg").exists()
+
+
+# 41. _block_scores 의 표본 충분 주파수 수: 흔적 없음 사진은 DQ_MIN_FREQ 이상, 작은 사진은 미만 (상태 나누기의 근거)
+def test_block_scores_sample_count():
+    for raw, expect_enough in ((_jpeg(_texture(384, 512, 0), 95), True), (_jpeg(_texture(100, 100, 2), 95), False)):
+        y, q2 = ela_dq._decode_y(raw)
+        scored, enough = ela_dq._block_scores(y, q2)
+        assert scored is None
+        assert (enough >= ela_dq.DQ_MIN_FREQ) == expect_enough
+
+
+# 42. 흔적 없음·표본 부족 경계: _block_scores 가 (None, 표본 충분 주파수 수) 를 줄 때
+#     DQ_MIN_FREQ − 1 → DQ_SPARSE / DQ_MIN_FREQ (같음) → DQ_NO_TRACE / 그 위 → DQ_NO_TRACE (>= 경계 오류 잡기)
+@pytest.mark.parametrize("enough,status", [
+    (0, ela_dq.DQ_SPARSE),
+    (ela_dq.DQ_MIN_FREQ - 1, ela_dq.DQ_SPARSE),
+    (ela_dq.DQ_MIN_FREQ, ela_dq.DQ_NO_TRACE),
+    (ela_dq.DQ_N_FREQ, ela_dq.DQ_NO_TRACE),
+])
+def test_status_boundary(monkeypatch, enough, status):
+    monkeypatch.setattr(ela_dq, "_block_scores", lambda y, q2: (None, enough))
+    raw = _jpeg(_texture(384, 512, 0), 92)
+    assert ela_dq.dq_map_status(raw) == (status, None)
+    assert ela_dq.dq_map(raw) is None

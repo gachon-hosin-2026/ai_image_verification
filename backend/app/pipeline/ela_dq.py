@@ -33,6 +33,7 @@ DQ_N_FREQ = len(DQ_ZIGZAG)
 # 4. DQ_GAIN_MIN: 계수 하나당 평균 로그 우도(무늬 없음 대비 이득)가 0.01 미만이면 그 주파수는 안 씀
 # 5. DQ_MIN_COEFS: 그 주파수의 0 아닌 계수가 200 개 미만이면 표본 부족 → 안 씀
 # 6. DQ_MIN_FREQ: 쓴 주파수가 2 개 미만이면 "흔적을 찾지 못함" → None (지도 없음)
+#    → 흔적 없음·표본 부족을 나누는 기준(표본 충분 주파수 수 ≥ DQ_MIN_FREQ)으로도 씀 (dq_map_status)
 DQ_Q1_MAX = 40
 DQ_K_MAX = 80
 DQ_MIX = 0.8
@@ -100,29 +101,57 @@ _FREQ_COLS = np.array([j for _, j in DQ_ZIGZAG])
 _RGB_COMPONENT_IDS = (ord("R"), ord("G"), ord("B"))
 
 
-# DQ 의심 점수 지도 + 판단 보류 칸 (진입점, stage2 결합이 부름)
-# 1. 입력: 원본 파일 바이트. 출력: (z, hold)
+# dq_map_status 가 돌려주는 상태 (이슈 #73)
+# 1. DQ_OK: 지도가 있음 → stage2 결합 기준
+# 2. DQ_NO_TRACE: 표본은 충분한데 이중 압축 무늬가 없음 → stage2 는 칠하지 않음
+#    → 0 아니고 범위 안(|k| ≤ DQ_K_MAX)인 계수 ≥ DQ_MIN_COEFS 인 주파수가 DQ_MIN_FREQ 개 이상인데,
+#      쓴 주파수(무늬 이득 ≥ DQ_GAIN_MIN)는 DQ_MIN_FREQ 미만
+#    → 대개 고품질(q95 안팎 이상)로 한 번만 저장한 사진 (설명은 ela_ghost GHOST_DQ_* 6번)
+#    → 반대는 아님: 한 번만 저장해도 q92 이하면 무늬가 잡혀 DQ_OK (합성 실측 q50~92 ok, q95~100 흔적 없음)
+# 3. DQ_SPARSE: 그 밖에 흔적을 못 찾은 경우 = 표본 부족 (작은 사진 등, q2 < 1 로 계산 전에 끝난 경우 포함)
+#    → 무늬가 없다고 말할 근거가 없으므로 DQ_SKIP 과 같이 예전처럼 ghost 만
+# 4. DQ_SKIP: 계산 대상이 아님 = _decode_y 가 None 인 경우 전부
+#    (빈 바이트·JPEG 아님·CMYK·RGB 그대로 저장·밝기 표 없음·짧은 변 < 64·draft 결과 이상) → stage2 는 예전처럼 ghost 만
+# 5. DQ_FAILED: 예외 → 경고 로그, stage2 는 예전처럼 ghost 만
+#    → 잘리거나 깨진 JPEG 는 디코드에서 예외가 나므로 여기 (DQ_SKIP 아님)
+DQ_OK = "ok"
+DQ_NO_TRACE = "no_trace"
+DQ_SPARSE = "sparse"
+DQ_SKIP = "skip"
+DQ_FAILED = "failed"
+
+
+# DQ 의심 점수 지도 + 판단 보류 칸 + 상태 (진입점, stage2 결합이 부름, 이슈 #73)
+# 1. 입력: 원본 파일 바이트. 출력: (상태, (z, hold) 또는 None)
 #    → z = (h//16, w//16) float32, 0~DQ_Z_MAX → 클수록 "다른 블록과 압축 흔적이 다름"
 #    → hold = 같은 크기 bool, True = 0 아닌 계수가 적어(DQ_MIN_NONZERO 미만) 판단 보류한 칸 (그 칸 z = 0, 중앙값·MAD 에도 안 들어감)
-# 2. None: JPEG 아님 / 밝기 표가 없음 / CMYK·RGB 그대로 저장 등 YCbCr·흑백이 아닌 JPEG / 짧은 변 < 64 / 흔적을 찾지 못함
-#    → 이 경우들은 경고 없이 조용히 None (계산 대상이 아닐 뿐 실패가 아님)
-# 3. 어떤 예외도 밖으로 던지지 않음 → 경고 로그 + None (부르는 쪽은 ghost 만으로 그림)
-def dq_map(raw_bytes: bytes) -> tuple[np.ndarray, np.ndarray] | None:
+# 2. 지도가 None 인 이유를 상태로 나눔 (DQ_OK 묶음 주석) → stage2 가 "흔적 없음" 만 따로 처리
+#    → DQ_SKIP·DQ_SPARSE·DQ_NO_TRACE 는 경고 없이 조용히 (계산 대상이 아니거나 흔적이 없을 뿐 실패가 아님)
+#    → 흔적 없음·표본 부족은 _block_scores 가 같이 돌려주는 "표본 충분 주파수 수" 로 나눔 (추가 계산 없음)
+# 3. 어떤 예외도 밖으로 던지지 않음 → 경고 로그 + (DQ_FAILED, None)
+def dq_map_status(raw_bytes: bytes) -> tuple[str, tuple[np.ndarray, np.ndarray] | None]:
     try:
         decoded = _decode_y(raw_bytes)
         if decoded is None:
-            return None
+            return DQ_SKIP, None
         y, q2 = decoded
-        scored = _block_scores(y, q2)
+        scored, enough = _block_scores(y, q2)
         del y
         if scored is None:
-            return None
+            return (DQ_NO_TRACE if enough >= DQ_MIN_FREQ else DQ_SPARSE), None
         s8, nonzero8 = scored
         hold = _hold_mask(_to_grid16(nonzero8))
-        return _robust_z(_to_grid16(s8), hold), hold
+        return DQ_OK, (_robust_z(_to_grid16(s8), hold), hold)
     except Exception:
         logger.warning("DQ 지도 계산 실패 (ghost 만 사용)", exc_info=True)
-        return None
+        return DQ_FAILED, None
+
+
+# DQ 의심 점수 지도 + 판단 보류 칸 → (z, hold) 또는 None
+# 1. dq_map_status 의 지도만 돌려줌 → 반환 형식은 예전과 같음 (상태가 필요 없는 곳·테스트·저장소 밖 측정용)
+# 2. None: JPEG 아님 / 밝기 표가 없음 / CMYK·RGB 그대로 저장 등 YCbCr·흑백이 아닌 JPEG / 짧은 변 < 64 / 흔적 없음·표본 부족 / 예외
+def dq_map(raw_bytes: bytes) -> tuple[np.ndarray, np.ndarray] | None:
+    return dq_map_status(raw_bytes)[1]
 
 
 # DQ 의심 점수 지도만 → (h//16, w//16) float32 또는 None
@@ -186,16 +215,18 @@ def _luma_table(im: Image.Image) -> np.ndarray | None:
     return np.asarray(table, dtype=np.float64).reshape(8, 8)
 
 
-# 밝기 Y → (8×8 블록 점수 S8 float32, 0 아닌 k 개수 int16) 각 (H//8, W//8), 또는 None(흔적을 찾지 못함)
+# 밝기 Y → ((8×8 블록 점수 S8 float32, 0 아닌 k 개수 int16) 각 (H//8, W//8) 또는 None(흔적을 찾지 못함), 표본 충분 주파수 수)
 # 1. 블록 줄을 _DQ_ROW_CHUNK 씩 나눠 DCT → 15 개 주파수만 k = round(계수 / q2) 로 int16 저장 + 히스토그램 누적
 # 2. 주파수마다 q1 추정(_score_lut) → 이득이 작거나 표본이 적으면 안 씀
 # 3. 쓴 주파수가 DQ_MIN_FREQ 미만이면 None. 아니면 표 조회로 블록 점수 합
 # 4. 같은 반복에서 쓴 주파수의 0 아닌 k(범위 안) 개수도 셈 → 근거 부족 칸 판단 보류(_hold_mask)에 씀 (블록당 최대 15)
-def _block_scores(y: np.ndarray, q2: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+# 5. 표본 충분 주파수 수 = 히스토그램(k=0·범위 밖 뺀) 합 ≥ DQ_MIN_COEFS 인 주파수 개수 (_score_lut 의 표본 기준과 같음)
+#    → dq_map_status 가 None 을 흔적 없음·표본 부족으로 나눔. q2 < 1 이면 계산 전에 끝나 0
+def _block_scores(y: np.ndarray, q2: np.ndarray) -> tuple[tuple[np.ndarray, np.ndarray] | None, int]:
     bh, bw = y.shape[0] // 8, y.shape[1] // 8
     q_freq = q2[_FREQ_ROWS, _FREQ_COLS].astype(np.float32)            # (15,)
     if not np.all(q_freq >= 1):
-        return None
+        return None, 0
 
     ks = np.empty((DQ_N_FREQ, bh, bw), dtype=np.int16)
     hist = np.zeros((DQ_N_FREQ, _LUT_LEN), dtype=np.int64)
@@ -209,6 +240,7 @@ def _block_scores(y: np.ndarray, q2: np.ndarray) -> tuple[np.ndarray, np.ndarray
     hist[:, _K_OUT] = 0       # k = 0 제외
     hist[:, 0] = 0            # 범위 밖 (−81)
     hist[:, -1] = 0           # 범위 밖 (+81)
+    enough = int((hist.sum(axis=1) >= DQ_MIN_COEFS).sum())
 
     s8 = np.zeros((bh, bw), dtype=np.float32)
     nonzero8 = np.zeros((bh, bw), dtype=np.int16)
@@ -221,7 +253,7 @@ def _block_scores(y: np.ndarray, q2: np.ndarray) -> tuple[np.ndarray, np.ndarray
         nonzero8 += (ks[f] != 0) & (np.abs(ks[f]) <= DQ_K_MAX)
         used += 1
     del ks
-    return (s8, nonzero8) if used >= DQ_MIN_FREQ else None
+    return ((s8, nonzero8) if used >= DQ_MIN_FREQ else None), enough
 
 
 # 블록 줄 r0..r1 의 15 개 주파수 k → (15, r1−r0, bw) int16
