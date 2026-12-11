@@ -20,8 +20,8 @@ from PIL import Image
 
 # meta_status_code 규칙 (-1 / 0 / +1)
 # 1. -1 = 기계 칸(EXIF Software·XMP CreatorTool·PNG 생성 도구 키)의 AI 도구 흔적, 또는 C2PA·IPTC AI 생성 표시 → Stage 4 에서 AI 쪽 근거
-# 2.  0 = 중립 (정보 없음·SNS 재전송·편집 흔적만·파싱 오류·사람 칸 언급·Software 단어 충돌·C2PA 서명 실패·읽기 실패·원격 정보) → 감점 금지
-# 3. +1 = 실제 카메라 촬영 정보(EXIF) 또는 C2PA 카메라 촬영 서명 → 실사 쪽 근거 (약하게)
+# 2.  0 = 중립 (정보 없음·SNS 재전송·편집 흔적·파싱 오류·사람 칸 언급·Software 단어 충돌·C2PA 서명 실패·읽기 실패·원격 정보) → 감점 금지
+# 3. +1 = 실제 카메라 촬영 정보(EXIF, Software 에 편집 프로그램 흔적 없음) 또는 C2PA 카메라 촬영 서명 → 실사 쪽 근거 (약하게)
 META_AI_SIGNATURE = -1
 META_NEUTRAL = 0
 META_CAMERA = 1
@@ -41,6 +41,7 @@ SCORE_DELTA: dict[int, int] = {
 DETAIL_NEUTRAL = "정보 없음 (SNS 재압축 가능성으로 중립 처리)"
 DETAIL_PARSE_ERROR = "메타데이터를 읽지 못함 (중립 처리)"
 DETAIL_EDITING = "편집 프로그램 사용 흔적 (중립 처리)"
+DETAIL_EDITING_CAMERA = "편집 프로그램 사용 흔적 (카메라 촬영 정보는 있지만 가점하지 않음, 중립 처리)"
 DETAIL_MENTION = "설명에 AI 도구 이름 언급 (참고, 중립)"
 DETAIL_WEAK_CONFLICT = "프로그램 이름에 AI 도구와 같은 단어 (참고, 중립)"
 DETAIL_C2PA_AI = "C2PA 서명: AI 생성 이미지로 표시됨"
@@ -118,7 +119,8 @@ _AI_WEAK: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 # 편집 프로그램 키워드 (찾아도 중립 유지, detail 에만 표시)
-# 1. EXIF Software 에서만 확인 → 편집만으로는 감점·가점하지 않음
+# 1. EXIF Software 에서만 확인 → 편집만으로는 감점하지 않고, 카메라 촬영 정보가 있어도 +1 을 주지 않음
+#    (GIMP·Lightroom 으로 다시 저장한 사진은 카메라 EXIF 가 남아 있어도 촬영 원본이 아님 → 실사 근거로 쓰지 않음)
 _EDITING_KEYWORDS: tuple[re.Pattern[str], ...] = tuple(
     _word(k) for k in ("photoshop", "lightroom", "snapseed", "gimp", "picsart", "vsco", "pixelmator", "affinity")
 )
@@ -316,6 +318,8 @@ def analyze_metadata(raw_bytes: bytes, exif_bytes: bytes | None, mime: str) -> M
 # 실제 분석 흐름 (단계별 함수를 차례로 부름)
 # 1. 각 단계가 -1 을 찾으면 바로 끝냄 → -1 우선 규칙
 # 2. +1 은 C2PA 카메라 서명 → EXIF 카메라 정보 순. C2PA 서명 실패·읽기 실패·원격 정보, Software 약한 키워드 충돌이면 +1 을 주지 않음
+#    EXIF 카메라 정보 +1 은 Software 에 편집 프로그램 흔적이 없을 때만 → 있으면 중립 + "카메라 정보는 있지만 가점하지 않음" 문구
+#    (C2PA 카메라 서명 +1 은 편집 흔적과 상관없이 그대로)
 # 3. 사람 칸(설명·코멘트·XMP 본문)의 AI 도구 이름은 -1 근거로 쓰지 않음 → 결과가 0 이고 언급 문구가 뽑힐 때만 ai_tag_found 에 남김
 # 4. 0 의 문구는 _neutral_detail 이 우선순위대로 고름
 def _analyze(raw_bytes: bytes, exif_bytes: bytes | None, mime: str) -> MetadataResult:
@@ -346,7 +350,7 @@ def _analyze(raw_bytes: bytes, exif_bytes: bytes | None, mime: str) -> MetadataR
     if not (c2pa.blocks_camera or exif.weak_conflict):
         if c2pa.code == META_CAMERA and c2pa.detail:
             return _finish(result, META_CAMERA, c2pa.detail)
-        if exif.camera_detail:
+        if exif.camera_detail and not exif.editing:
             return _finish(result, META_CAMERA, exif.camera_detail)
 
     # 아무것도 해당 없으면 중립 (이 분기는 지우지 말 것: EXIF 없음 = 감점 금지)
@@ -360,6 +364,8 @@ def _analyze(raw_bytes: bytes, exif_bytes: bytes | None, mime: str) -> MetadataR
 # 0 일 때 detail 고르기 (위에서부터 먼저 해당하는 것)
 # 1. C2PA 서명 실패·읽기 실패·원격 정보 → 2. Software 약한 키워드 충돌 → 3. 파싱 오류 → 4. 편집 흔적
 #    → 5. 사람 칸 AI 도구 언급 → 6. "C2PA 정보 있음" → 7. 기존 중립 문구
+# 2. 4번 편집 흔적은 카메라 촬영 정보도 있으면 DETAIL_EDITING_CAMERA → +1 이 빠진 이유가 내역서에 보임
+# 3. 파싱 오류가 겹치면(예: 카메라 EXIF + 편집 Software 인데 PNG 청크가 깨짐) 파싱 오류 문구가 먼저 → 점수는 같은 0
 def _neutral_detail(c2pa: _C2paOutcome, exif: _ExifOutcome, parse_error: bool, mention: str | None) -> str:
     if c2pa.blocks_camera and c2pa.detail:
         return c2pa.detail
@@ -368,7 +374,7 @@ def _neutral_detail(c2pa: _C2paOutcome, exif: _ExifOutcome, parse_error: bool, m
     if parse_error:
         return DETAIL_PARSE_ERROR
     if exif.editing:
-        return DETAIL_EDITING
+        return DETAIL_EDITING_CAMERA if exif.camera_detail else DETAIL_EDITING
     if mention:
         return DETAIL_MENTION
     if c2pa.detail == DETAIL_C2PA_PRESENT:
@@ -847,7 +853,7 @@ def _looks_like_comfyui(text: str) -> bool:
 # EXIF 단계 → _ExifOutcome (result 의 camera_*·software·raw_tags 도 채움)
 # 1. Software(기계 칸): 강한 키워드 → -1 / 약한 키워드 → 카메라 정보가 없으면 -1, 있으면 0 + "같은 단어" (신호 충돌이라 중립)
 # 2. ImageDescription·UserComment(사람 칸): 강한 키워드는 "언급" 후보로만
-# 3. Make·Model + 노출 정보(ExposureTime 또는 ISO) → +1 후보 / 편집 프로그램 → 편집 흔적
+# 3. Make·Model + 노출 정보(ExposureTime 또는 ISO) → +1 후보 / 편집 프로그램 → 편집 흔적 (둘 다면 _analyze 가 +1 을 주지 않음)
 def _exif_step(exif_bytes: bytes | None, img: Image.Image | None, result: MetadataResult) -> _ExifOutcome:
     exif, error = _load_exif(exif_bytes, img)
     out = _ExifOutcome(error=error)
@@ -987,7 +993,7 @@ def _first_match(texts: list[str | None]) -> str | None:
 
 
 # 편집 프로그램 흔적인지 확인
-# 1. Software 글자를 _EDITING_KEYWORDS 와 단어 경계로 비교 → 맞으면 중립 + "편집 프로그램 사용 흔적" 문구
+# 1. Software 글자를 _EDITING_KEYWORDS 와 단어 경계로 비교 → 맞으면 중립 + "편집 프로그램 사용 흔적" 문구 (카메라 정보도 있으면 DETAIL_EDITING_CAMERA)
 def _is_editing(software: str | None) -> bool:
     if not software:
         return False
