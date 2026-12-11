@@ -53,8 +53,10 @@ DL_NEUTRAL_PROB = 0.5
 # 11. 10 = 의심 영역 지도 결합 덩어리 기준 8 → 12 블록 (feat/forensics-ela-precision, 그림만 바뀜, 점수·수치 그대로)
 # 12. 11 = 의심 영역 지도: DQ 흔적 없음(표본은 충분한데 이중 압축 무늬 없음, 대개 고품질 한 번 저장)이면 칠하지 않음
 #     (fix/forensics-ghost-single-jpeg, 이슈 #73, 그림만 바뀜, 점수·수치 그대로)
+# 13. 12 = Stage 1: EXIF Software 에 편집 프로그램이 있으면 카메라 +1 대신 중립 + 편집 문구
+#     (fix/stage1-editing-no-camera-bonus, 카메라 EXIF + 편집 흔적 사진의 점수·meta_status_code·내역서 EXIF 줄이 바뀜)
 # models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
-PIPELINE_VERSION = 11
+PIPELINE_VERSION = 12
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
