@@ -18,6 +18,7 @@ from app.pipeline import stage1_metadata as s1
 from app.pipeline.stage1_metadata import (
     DETAIL_C2PA_PRESENT,
     DETAIL_EDITING,
+    DETAIL_EDITING_CAMERA,
     DETAIL_MENTION,
     DETAIL_WEAK_CONFLICT,
     DETAIL_NEUTRAL,
@@ -115,6 +116,88 @@ def test_photoshop_is_neutral_with_detail():
     assert r.score_delta == 0
     assert r.detail == DETAIL_EDITING
     assert r.software == "Adobe Photoshop 25.0"
+
+
+# 카메라 EXIF + 편집 프로그램 공통 입력 (Make·Model·노출 = +1 조건)
+_CAMERA = {271: "Canon", 272: "Canon EOS REBEL T3"}
+_EXPOSURE = {0x829A: 1 / 125, 0x8827: 200}
+
+
+# 4-1번: 카메라 EXIF + 편집 프로그램 → +1 대신 중립 + "카메라 정보는 있지만 가점하지 않음"
+# 1. Lightroom 으로 다시 저장한 사진은 카메라 EXIF 가 남아도 촬영 원본이 아님 → 0점, camera_make 는 그대로 채워짐
+def test_camera_with_editing_software_is_neutral():
+    r = _run(_jpeg({**_CAMERA, 305: "Adobe Photoshop Lightroom"}, _EXPOSURE), "image/jpeg")
+    assert (r.status_code, r.score_delta, r.detail) == (META_NEUTRAL, 0, DETAIL_EDITING_CAMERA)
+    assert r.camera_make == "Canon"
+
+
+# 4-2번: 카메라 EXIF + 펌웨어 Software → 지금처럼 +1
+# 1. 편집 단어가 없는 기기 펌웨어 이름(Galaxy S8)은 +1 을 막지 않음
+def test_camera_with_firmware_software_is_plus_one():
+    r = _run(_jpeg({**_CAMERA, 305: "G950FXXU1AQL5"}, _EXPOSURE), "image/jpeg")
+    assert r.status_code == META_CAMERA
+    assert r.detail == "카메라 촬영 정보 확인 (Canon EOS REBEL T3)"
+
+
+# 4-3번: 카메라 EXIF + 편집 단어 + 강한 AI 키워드 → 지금처럼 -1 (-1 우선)
+def test_camera_with_editing_and_strong_ai_is_minus_one():
+    r = _run(_jpeg({**_CAMERA, 305: "Adobe Photoshop Midjourney"}, _EXPOSURE), "image/jpeg")
+    assert (r.status_code, r.ai_tag_found) == (META_AI_SIGNATURE, "Midjourney")
+
+
+# 4-4번: 카메라 EXIF + 편집 단어 + 약한 AI 키워드 → 지금처럼 0 + "같은 단어" 문구 (약한 키워드 충돌이 편집 문구보다 먼저)
+# 1. "Adobe Photoshop Firefly" 는 강한 "adobe firefly" 에 안 걸리고 약한 "firefly" 만 걸림
+def test_camera_with_editing_and_weak_ai_keeps_conflict_detail():
+    r = _run(_jpeg({**_CAMERA, 305: "Adobe Photoshop Firefly"}, _EXPOSURE), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_WEAK_CONFLICT)
+
+
+# 4-5번: C2PA 카메라 서명 + EXIF 편집 프로그램 → 지금처럼 +1 (C2PA 서명 경로는 바꾸지 않음)
+def test_c2pa_camera_with_editing_software_is_plus_one(monkeypatch):
+    monkeypatch.setattr(s1, "_read_c2pa", lambda raw, mime: ("present", _store("digitalCapture")))
+    r = _run(_jpeg({**_CAMERA, 305: "Adobe Photoshop Lightroom"}, _EXPOSURE), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_CAMERA, "C2PA 서명: 카메라 촬영 원본")
+
+
+# 4-6번: 카메라 EXIF + 편집 프로그램 + 설명 칸 AI 언급 → 0 + 편집 문구 (편집 흔적이 언급보다 먼저)
+def test_camera_with_editing_wins_over_mention():
+    r = _run(_jpeg({**_CAMERA, 305: "Adobe Photoshop Lightroom", 270: "inspired by Midjourney art"}, _EXPOSURE), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_EDITING_CAMERA)
+
+
+# 카메라 EXIF + 편집 Software 를 eXIf 청크로 넣은 PNG 만들기 (4-7·4-8 공통)
+def _png_camera_editing() -> bytes:
+    exif = Image.Exif()
+    for k, v in {**_CAMERA, 305: "Adobe Photoshop Lightroom"}.items():
+        exif[k] = v
+    ifd = exif.get_ifd(EXIF_IFD)
+    for k, v in _EXPOSURE.items():
+        ifd[k] = v
+    buf = io.BytesIO()
+    _pixels().save(buf, format="PNG", exif=exif.tobytes())
+    return buf.getvalue()
+
+
+# 4-7번: PNG eXIf 의 카메라 EXIF + 편집 프로그램 → JPEG 과 같이 0 + "카메라 정보는 있지만 가점하지 않음"
+def test_png_exif_camera_with_editing_is_neutral():
+    r = _run(_png_camera_editing(), "image/png")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_EDITING_CAMERA)
+
+
+# 4-8번: 같은 PNG 에서 IEND 를 자름 → 파싱 오류 문구가 편집 문구보다 먼저 (점수는 같은 0)
+def test_png_exif_camera_with_editing_and_parse_error():
+    raw = _png_camera_editing()
+    assert raw.endswith(b"IEND\xaeB`\x82")
+    r = _run(raw[:-12], "image/png")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_PARSE_ERROR)
+
+
+# 4-9번: C2PA 정보는 있지만 카메라 서명이 아님 + 카메라 EXIF + 편집 프로그램 → 0 + "카메라 정보는 있지만 가점하지 않음"
+# 1. compositeCapture 는 AI 도 digitalCapture 도 아님 → C2PA 는 "정보 있음"(중립), +1 은 EXIF 경로에서만 나올 수 있음
+def test_c2pa_present_camera_with_editing_is_neutral(monkeypatch):
+    monkeypatch.setattr(s1, "_read_c2pa", lambda raw, mime: ("present", _store("compositeCapture")))
+    r = _run(_jpeg({**_CAMERA, 305: "Adobe Photoshop Lightroom"}, _EXPOSURE), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_EDITING_CAMERA)
 
 
 # 5번: Software 의 AI 도구 이름 → -1 확인
