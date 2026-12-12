@@ -32,7 +32,11 @@ IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 MAX_PIXELS = 60_000_000  # 약 60MP 초과 이미지 거부 (압축 폭탄 방지)
 MAX_HTML_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 5
-USER_AGENT = "Mozilla/5.0 (compatible; AuthenticityChecker/1.0; +university-project)"
+# 요청 이름표 (User-Agent)
+# 1. "프로그램이름/버전 (+연락처 주소)" 형식 → 위키미디어처럼 연락처 없는 봇 요청을 403 으로 막는 사이트도 받아 줌
+USER_AGENT = "AuthenticityChecker/1.0 (+https://github.com/gachon-hosin-2026/ai_image_verification)"
+# 사이트가 외부 요청을 막을 때 (401·403) 보여 줄 문구 → 사용자가 바로 할 수 있는 다른 방법을 알려 줌
+BLOCKED_MESSAGE = "이 사이트는 외부에서 사진을 가져가는 것을 막고 있습니다. 사진을 저장한 뒤 파일로 올려 주세요."
 
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
@@ -171,6 +175,8 @@ def _safe_get(client: httpx.Client, url: str, max_bytes: int) -> tuple[bytes, st
             if resp.is_redirect:
                 url = urljoin(url, resp.headers.get("location", ""))
                 continue
+            if resp.status_code in (401, 403):
+                raise SecurityError(BLOCKED_MESSAGE, code=ErrorCode.IMAGE_EXTRACT_FAILED)
             if resp.status_code >= 400:
                 raise SecurityError(f"URL에서 콘텐츠를 가져오지 못했습니다. (HTTP {resp.status_code})", code=ErrorCode.IMAGE_EXTRACT_FAILED)
             buf = bytearray()
