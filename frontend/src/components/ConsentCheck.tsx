@@ -22,8 +22,8 @@ export function ConsentCheck({
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
       <span
         aria-hidden
-        className={`mt-px flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-white/40 ${
-          checked ? "border-white bg-white text-black" : "border-white/25"
+        className={`mt-px flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-brand/40 ${
+          checked ? "border-brand bg-brand text-white" : "border-faint bg-white"
         }`}
       >
         {checked && <Check size={11} strokeWidth={3} />}

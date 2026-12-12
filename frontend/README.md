@@ -16,13 +16,13 @@ npm run dev
 
 ### 백엔드와 연결되는 방식 (프록시)
 브라우저는 항상 **같은 주소**(`/api/...`)로 요청하고, Next 서버가 `next.config.ts` 의 프록시로 백엔드에 전달합니다.
-그래서 주소가 하나로 통일되고 CORS 설정이 필요 없습니다. 사이드바에는 `같은 주소 (프록시)` 로 표시됩니다.
+그래서 주소가 하나로 통일되고 CORS 설정이 필요 없습니다.
 
 ## 접근 키
 
-백엔드에 `ACCESS_KEY` 가 설정돼 있으면, 사이드바 아래 **접근 키** 칸에 팀에서 받은 키를 한 번 입력하세요.
+백엔드에 `ACCESS_KEY` 가 설정돼 있으면, 처음 검사할 때 오류 아래에 **접근 키** 입력칸이 나타납니다. 팀에서 받은 키를 한 번 입력하면 같은 사진으로 자동으로 다시 검사합니다.
 - 키는 이 브라우저에만 저장됩니다. 다른 브라우저·기기에서는 다시 입력해야 합니다.
-- 키가 틀리면 분석할 때 오류 아래에 입력칸이 다시 나타납니다.
+- 키가 틀리면 같은 자리에 입력칸이 다시 나타납니다.
 - 키를 코드나 `.env.local` 에 넣지 마세요. 프론트 코드는 누구나 볼 수 있어서 키가 공개됩니다.
 
 ## 백엔드 주소 바꾸기
@@ -42,17 +42,19 @@ BACKEND_URL=https://xodus217.taile57f46.ts.net    # 공용 서버에 붙이기 (
 | `src/app/globals.css` | 색·모양 디자인 토큰. **전체 색을 바꾸려면 여기만** |
 | `src/app/layout.tsx` | 폰트(Pretendard, Geist Mono), 페이지 제목 |
 | `next.config.ts` | 백엔드 프록시 주소·업로드 한도 |
-| `src/components/Home.tsx` | 메인 화면. 분석 흐름, 결과 카드 배치, 학습 데이터 동의 체크박스 |
-| `src/components/Sidebar.tsx` | 왼쪽 메뉴, 등급 범례, 서버 상태 |
-| `src/components/UploadStage.tsx` | 이미지 드래그&드롭 업로드 |
-| `src/components/UrlBar.tsx` | 하단 URL 입력창 |
-| `src/components/result/*.tsx` | 결과 카드 6종 (점수, 시각 증거, 점수 근거, 세부 지표, 재압축 테스트, 피드백) |
-| `src/components/HistoryView.tsx` | 분석 기록 화면 |
-| `src/components/GuideView.tsx` | 점수 읽는 법 화면 |
-| `src/components/ui.tsx` | 카드·칩·버튼 공통 부품 |
+| `src/components/Home.tsx` | 메인 화면. 분석 흐름, 첫 화면 / 검사 기록 / 리포트 전환, 주소창 (`/` · `/?view=history` · `/?id=검사번호`, 뒤로 가기 지원) |
+| `src/components/site/Header.tsx` | 남색 머리 줄 (로고, 메뉴, 서버 상태 점, 좁은 화면은 ☰ 메뉴) |
+| `src/components/site/UploadPanel.tsx` | 첫 화면 검사 패널 (파일 · 사진 주소 · 검사번호로 찾기, 파일 탭의 입수 경로) |
+| `src/components/site/Landing.tsx` | 첫 화면 제목, 4개 검사 엔진, 정확도 숫자, 바닥글 |
+| `src/components/report/ReportView.tsx` | 검사 리포트 (점수 게이지, 결론, 탐지 결과 표, 결과 요약, 피드백) |
+| `src/components/result/*.tsx` | 리포트 탭 안의 카드 (의심 영역 지도, 점수 계산, 재압축 확인, 세부 수치, 피드백) |
+| `src/components/HistoryView.tsx` | 검사 기록 화면 (검사번호로 찾기, 등급별 걸러보기, 기록 카드) |
+| `src/components/ui.tsx` | 공통 부품 (리포트 카드 Panel, 의심 영역 지도용 카드·버튼) |
 | `src/lib/api.ts` | 백엔드 API 호출 |
 | `src/lib/types.ts` | API 응답 타입 (백엔드 스키마와 1:1) |
 | `src/lib/grade.ts` | 등급·조작 범위의 한국어 이름과 색 |
+| `src/lib/verdict.ts` | 결론 문장, 결과 요약, 탐지 결과 표 (응답을 쉬운 말로) |
+| `src/lib/shareCard.ts` | 결과 이미지 카드 (공유용 PNG, 휴대폰은 공유 창 · 컴퓨터는 내려받기) |
 | `src/lib/history.ts` | 분석 기록 (브라우저 localStorage) |
 
 이어서 할 일은 코드 안의 `TODO` 주석으로 표시해 두었습니다. (VS Code 검색: `TODO`)

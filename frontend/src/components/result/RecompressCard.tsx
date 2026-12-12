@@ -1,7 +1,7 @@
 // SNS 재압축 테스트 카드
 // 1. 버튼을 누르면 백엔드가 원본을 50% 축소 + JPEG 75 로 재압축해 다시 분석
 // 2. 원본 점수 → 재압축 점수를 나란히 보여줌. 그래서 카톡·인스타로 퍼진 뒤에도 판정이 유지되는지 확인 가능
-//    → Mock 모드면 점수가 가짜라서 회색 + "(임시)" 로 흐리게 (ScoreCard 와 같은 규칙)
+//    → Mock 모드면 점수가 가짜라서 회색 + "(임시)" 로 흐리게 (리포트 화면과 같은 규칙)
 // 3. 아래에 단계별 변화 4줄 (딥러닝·FFT·ELA·EXIF): "원본 점수 → 재압축 점수" + 재압축 쪽 설명 한 줄
 //    → 값이 바뀐 줄은 강조, 준비 안 된 단계는 회색 "구현 안됨" → 재압축이 어느 단계 판정을 바꿨는지 바로 보임
 // 4. 응답에 원본·재압축 분석 결과 전체가 들어 있어서 백엔드 변경 없이 화면에서만 비교함
@@ -19,8 +19,8 @@ import { GRADE_INFO, SCOPE_INFO } from "@/lib/grade";
 import { BREAKDOWN_STAGES, isMock, notReadyLabel, stageReady } from "@/lib/stages";
 import type { AnalysisResult, Health, RecompressResult, Scope } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
-import { ActionButton, Card, CardFooter, Stage } from "../ui";
-import { SignalDot } from "./BreakdownCard";
+import { Panel } from "../ui";
+import { NAMES, SignalDot } from "./BreakdownCard";
 
 // 점수 하나 (원본 / 재압축 후)
 // 1. mock 이면 등급 색 대신 회색 + 등급 이름 뒤에 "(임시)" → 가짜 점수를 실제 판정으로 오해하지 않게
@@ -28,12 +28,12 @@ function Score({ label, score, grade, mock }: { label: string; score: number; gr
   const color = mock ? "var(--color-faint)" : GRADE_INFO[grade].color;
   return (
     <div className="flex flex-col items-center">
-      <span className="text-xs text-muted">{label}</span>
-      <span className="mt-1.5 font-mono text-[36px] leading-none" style={{ color }}>
+      <span className="text-[14px] text-muted">{label}</span>
+      <span className="mt-2 font-mono text-[40px] font-bold leading-none" style={{ color }}>
         {score}
       </span>
-      <span className="mt-1.5 text-[12px] text-muted">
-        {GRADE_INFO[grade].label}
+      <span className="mt-2 text-[14px] font-semibold" style={{ color }}>
+        {GRADE_INFO[grade].short}
         {mock && " (임시)"}
       </span>
     </div>
@@ -47,11 +47,12 @@ function Score({ label, score, grade, mock }: { label: string; score: number; gr
 // 4. 실제 모드(dl 점수 방식) 내역서면 점수 카드·점수 근거와 같은 규칙
 //    → FFT·ELA 참고 줄: "±0 → ±0" 대신 "참고" 알약, 문구가 바뀌었을 때만 강조, 문구에 "의심" 이 있으면 주의 색 점
 //    → EXIF 줄은 문구가 "(참고, 중립)" 으로 끝나도 점수에 들어가는 일반 줄 (isReferenceRow)
-//    → 딥러닝 줄: 가감점 화살표 아래에 "실사 확률 93% → 81%" → 재압축이 모델 판단을 얼마나 바꿨는지 바로 보임
+//    → 딥러닝 줄: 점수 계산 카드처럼 딥러닝 점수(48 → 42)로 보여주고, 아래에 "실사 확률 48% → 42%"
+// 5. 줄 이름은 점수 계산 카드와 같은 이름(NAMES)
 function StageChanges({ original, recompressed, health }: { original: AnalysisResult; recompressed: AnalysisResult; health: Health | null }) {
   const dlMode = isDlMode(recompressed.breakdown);
   return (
-    <div className="mt-5 flex w-full flex-col gap-1.5">
+    <div className="mt-6 flex w-full flex-col gap-2">
       {recompressed.breakdown.map((after, i) => {
         const before = original.breakdown[i];
         const ready = stageReady(health, BREAKDOWN_STAGES[i]);
@@ -62,30 +63,32 @@ function StageChanges({ original, recompressed, health }: { original: AnalysisRe
         return (
           <div
             key={after.factor}
-            className={`rounded-card border-l-2 bg-inset px-3 py-2 ${changed ? "border-white" : "border-transparent"}`}
+            className={`rounded-[10px] border-l-[3px] bg-inset px-4 py-3 ${changed ? "border-brand" : "border-transparent"}`}
           >
-            <div className="flex items-baseline justify-between gap-3 text-[13px]">
+            <div className="flex items-baseline justify-between gap-3 text-[15px]">
               <span className={`flex items-center gap-1.5 ${ready ? (changed ? "text-text" : "text-muted") : "text-faint"}`}>
                 {ready && signal && <SignalDot />}
-                {after.factor}
+                {NAMES[BREAKDOWN_STAGES[i]] ?? after.factor}
               </span>
               {!ready ? (
-                <span className="shrink-0 text-[11px] text-faint">{notReadyLabel(health, true)}</span>
+                <span className="shrink-0 text-[13px] text-faint">{notReadyLabel(health, true)}</span>
               ) : reference ? (
-                <span className="shrink-0 rounded-full border border-line px-2 text-[11px] text-muted">참고</span>
+                <span className="shrink-0 rounded-full border border-line px-2.5 text-[13px] text-muted">참고</span>
               ) : (
                 <span className={`shrink-0 font-mono ${changed ? "text-text" : "text-muted"}`}>
-                  {before ? fmtDelta(before.delta) : "?"} → {fmtDelta(after.delta)}
+                  {dlRow
+                    ? `${before ? 100 + before.delta : "?"} → ${100 + after.delta}`
+                    : `${before ? fmtDelta(before.delta) : "?"} → ${fmtDelta(after.delta)}`}
                 </span>
               )}
             </div>
             {ready && dlRow && (
-              <p className={`mt-0.5 font-mono text-[11px] ${changed ? "text-muted" : "text-faint"}`}>
+              <p className={`mt-1 font-mono text-[13px] ${changed ? "text-muted" : "text-faint"}`}>
                 실사 확률 {pct(original.metrics.dl_human_prob)} → {pct(recompressed.metrics.dl_human_prob)}
               </p>
             )}
             {ready && (
-              <p className={`mt-0.5 truncate text-[11px] ${signal ? "text-caution" : changed ? "text-muted" : "text-faint"}`}>{after.detail}</p>
+              <p className={`mt-1 text-[13px] leading-relaxed ${signal ? "text-caution" : changed ? "text-muted" : "text-faint"}`}>{after.detail}</p>
             )}
           </div>
         );
@@ -105,7 +108,7 @@ function pct(p: number): string {
 function ScopeChange({ before, after, mock }: { before: Scope; after: Scope; mock: boolean }) {
   if (before === after) return null;
   return (
-    <p className="mt-3 text-center text-[12px] text-muted">
+    <p className="mt-3 text-center text-[14px] text-muted">
       조작 범위: {SCOPE_INFO[before].label} → <span className={mock ? "" : "text-text"}>{SCOPE_INFO[after].label}</span>
       {mock && " (임시)"}
     </p>
@@ -133,45 +136,46 @@ export function RecompressCard({ result, originMock }: { result: AnalysisResult;
     }
   };
 
+  const button = (
+    <button
+      onClick={run}
+      disabled={loading}
+      className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-[10px] border border-brand/40 bg-brand-soft px-5 text-[15px] font-semibold text-brand outline-none hover:bg-brand/10 focus-visible:ring-4 focus-visible:ring-brand/20 disabled:opacity-60"
+    >
+      <motion.span
+        animate={loading ? { rotate: 360 } : { rotate: 0 }}
+        transition={loading ? { repeat: Infinity, duration: 1, ease: "linear" } : {}}
+        className="flex"
+      >
+        <Repeat2 size={18} />
+      </motion.span>
+      {loading ? "테스트 중…" : data ? "다시 테스트" : "테스트 실행"}
+    </button>
+  );
+
   return (
-    <Card>
-      <Stage className="p-5">
-        {data ? (
-          <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="flex w-full flex-col items-center">
-            <div className="flex items-center gap-8">
-              <Score label="원본" score={data.original_score} grade={data.original.grade} mock={before} />
-              <ArrowRight className="text-faint" />
-              <Score label="재압축 후" score={data.recompressed_score} grade={data.recompressed.grade} mock={mock} />
-            </div>
-            <span className="lift mt-4 inline-flex h-7 items-center rounded-full bg-chip-on px-3 font-mono text-[12px]">
-              변화 {fmtDelta(data.score_diff)}점{(mock || before) && " (임시)"}
-            </span>
-            {staleOrigin && <p className="mt-3 text-center text-[12px] text-caution">예전 임시 결과라 비교가 정확하지 않아요</p>}
-            <ScopeChange before={data.original.manipulation_scope} after={data.recompressed.manipulation_scope} mock={mock || before} />
-            <StageChanges original={data.original} recompressed={data.recompressed} health={health} />
-            {error && <p className="mt-3 text-[12px] text-danger">{error}</p>}
-          </motion.div>
-        ) : (
-          <div className="flex flex-col items-center px-8 text-center">
-            <motion.div
-              animate={loading ? { rotate: 360 } : { rotate: 0 }}
-              transition={loading ? { repeat: Infinity, duration: 1, ease: "linear" } : {}}
-              className="lift flex size-14 items-center justify-center rounded-[16px] bg-chip-on"
-            >
-              <Repeat2 size={22} strokeWidth={1.7} />
-            </motion.div>
-            <p className="mt-4 text-[15px] font-medium">카톡·인스타로 공유되면 어떻게 될까?</p>
-            <p className="mt-1 text-[13px] text-muted">50% 축소 + JPEG 품질 75로 재압축 후 다시 분석합니다</p>
-            {error && <p className="mt-3 text-[12px] text-danger">{error}</p>}
+    <Panel title="메신저로 보낸 뒤에도 같을까?" sub="카톡·인스타처럼 사진을 절반으로 줄이고 JPEG 품질 75로 다시 저장한 뒤 다시 판별해요.">
+      {data ? (
+        <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} className="flex w-full flex-col items-center">
+          <div className="flex items-center gap-8 md:gap-12">
+            <Score label="원본" score={data.original_score} grade={data.original.grade} mock={before} />
+            <ArrowRight className="text-faint" />
+            <Score label="재압축 후" score={data.recompressed_score} grade={data.recompressed.grade} mock={mock} />
           </div>
-        )}
-      </Stage>
-      <CardFooter title="SNS 재압축 테스트" sub="판정이 재압축에도 버티는지 · 단계별로 무엇이 바뀌었는지 확인" />
-      <div className="flex gap-1.5">
-        <ActionButton onClick={run} disabled={loading}>
-          {loading ? "테스트 중…" : data ? "다시 테스트" : "테스트 실행"}
-        </ActionButton>
-      </div>
-    </Card>
+          <span className="mt-5 inline-flex h-8 items-center rounded-full bg-inset px-4 font-mono text-[14px] ring-1 ring-line">
+            변화 {fmtDelta(data.score_diff)}점{(mock || before) && " (임시)"}
+          </span>
+          {staleOrigin && <p className="mt-3 text-center text-[14px] text-caution">예전 임시 결과라 비교가 정확하지 않아요</p>}
+          <ScopeChange before={data.original.manipulation_scope} after={data.recompressed.manipulation_scope} mock={mock || before} />
+          <StageChanges original={data.original} recompressed={data.recompressed} health={health} />
+          <div className="mt-5">{button}</div>
+        </motion.div>
+      ) : (
+        <div className="flex flex-col items-start gap-3">
+          {button}
+        </div>
+      )}
+      {error && <p className="mt-3 text-[14px] text-danger">{error}</p>}
+    </Panel>
   );
 }

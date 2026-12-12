@@ -41,7 +41,7 @@ export function AccessKeyBox({ onSaved, highlight = false }: { onSaved?: () => v
         e.preventDefault();
         save();
       }}
-      className={`rounded-stage p-3 ${highlight ? "bg-white/[0.06]" : "bg-inset"}`}
+      className={`rounded-stage p-3 ${highlight ? "bg-brand-soft" : "bg-inset"}`}
     >
       <p className="flex items-center gap-1.5 text-[12px] font-medium">
         <KeyRound size={13} /> 접근 키
@@ -54,12 +54,12 @@ export function AccessKeyBox({ onSaved, highlight = false }: { onSaved?: () => v
           onChange={(e) => setValue(e.target.value)}
           placeholder="접근 키"
           autoComplete="off"
-          className="h-8 min-w-0 flex-1 rounded-card bg-white/[0.06] px-2.5 font-mono text-[12px] outline-none placeholder:font-sans placeholder:text-faint focus:bg-white/[0.1]"
+          className="h-8 min-w-0 flex-1 rounded-card bg-white px-2.5 font-mono text-[12px] outline-none ring-1 ring-line placeholder:font-sans placeholder:text-faint focus:ring-brand/40"
         />
         <button
           type="submit"
           disabled={!value.trim()}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-card bg-white text-black disabled:bg-white/10 disabled:text-faint"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-card bg-brand text-white disabled:bg-chip disabled:text-faint"
           aria-label="접근 키 저장"
         >
           <Check size={14} />

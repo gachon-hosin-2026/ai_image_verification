@@ -1,28 +1,32 @@
 /* 전체 디자인 토큰(색·폰트·모양) 정의
-   1. designbookmark.com/motion 의 다크 톤을 참고: 검정 배경 + 반투명 흰색 패널
+   1. 밝은 회색 바탕 + 흰 카드, 맨 위 머리 줄과 첫 화면 윗부분만 짙은 남색 (navy)
    2. 여기 값만 바꾸면 전체 화면 색이 같이 바뀜 (Tailwind 에서 bg-panel, text-muted 처럼 사용) */
 @import "tailwindcss";
 
 @theme {
-  --color-bg: #000000;
-  --color-panel: rgb(255 255 255 / 0.05);      /* 사이드바·메인 패널 */
-  --color-box: rgb(255 255 255 / 0.05);        /* 카드 */
-  --color-inset: rgb(255 255 255 / 0.03);      /* 카드 안쪽 버튼 */
-  --color-chip: rgb(116 116 128 / 0.06);       /* 필터 칩 */
-  --color-chip-on: #2c2c2e;                    /* 선택된 칩 */
-  --color-line: rgb(255 255 255 / 0.08);
-  --color-text: #ffffff;
-  --color-muted: rgb(235 235 245 / 0.6);
-  --color-faint: rgb(235 235 245 / 0.3);
+  --color-bg: #f3f5f9;                         /* 페이지 바탕 */
+  --color-navy: #0b1220;                       /* 머리 줄·첫 화면 윗부분 */
+  --color-panel: #ffffff;
+  --color-box: #ffffff;                        /* 카드 */
+  --color-inset: #f6f8fb;                      /* 카드 안쪽 칸 */
+  --color-chip: #eef1f6;                       /* 칩 */
+  --color-chip-on: #ffffff;                    /* 선택된 칩 */
+  --color-line: #e3e8f0;                       /* 테두리·구분선 */
+  --color-text: #0f172a;
+  --color-muted: #64748b;
+  --color-faint: #94a3b8;
+  --color-brand: #1d4ed8;                      /* 주 버튼·선택된 탭 */
+  --color-brand-soft: #eef4ff;
+  --color-sky: #38bdf8;                        /* 로고·머리 줄 강조 */
 
   /* 등급 색 (점수 높을수록 초록 = 실사)
-     1. 팀 가이드 3.3 의 4등급 색으로 통일 → 안전·주의·경고·위험 (lib/grade.ts 가 이 변수를 씀) */
-  --color-safe: #10b981;
-  --color-caution: #f59e0b;
-  --color-warning: #f97316;
-  --color-danger: #ef4444;
+     1. 4등급 색 → 안전·주의·경고·위험 (lib/grade.ts 가 이 변수를 씀). 흰 바탕에서 읽히게 진한 쪽으로 */
+  --color-safe: #15803d;
+  --color-caution: #b45309;
+  --color-warning: #c2410c;
+  --color-danger: #dc2626;
 
-  --radius-panel: 20px;
+  --radius-panel: 16px;
   --radius-stage: 12px;
   --radius-card: 8px;
 
@@ -31,7 +35,25 @@
 }
 
 html {
-  color-scheme: dark;
+  color-scheme: light;
+}
+
+/* 누를 수 있는 것 위에서는 손가락 커서
+   1. Tailwind v4 는 버튼 커서를 기본 화살표로 둠 → 버튼·탭·링크처럼 누르는 요소는 모두 pointer 로 되돌림
+   2. 누를 수 없는(disabled) 버튼은 금지 표시 */
+@layer base {
+  button:not(:disabled),
+  [role="button"],
+  [role="tab"],
+  [role="radio"],
+  a[href],
+  label:has(input[type="checkbox"]),
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
 }
 
 body {
@@ -42,18 +64,17 @@ body {
   word-break: keep-all; /* 한글 단어 중간에서 줄바꿈 방지 */
 }
 
-/* 스크롤바를 얇고 어둡게 */
+/* 스크롤바를 얇게 */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 0.15) transparent;
+  scrollbar-color: rgb(15 23 42 / 0.2) transparent;
 }
 
-/* 칩·버튼의 은은한 입체감 (참고 사이트 선택 칩 그림자) */
+/* 칩·버튼의 은은한 그림자 */
 .lift {
   box-shadow:
-    0 0 2px rgb(0 0 0 / 0.02),
-    0 6px 30px rgb(0 0 0 / 0.07),
-    inset 0 1px 0 rgb(255 255 255 / 0.07);
+    0 1px 2px rgb(15 23 42 / 0.06),
+    0 4px 14px rgb(15 23 42 / 0.06);
 }
 
 /* 분석 중 스캔 라인 애니메이션 */
@@ -67,6 +88,6 @@ body {
 
 /* 점선 격자 배경 (업로드 영역) */
 .dot-grid {
-  background-image: radial-gradient(rgb(255 255 255 / 0.09) 1px, transparent 1px);
+  background-image: radial-gradient(rgb(15 23 42 / 0.08) 1px, transparent 1px);
   background-size: 18px 18px;
 }

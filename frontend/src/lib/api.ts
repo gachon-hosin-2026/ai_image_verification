@@ -110,13 +110,23 @@ export function analyzeUrl(url: string) {
   return request<AnalysisResult>("/api/v1/analyze/url", json({ url }));
 }
 
+// 검사번호로 예전 분석 결과 불러오기 (다시 분석하지 않고 서버에 저장된 결과를 그대로 받음)
+// 1. 검사번호가 UUID 형식이 아니면 서버에 묻지 않고 바로 오류
+export function getAnalysis(analysisId: string) {
+  const id = analysisId.trim().toLowerCase();
+  if (!UUID.test(id)) return Promise.reject(new Error("검사번호 형식이 아니에요. 리포트에 적힌 검사번호를 그대로 붙여넣어 주세요."));
+  return request<AnalysisResult>(`/api/v1/analysis/${id}`);
+}
+
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 // SNS 재압축 테스트 요청
 export function recompressTest(analysisId: string) {
   return request<RecompressResult>("/api/v1/analyze/recompress-test", json({ analysis_id: analysisId }));
 }
 
 // 피드백 설문 답 (FeedbackCard → sendFeedback)
-// 1. route: 분석하기 2단계에서 고른 사진 출처 (lib/sources.ts 값 그대로)
+// 1. route: 검사 패널에서 고른 입수 경로 (lib/sources.ts 값 그대로)
 // 2. trainConsent: 이 사진을 학습 데이터로 보내는 데 동의했는지 (파일로 올린 사진만 true)
 export interface FeedbackInput {
   label: UserLabel;

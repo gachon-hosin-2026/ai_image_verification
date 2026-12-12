@@ -1,5 +1,5 @@
 // 세부 지표 카드 (딥러닝·FFT·ELA·EXIF 원시 수치)
-// 1. 발표·디버깅용으로 백엔드 metrics 값을 그대로 보여주고, 각 수치 아래에 한 줄 뜻풀이를 붙임
+// 1. 각 검사가 계산한 원래 값(백엔드 metrics)을 그대로 보여주고, 각 수치 아래에 한 줄 뜻풀이를 붙임
 // 2. 준비 안 된 단계(서버 /health 의 stages 가 false)의 수치는 숫자 대신 "구현 안됨" → 가짜 값을 실제 수치로 오해하지 않게
 // 3. 준비 여부는 결과 기준(resultStageReady) → 예전 Mock 기록을 실제 모드 서버에서 열면 실사 확률은 "구현 안됨"
 //    → mock 은 Home 이 넘겨줌(기록이면 그 기록을 만든 때의 모드), 없으면 지금 서버 모드
@@ -9,7 +9,7 @@
 import { isMock, notReadyLabel, resultStageReady } from "@/lib/stages";
 import type { AnalysisResult, StageKey } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
-import { Card, CardFooter, Stage } from "../ui";
+import { Panel } from "../ui";
 
 // 표시할 수치 목록
 // 1. stage = 이 수치를 만드는 분석 단계 → 준비 여부 확인에 씀 / desc = 수치 아래 한 줄 설명
@@ -42,40 +42,38 @@ export function MetricsCard({ result, mock: mockProp }: { result: AnalysisResult
   const mock = mockProp ?? isMock(health);
   const m = result.metrics;
   return (
-    <Card>
-      <Stage className="items-stretch p-5">
-        <div className="grid w-full grid-cols-2 content-center gap-2">
+    <Panel title="세부 수치" sub="각 검사가 계산한 원래 값이에요. 점수는 위 점수 계산에서 확인하세요.">
+        <div className="grid w-full grid-cols-2 gap-2.5 md:grid-cols-3">
           {ROWS.map((r) => {
             const ready = resultStageReady(health, r.stage, mock);
             const isDl = r.key === "dl_human_prob";
             return (
-              <div key={r.key} className={`rounded-stage bg-inset p-3.5 ${isDl ? "col-span-2" : ""}`}>
-                <p className="text-[11px] text-faint">{r.group}</p>
-                <p className="mt-0.5 text-[12px] text-muted">{r.label}</p>
+              <div key={r.key} className={`rounded-[10px] bg-inset p-4 ${isDl ? "col-span-2 md:col-span-3" : ""}`}>
+                <p className="text-[13px] text-muted">
+                  {r.group} · <span className="font-medium text-text">{r.label}</span>
+                </p>
                 {ready && r.key === "meta_status_code" ? (
                   <p className="mt-2 leading-none">
-                    <span className="font-mono text-[22px] tracking-tight">{metaSign(m.meta_status_code)}</span>
-                    <span className="ml-1.5 text-[13px] text-muted">{metaMeaning(m.meta_status_code)}</span>
+                    <span className="font-mono text-[24px] font-semibold tracking-tight">{metaSign(m.meta_status_code)}</span>
+                    <span className="ml-1.5 text-[14px] text-muted">{metaMeaning(m.meta_status_code)}</span>
                   </p>
                 ) : ready ? (
-                  <p className="mt-2 font-mono text-[22px] leading-none tracking-tight">
+                  <p className="mt-2 font-mono text-[24px] font-semibold leading-none tracking-tight">
                     {isDl ? `${Math.round(m.dl_human_prob * 100)}%` : m[r.key].toFixed(r.digits)}
                   </p>
                 ) : (
                   <p className="mt-2 text-[15px] leading-[22px] text-faint">{notReadyLabel(health, true)}</p>
                 )}
                 {isDl && ready && (
-                  <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/[0.06]">
-                    <div className="h-full rounded-full bg-white" style={{ width: `${m.dl_human_prob * 100}%` }} />
+                  <div className="mt-3 h-1 overflow-hidden rounded-full bg-line">
+                    <div className="h-full rounded-full bg-brand" style={{ width: `${m.dl_human_prob * 100}%` }} />
                   </div>
                 )}
-                <p className="mt-1.5 text-[11px] leading-snug text-faint">{r.desc}</p>
+                <p className="mt-2 text-[13px] leading-snug text-muted">{r.desc}</p>
               </div>
             );
           })}
         </div>
-      </Stage>
-      <CardFooter title="세부 지표" sub="분석 엔진이 계산한 원시 수치" />
-    </Card>
+    </Panel>
   );
 }
