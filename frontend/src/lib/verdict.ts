@@ -54,7 +54,29 @@ function metaInfo(r: AnalysisResult) {
   // "(원래 +5점, 점수 범위 0~100 이라 +0점만 반영)" 같은 덧붙임은 따로 떼어 냄
   const note = detail.match(/\(원래[^)]*\)/)?.[0] ?? "";
   const clean = detail.replace(note, "").trim();
-  return { delta: item?.delta ?? 0, detail: clean, capped: note !== "", c2pa: /C2PA/.test(detail) };
+  return {
+    delta: item?.delta ?? 0,
+    detail: clean,
+    capped: note !== "",
+    original: Number(note.match(/원래 ([+-]?\d+)점/)?.[1] ?? 0),
+    c2pa: clean.startsWith("C2PA"), // C2PA 서명·읽기 결과 (stage1 의 DETAIL_C2PA_*)
+    editing: clean.startsWith("편집 프로그램"), // 편집 프로그램 흔적 (DETAIL_EDITING, DETAIL_EDITING_CAMERA)
+    editingCamera: clean.includes("카메라 촬영 정보는 있지만"),
+    empty: clean.startsWith("정보 없음"), // DETAIL_NEUTRAL
+  };
+}
+
+// 수사 요약의 촬영 정보 문장 (백엔드 stage1_metadata.py 의 DETAIL_* 문구 기준)
+function metaSentence(r: AnalysisResult): { tone: Tone; text: string } {
+  const meta = r.metrics.meta_status_code;
+  const m = metaInfo(r);
+  if (meta < 0) return { tone: "worst", text: "파일 안에 AI로 만들었다는 표시가 남아 있어요." };
+  if (meta > 0)
+    return { tone: "good", text: m.c2pa ? "파일 안에 카메라로 찍었다는 서명(C2PA)이 남아 있어요." : "파일 안에 카메라로 찍은 기록이 남아 있어요." };
+  if (m.editingCamera) return { tone: "none", text: "카메라 기록은 있지만 편집 프로그램을 거친 흔적이 있어서 점수에 더하지 않았어요." };
+  if (m.editing) return { tone: "none", text: "편집 프로그램을 거친 사진이라 촬영 정보는 점수에 쓰지 않았어요." };
+  if (m.empty) return { tone: "none", text: "촬영 정보가 없어서 사진만 보고 판단했어요." };
+  return { tone: "none", text: "촬영 정보는 점수에 쓰지 않고 사진만 보고 판단했어요." };
 }
 
 // 수사 요약 (점 색 + 한 문장)
@@ -74,10 +96,7 @@ export function summary(r: AnalysisResult, dlReady: boolean): { tone: Tone; text
       }[t],
     });
   }
-  const meta = r.metrics.meta_status_code;
-  if (meta < 0) out.push({ tone: "worst", text: "파일 안에 AI로 만들었다는 표시가 남아 있어요." });
-  else if (meta > 0) out.push({ tone: "good", text: "파일 안에 카메라로 찍은 기록이 남아 있어요." });
-  else out.push({ tone: "none", text: "촬영 정보가 없어서 사진만 보고 판단했어요." });
+  out.push(metaSentence(r));
   if (r.manipulation_scope === "LOCAL_EDIT_SUSPECTED")
     out.push({ tone: "bad", text: "사진 일부에서 고친 흔적이 보여요. [의심 영역 지도] 탭에서 위치를 볼 수 있어요." });
   else out.push({ tone: "none", text: "일부만 고친 흔적은 없어요." });
@@ -123,33 +142,49 @@ export function engineRows(r: AnalysisResult, dlReady: boolean, source?: SourceT
     rows.push({ name: "딥러닝 판별", sub: "CLIP ViT-L/14 기반", result: "연결 전", tone: "none", detail: "AI 판별 모델을 연결하면 표시돼요", score: "—", signal: false });
   }
 
-  // 2. EXIF 촬영 정보 (C2PA 가 아닌 메타데이터 신호)
-  const capNote = m.capped ? " · 100점을 넘지 않게 더하지 않음" : "";
-  if (meta > 0) {
+  // 2·3. EXIF 촬영 정보 · C2PA 서명
+  // 1. 백엔드는 둘 중 하나의 결과만 한 줄로 보냄 → 그 결과가 C2PA 면 C2PA 줄에, 아니면 EXIF 줄에 점수를 붙이고 다른 줄은 ±0
+  // 점수가 0~100 을 벗어나서 가감점을 일부만 반영했을 때 덧붙이는 말 ("원래 +5점" → 100 위 / "원래 -15점" → 0 아래)
+  const capNote = !m.capped ? "" : m.original > 0 ? ` · 100점을 넘지 않게 일부만 반영 (원래 +${m.original})` : ` · 0점 아래로 내려가지 않게 일부만 반영 (원래 −${-m.original})`;
+  const c2paText = m.detail.replace(/^C2PA 서명:\s*/, "");
+  let exifRow: EngineRow;
+  let c2paRow: EngineRow = { name: "C2PA AI 서명", result: "서명 없음", tone: "none", score: "±0", signal: false };
+  if (m.c2pa) {
+    exifRow = { name: "EXIF 촬영 정보", result: "C2PA 결과로 판단", tone: "none", detail: "서명이 있으면 서명을 먼저 봐요", score: "±0", signal: false };
+    c2paRow =
+      meta < 0
+        ? { name: "C2PA AI 서명", result: "AI 생성 서명 있음", tone: "worst", detail: c2paText + capNote, score: signed(m.delta), signal: true }
+        : meta > 0
+          ? { name: "C2PA AI 서명", result: "카메라 촬영 서명 있음", tone: "good", detail: c2paText + capNote, score: signed(m.delta), signal: false }
+          : { name: "C2PA AI 서명", result: "확인 안 됨", tone: "none", detail: c2paText, score: "±0", signal: false };
+  } else if (meta > 0) {
     const cam = m.detail.match(/\(([^)]+)\)/)?.[1];
-    rows.push({ name: "EXIF 촬영 정보", result: "카메라 기록 있음", tone: "good", detail: (cam ?? m.detail) + capNote, score: signed(m.delta), signal: false });
-  } else if (meta < 0 && !m.c2pa) {
-    rows.push({ name: "EXIF 촬영 정보", result: "AI 생성 표시", tone: "worst", detail: m.detail + capNote, score: signed(m.delta), signal: true });
-  } else {
-    const empty = m.c2pa || m.detail.startsWith("정보 없음");
-    rows.push({
+    exifRow = { name: "EXIF 촬영 정보", result: "카메라 기록 있음", tone: "good", detail: (cam ?? m.detail) + capNote, score: signed(m.delta), signal: false };
+  } else if (meta < 0) {
+    exifRow = { name: "EXIF 촬영 정보", result: "AI 생성 표시", tone: "worst", detail: m.detail + capNote, score: signed(m.delta), signal: true };
+  } else if (m.editing) {
+    exifRow = {
+      name: "EXIF 촬영 정보",
+      result: "편집 프로그램 흔적",
+      tone: "none",
+      detail: m.editingCamera ? "카메라 기록은 있지만 편집 프로그램을 거쳐 더하지 않음" : "편집 프로그램으로 저장된 사진",
+      score: "±0",
+      signal: false,
+    };
+  } else if (m.empty) {
+    exifRow = {
       name: "EXIF 촬영 정보",
       result: "정보 없음",
       tone: "none",
-      detail: source === "kakaotalk" ? "카카오톡 수신 사진은 원래 지워짐" : empty ? "메신저·SNS를 거치면 흔히 지워져요" : m.detail,
-      score: m.c2pa ? "±0" : signed(m.delta),
+      detail: source === "kakaotalk" ? "카카오톡 수신 사진은 원래 지워짐" : "메신저·SNS를 거치면 흔히 지워져요",
+      score: "±0",
       signal: false,
-    });
-  }
-
-  // 3. C2PA AI 서명
-  if (m.c2pa && meta < 0) {
-    rows.push({ name: "C2PA AI 서명", result: "AI 생성 서명 있음", tone: "worst", detail: m.detail.replace(/^C2PA 서명:\s*/, "") + capNote, score: signed(m.delta), signal: true });
-  } else if (m.c2pa) {
-    rows.push({ name: "C2PA AI 서명", result: "서명 확인 안 됨", tone: "none", detail: m.detail.replace(/^C2PA 서명:\s*/, ""), score: "±0", signal: false });
+    };
   } else {
-    rows.push({ name: "C2PA AI 서명", result: "서명 없음", tone: "none", score: "±0", signal: false });
+    // 읽기 실패, 설명에 AI 도구 이름 언급 등 → 점수에 쓰지 않은 참고 정보
+    exifRow = { name: "EXIF 촬영 정보", result: "참고만", tone: "none", detail: m.detail.replace(/\s*\((참고, )?중립( 처리)?\)$/, ""), score: "±0", signal: false };
   }
+  rows.push(exifRow, c2paRow);
 
   // 4. ELA 편집 흔적
   const ela = r.breakdown.find((b) => b.factor.includes("ELA"))?.detail ?? "";
