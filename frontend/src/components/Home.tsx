@@ -2,8 +2,9 @@
 // 1. 첫 화면: 제목 → 검사 패널(파일 · 사진 주소 · 검사번호로 찾기) → 4개 검사 엔진 → 정확도 → 바닥글
 //    → 결과가 오면 리포트 화면(ReportView)으로 바뀜, 머리 줄도 검사번호 입력칸으로 바뀜
 // 2. 분석 흐름: 패널에서 파일·URL 입력 → API 호출 → 결과 저장 → 리포트 표시 + 기록에 추가
-// 3. 리포트를 보여주면 주소창을 /?id=검사번호 로 바꿈 (새로 고침해도 같은 리포트, [리포트 링크 복사] 와 같은 주소)
-//    → 처음 열 때 주소에 id 가 있으면 서버에 저장된 결과를 불러옴 (getAnalysis). 검사번호로 찾기도 같은 길
+// 3. 화면마다 주소가 다름: 첫 화면 / , 검사 기록 /?view=history , 리포트 /?id=검사번호
+//    → 화면을 바꿀 때 pushState 로 방문 기록에 쌓음 → 브라우저 뒤로 가기·앞으로 가기가 화면 사이를 오감 (popstate 에서 주소대로 화면을 다시 맞춤)
+//    → 처음 열 때나 뒤로 가기로 온 주소에 id 가 있으면: 이 브라우저 기록에 있으면 그대로, 없으면 서버에 저장된 결과를 불러옴 (getAnalysis)
 // 4. 오류가 나면 [다시 시도] 로 같은 조건으로 다시 요청. 401 이면 키 입력칸을 띄우고 저장하면 자동으로 다시 시도
 // 5. 로고·'다른 사진 검사' 를 누르면 첫 화면으로. 요청 번호(runId)로 늦게 온 응답이 화면을 덮어쓰지 않게 함
 // 6. 결과가 Mock(임시)인지(resultMock)는 그 결과를 만든 때의 서버 모드로 정함
@@ -14,7 +15,7 @@
 
 import { RotateCcw, TriangleAlert, X } from "lucide-react";
 import { MotionConfig } from "motion/react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { AuthError, analyzeImage, analyzeUrl, getAnalysis } from "@/lib/api";
 import { isDlMode } from "@/lib/breakdown";
 import { history, recordMock, type HistoryItem } from "@/lib/history";
@@ -68,9 +69,13 @@ export function Home() {
     return () => URL.revokeObjectURL(url);
   }, [blob]);
 
-  // 주소창 바꾸기 (리포트면 ?id=검사번호, 아니면 /)
-  const setAddress = (id: string | null) => {
-    window.history.replaceState(null, "", id ? `/?id=${id}` : "/");
+  // 주소창 바꾸기 (리포트 /?id=검사번호 · 검사 기록 /?view=history · 첫 화면 /)
+  // 1. 지금 주소와 다를 때만 방문 기록에 새로 쌓음 → 뒤로 가기로 와서 같은 주소면 아무것도 안 쌓임
+  // 2. replace: 오류로 첫 화면에 돌아갈 때처럼 기록을 남기지 않을 때
+  const setAddress = (to: string, replace = false) => {
+    if (window.location.pathname + window.location.search === to) return;
+    if (replace) window.history.replaceState(null, "", to);
+    else window.history.pushState(null, "", to);
   };
 
   // 결과를 리포트로 보여주기
@@ -83,7 +88,7 @@ export function Home() {
     setMethod(o.method);
     setShownSeq((n) => n + 1);
     if (!o.keepPhoto) setBlob(null);
-    setAddress(r.analysis_id);
+    setAddress(`/?id=${r.analysis_id}`);
     window.scrollTo({ top: 0 });
   };
 
@@ -127,28 +132,18 @@ export function Home() {
       setRetryable(true);
       setResult(null);
       setView("home");
-      setAddress(null);
+      setAddress("/", true);
     } finally {
       if (id === runId.current) setLoading(false);
     }
   };
 
-  // 처음 열 때 주소에 ?id= 가 있으면 그 리포트를 불러옴 (처음 한 번만)
-  // 1. 화면이 한 번 그려진 뒤(setTimeout) 요청 → 개발 모드에서 두 번 실행돼도 정리 함수가 앞의 것을 취소
-  useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("id");
-    if (!id) return;
-    const t = setTimeout(() => start({ kind: "id", id }), 0);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const retry = () => {
     if (lastJob.current) start(lastJob.current);
   };
 
-  // 첫 화면으로 (진행 중이던 요청은 무시, 결과·오류·미리보기 비움)
-  const goHome = () => {
+  // 첫 화면 상태로 되돌리기 (진행 중이던 요청은 무시, 결과·오류·미리보기 비움) — 주소는 건드리지 않음
+  const reset = () => {
     runId.current++;
     setBlob(null);
     setResult(null);
@@ -156,12 +151,18 @@ export function Home() {
     setNeedKey(false);
     setLoading(false);
     setView("home");
-    setAddress(null);
+  };
+
+  // 첫 화면으로 (로고 · 다른 사진 검사)
+  const goHome = () => {
+    reset();
+    setAddress("/");
   };
 
   // 머리 줄 메뉴 (검사하기 / 검사 기록 / 작동 방식 / 정확도)
   const nav = (t: NavTarget) => {
-    goHome();
+    reset();
+    setAddress(t === "history" ? "/?view=history" : "/");
     if (t === "history") {
       setView("history");
       window.scrollTo({ top: 0 });
@@ -183,6 +184,37 @@ export function Home() {
   };
 
   const lookup = (id: string) => start({ kind: "id", id });
+
+  // 지금 주소대로 화면 맞추기 (처음 열 때 · 뒤로/앞으로 가기)
+  // 1. ?id= → 지금 보고 있는 리포트면 그대로, 이 브라우저 기록에 있으면 서버에 묻지 않고 열고, 없으면 서버에서 불러옴
+  // 2. ?view=history → 검사 기록, 그 밖 → 첫 화면
+  const syncFromAddress = useEffectEvent(() => {
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("id");
+    if (id) {
+      if (result?.analysis_id === id) return;
+      const saved = items.find((h) => h.result.analysis_id === id);
+      if (saved) openHistory(saved);
+      else start({ kind: "id", id });
+      return;
+    }
+    reset();
+    if (q.get("view") === "history") setView("history");
+  });
+
+  // 1. 처음 열 때: 화면이 한 번 그려진 뒤(setTimeout) 맞춤 → 개발 모드에서 두 번 실행돼도 정리 함수가 앞의 것을 취소
+  // 2. 뒤로/앞으로 가기(popstate): 바뀐 주소대로 다시 맞춤
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (window.location.search) syncFromAddress();
+    }, 0);
+    const onPop = () => syncFromAddress();
+    window.addEventListener("popstate", onPop);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("popstate", onPop);
+    };
+  }, []);
 
   return (
     <MotionConfig reducedMotion="user">
