@@ -22,6 +22,7 @@ const CONCEPTS = [
   { href: "/preview/report", label: "1 감정서" },
   { href: "/preview/chat", label: "2 대화형" },
   { href: "/preview/signal", label: "3 신호등" },
+  { href: "/preview/detective", label: "4 탐정" },
 ];
 
 export function PreviewShell({ current, children }: { current: string; children: (p: ConceptProps) => ReactNode }) {
