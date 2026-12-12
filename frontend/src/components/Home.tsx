@@ -198,6 +198,7 @@ export function Home() {
             upload={method === "file"}
             photo={blob?.url}
             onNew={goHome}
+            onHistory={() => nav("history")}
           />
         </>
       ) : (

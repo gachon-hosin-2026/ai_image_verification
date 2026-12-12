@@ -1,5 +1,5 @@
 // 검사 리포트 화면 (분석 결과 · 기록 다시 열기 · 검사번호로 찾기 모두 이 화면)
-// 1. 위 카드: 점수 원형 게이지 + 등급 알약 + 의심 신호 개수·조작 범위 + 결론 한 문장 + 파일·입수 경로·검사번호(옆에 복사), 오른쪽에 [결과 이미지 저장] [다른 사진 검사]
+// 1. 위 카드: 점수 원형 게이지 + 등급 알약 + 의심 신호 개수·조작 범위 + 결론 한 문장 + 파일·입수 경로·검사번호(옆에 복사), 오른쪽에 [결과 이미지 저장] [다른 사진 검사] + 검사 기록 보기
 // 2. 왼쪽 탭: 탐지 결과(5개 항목 표) / 세부 정보(점수 계산·재압축 확인·수치) / 의심 영역 지도(사진 비교)
 //    → 부분 편집 의심이고 지도가 있으면 [의심 영역 지도] 탭으로 처음 열림
 // 3. 오른쪽: 수사 요약(점 색 + 한 문장) → 이렇게 해 보세요 → 참고 안내
@@ -9,7 +9,7 @@
 //    → 파일로 올린 사진이면 썸네일을 작게 넣음. 검사번호는 키가 있는 사람이 다시 찾을 때 쓰도록 복사만 남김
 "use client";
 
-import { Check, Copy, Download, LoaderCircle, RotateCcw } from "lucide-react";
+import { Check, Copy, Download, History, LoaderCircle, RotateCcw } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { saveCard } from "@/lib/shareCard";
@@ -40,6 +40,7 @@ export function ReportView({
   upload,
   photo,
   onNew,
+  onHistory,
 }: {
   result: AnalysisResult;
   mock: boolean;
@@ -48,6 +49,7 @@ export function ReportView({
   upload: boolean; // 파일로 올린 사진인지 (피드백 동의 칸)
   photo?: string; // 방금 올린 사진의 미리보기 주소 (결과 이미지 썸네일)
   onNew: () => void;
+  onHistory: () => void;
 }) {
   const { health } = useHealth();
   const dlReady = resultStageReady(health, "dl", mock);
@@ -136,6 +138,9 @@ export function ReportView({
           </button>
           <button onClick={onNew} className="flex h-14 items-center justify-center gap-2 rounded-[12px] border border-line bg-white text-[17px] outline-none hover:bg-inset focus-visible:ring-4 focus-visible:ring-brand/20">
             <RotateCcw size={18} /> 다른 사진 검사
+          </button>
+          <button onClick={onHistory} className="flex h-9 items-center justify-center gap-1.5 rounded-card text-[15px] text-muted outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-brand/30">
+            <History size={16} /> 검사 기록 보기
           </button>
           {saving === "fail" && <p className="text-center text-[14px] text-danger">이미지를 만들지 못했어요. 화면을 캡처해 주세요.</p>}
         </div>

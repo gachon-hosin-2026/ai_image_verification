@@ -2,13 +2,14 @@
 // 1. 파일: 끌어다 놓기·[파일 선택]·Ctrl+V 붙여넣기 → 형식·용량을 먼저 확인(checkImage)하고 onFile
 // 2. 사진 주소: 기사·게시글 주소나 이미지 주소 → http(s) 가 없으면 https:// 를 붙여 onUrl
 // 3. 검사번호로 찾기: 예전 리포트의 검사번호 → onLookup (서버에 저장된 결과를 다시 불러옴)
-// 4. 분석 요청 전에 "외부로 보내지 않고 AIPI 서버에서만 분석" 동의 체크가 필요함 → 안 했으면 안내만 하고 보내지 않음
+// 4. 동의 체크 없이 바로 검사함 → 사진을 넣자마자 막히는 일이 없게. 대신 "외부로 보내지 않음" 안내를 아래에 한 줄로 보여줌
 //    → 학습 데이터 동의는 여기서 받지 않음 (결과 화면 피드백 카드에서 따로 받음)
-// 5. 입수 경로(어디서 받은 사진인지)는 선택. 고르면 리포트와 피드백에 같이 표시·저장 (lib/sources.ts), 고른 값은 다음 방문 때도 기억 (lib/lastPick.ts)
+// 5. 입수 경로(어디서 받은 사진인지)는 선택. 사진을 넣으면 바로 검사가 시작되니 사진 넣는 곳 위에 크게 둠
+//    → 고르면 리포트와 피드백에 같이 표시·저장 (lib/sources.ts), 고른 값은 다음 방문 때도 기억 (lib/lastPick.ts)
 // 6. 분석 중에는 미리보기 위에 스캔 라인과 "검사 중… N초"
 "use client";
 
-import { ArrowRight, Check, Upload } from "lucide-react";
+import { ArrowRight, Lock, Upload } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { lastPick } from "@/lib/lastPick";
 import { SOURCES, type SourceType } from "@/lib/sources";
@@ -42,23 +43,17 @@ export function UploadPanel({
 }) {
   const pick = useSyncExternalStore(lastPick.subscribe, lastPick.get, lastPick.getServerSnapshot);
   const [tab, setTab] = useState<Tab>("file");
-  const [agree, setAgree] = useState(false);
-  const [nudge, setNudge] = useState(false); // 동의 없이 보내려 했을 때 체크칸 강조
   const [url, setUrl] = useState("");
   const [id, setId] = useState("");
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const source: SourceType = pick.source ?? "unknown";
 
-  // 분석 요청 전 확인 (동의 · 서버 연결 · 분석 중)
+  // 분석 요청 전 확인 (서버 연결 · 분석 중)
   const ready = () => {
     if (loading) return false;
     if (offline) {
       onError("서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.");
-      return false;
-    }
-    if (!agree) {
-      setNudge(true);
       return false;
     }
     return true;
@@ -121,6 +116,31 @@ export function UploadPanel({
       </div>
 
       <div className="p-5 md:p-10">
+        {/* 입수 경로 (파일·주소 탭) — 사진을 넣으면 바로 검사가 시작되니 먼저 보이게 위에 둠 */}
+        {tab !== "id" && (
+          <div className="mb-6">
+            <p className="text-[17px] font-semibold md:text-[18px]">
+              어디서 받은 사진인가요? <span className="text-[14px] font-normal text-muted md:text-[15px]">선택 · 고르면 점수 읽는 법을 같이 알려드려요</span>
+            </p>
+            <div className="mt-3 grid grid-cols-3 gap-2 md:grid-cols-6">
+              {SOURCES.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => lastPick.setSource(s.id)}
+                  aria-pressed={source === s.id}
+                  title={s.label}
+                  className={`h-12 rounded-[10px] px-2 text-[15px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/40 md:text-[16px] ${
+                    source === s.id ? "bg-brand-soft font-semibold text-brand ring-2 ring-brand" : "bg-white text-text/80 ring-1 ring-line hover:bg-inset hover:text-text"
+                  }`}
+                >
+                  {s.short}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {tab === "file" && (
           <div
             role="button"
@@ -210,55 +230,11 @@ export function UploadPanel({
           />
         )}
 
-        {/* 입수 경로 (파일·주소 탭) */}
+        {/* 외부로 보내지 않음 안내 (파일·주소 탭) */}
         {tab !== "id" && (
-          <div className="mt-6">
-            <p className="text-[14px] font-medium">
-              어디서 받은 사진인가요? <span className="font-normal text-faint">선택</span>
-            </p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {SOURCES.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => lastPick.setSource(s.id)}
-                  aria-pressed={source === s.id}
-                  className={`h-9 rounded-full px-3.5 text-[14px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/40 ${
-                    source === s.id ? "bg-brand-soft font-medium text-brand ring-1 ring-brand/40" : "bg-inset text-muted ring-1 ring-line hover:text-text"
-                  }`}
-                >
-                  {s.short}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* 동의 */}
-        {tab !== "id" && (
-          <label className={`mt-6 flex cursor-pointer items-start gap-3 rounded-card p-1 text-[15px] ${nudge && !agree ? "bg-danger/5 ring-1 ring-danger/40" : ""}`}>
-            <input
-              type="checkbox"
-              checked={agree}
-              onChange={(e) => {
-                setAgree(e.target.checked);
-                setNudge(false);
-              }}
-              className="peer sr-only"
-            />
-            <span
-              aria-hidden="true"
-              className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-[5px] border-2 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-brand/40 ${
-                agree ? "border-brand bg-brand text-white" : "border-faint bg-white"
-              }`}
-            >
-              {agree && <Check size={13} strokeWidth={3.5} />}
-            </span>
-            <span className="text-text/80">
-              사진은 외부로 보내지 않고 AIPI 서버에서만 분석하는 데 동의합니다
-              {nudge && !agree && <span className="mt-0.5 block text-[13px] text-danger">검사하려면 먼저 동의에 체크해 주세요</span>}
-            </span>
-          </label>
+          <p className="mt-4 flex items-center justify-center gap-1.5 text-[14px] text-muted">
+            <Lock size={14} aria-hidden="true" /> 사진은 외부로 보내지 않고 AIPI 서버에서만 분석해요
+          </p>
         )}
 
         {children}
