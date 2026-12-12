@@ -17,7 +17,7 @@ import { useHealth } from "@/lib/useHealth";
 import { Card } from "../ui";
 
 // 등급별 결론 문장·아이콘·해 볼 일
-const VERDICT: Record<Grade, { title: string; sub: string; icon: LucideIcon; todo: string[] }> = {
+export const VERDICT: Record<Grade, { title: string; sub: string; icon: LucideIcon; todo: string[] }> = {
   SAFE_LIKELY_REAL: {
     title: "실제로 찍은 사진으로 보여요",
     sub: "AI로 만든 흔적이 뚜렷하지 않아요.",
@@ -49,7 +49,7 @@ const VERDICT: Record<Grade, { title: string; sub: string; icon: LucideIcon; tod
 // 2. 촬영 정보: AI 표시(-1) / 카메라 기록(+1) / 없음(0, 감점하지 않았다는 말까지)
 // 3. 부분 편집 의심이면 한 줄 추가 → 사진 카드의 [의심 부분] 탭으로 이어짐
 // 4. 딥러닝 단계가 준비 안 됐으면(Mock·모델 연결 전) 딥러닝 줄은 뺌 → 가짜 확률로 문장을 만들지 않음
-function reasons(result: AnalysisResult, dlReady: boolean): string[] {
+export function reasons(result: AnalysisResult, dlReady: boolean): string[] {
   const p = result.metrics.dl_human_prob;
   const out: string[] = [];
   if (dlReady)
