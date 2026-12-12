@@ -9,6 +9,8 @@
 #      → 메타의 B 점수는 학습에 쓴 줄이라 과하게 확신함 → 5겹 교차 검증 점수(cross_val_predict)로 기준값을 정함
 # 3. 세트 D 에는 AI 만 있으므로 같은 변형의 C 실사와 섞어서 평가 (08_train_meta 와 같은 방식)
 # 4. 학습은 세트 B 만. 세트 C·D·OpenFake·실환경 테스트셋은 평가만 (학습·기준값 조정에 안 씀)
+#    → OpenFake·실환경 테스트셋은 --eval 이름=피처CSV,extraCSV 로 붙임 (07·07b 를 그 manifest 로 돌린 결과)
+#      기준값은 세트 B 에서 정한 값을 그대로 쓰고 results.csv 에는 남기지 않음 (meta_report.json 에만)
 # 5. 결과: artifacts/<name>/meta_report.json + experiments/results.csv (backbone 칸 = "meta_<모델>", exp 칸 = name)
 #    → backend 점수 규칙·FEATURE_ORDER·SCORE_MODE 는 건드리지 않음 (좋은 결과가 나오면 채팅으로 제안)
 #
@@ -125,6 +127,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="메타 분류기 피처 실험")
     ap.add_argument("--config", required=True)
     ap.add_argument("--no-log", action="store_true", help="results.csv 에 기록하지 않음 (연습용)")
+    ap.add_argument("--eval", action="append", default=[], metavar="이름=피처CSV,extraCSV",
+                    help="시험 전용 세트 추가 평가 (OpenFake·실환경 테스트셋). 학습·기준값에는 안 씀, results.csv 에도 안 남김")
     args = ap.parse_args()
     cfg = load_config(args.config)
     seed = cfg.get("seed", 42)
@@ -155,8 +159,14 @@ def main() -> None:
     report, log_rows = [], []
     print(f"\n{'세트':<4}{'변형':<11}{'장수':>6} │ {'AUC dl→메타':>14}{'구간 AUC':>16}"
           f"{'0.5 오탐':>15}{'0.5 놓침':>15} │ {'B5% 오탐':>15}{'B5% 놓침':>15}")
-    for eval_set, pool in ((SPLIT_TEST, test), (SPLIT_UNSEEN, unseen)):
-        for v in [*variants, "전체"]:
+    pools = [(SPLIT_TEST, test, variants), (SPLIT_UNSEEN, unseen, variants)]
+    for spec in args.eval:
+        name, _, paths = spec.partition("=")
+        feat, _, extra = paths.partition(",")
+        ext = load_rows({"features": feat, "extra": extra or None})
+        pools.append((name, ext, sorted({r["variant"] for r in ext})))
+    for eval_set, pool, vs in pools:
+        for v in [*vs, "전체"]:
             part = [r for r in pool if v == "전체" or r["variant"] == v]
             if eval_set == SPLIT_UNSEEN:
                 part = part + [r for r in test if (v == "전체" or r["variant"] == v) and int(r["label"]) == LABEL_REAL]
@@ -179,7 +189,7 @@ def main() -> None:
                            "meta": m_meta, "dl_only": m_dl, "band_auc_meta": b_meta, "band_auc_dl": b_dl,
                            "at_b_fpr5": {"meta": {"real_fpr": f_meta, "ai_miss": k_meta},
                                          "dl_only": {"real_fpr": f_dl, "ai_miss": k_dl}}})
-            if v != "전체":
+            if v != "전체" and eval_set in (SPLIT_TEST, SPLIT_UNSEEN):
                 log_rows.append({
                     "time": datetime.now().isoformat(timespec="seconds"), "exp": cfg["name"],
                     "backbone": f"meta_{kind}", "input_mode": "stage4", "train_variants": "B",
