@@ -65,8 +65,8 @@ export function MetricsCard({ result, mock: mockProp }: { result: AnalysisResult
                   <p className="mt-2 text-[15px] leading-[22px] text-faint">{notReadyLabel(health, true)}</p>
                 )}
                 {isDl && ready && (
-                  <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/[0.06]">
-                    <div className="h-full rounded-full bg-white" style={{ width: `${m.dl_human_prob * 100}%` }} />
+                  <div className="mt-3 h-1 overflow-hidden rounded-full bg-line">
+                    <div className="h-full rounded-full bg-brand" style={{ width: `${m.dl_human_prob * 100}%` }} />
                   </div>
                 )}
                 <p className="mt-1.5 text-[11px] leading-snug text-faint">{r.desc}</p>

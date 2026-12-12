@@ -60,7 +60,7 @@ export function EvidenceCard({ result, mock: mockProp }: { result: AnalysisResul
 
   return (
     <Card>
-      <Stage className="bg-black/30">
+      <Stage className="bg-navy">
         <AnimatePresence mode="popLayout">
           <motion.div
             key={`${tab.key}-${ready}`}

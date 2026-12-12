@@ -1,6 +1,6 @@
 // 사용자 피드백 카드 (결과 화면 설문 + 학습 데이터 동의)
 // 1. 설문: 이미지 종류(필수) → AI 쪽을 고르면 만든 도구(선택) → 분석 결과 평가(필수) → 메모(선택)
-//    → 사진 출처는 다시 묻지 않고 분석하기 2단계에서 고른 값(sourceType)을 같이 보냄
+//    → 사진 출처는 다시 묻지 않고 첫 화면 검사 패널에서 고른 입수 경로(sourceType)을 같이 보냄
 // 2. 파일로 올린 사진의 결과(upload)에만 학습 데이터 동의 칸을 보여줌 → 링크 분석, 방식을 모르는 예전 기록은 설문만
 //    → 동의하면 백엔드가 사진, 분석 결과, 설문 답을 학습 데이터 폴더로 복사하고 saved_for_training 으로 알려줌
 // 3. [보내기] 를 누르면 /api/v1/feedback 에 저장. 필수 답이 비었으면 안내 문구만 보여주고 보내지 않음
@@ -104,7 +104,7 @@ export function FeedbackCard({
         <AnimatePresence mode="wait">
           {sent ? (
             <motion.div key="done" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="flex flex-col items-center text-center">
-              <span className="lift inline-flex h-10 items-center gap-2 rounded-full bg-chip-on px-4 text-[14px] font-medium">
+              <span className="inline-flex h-10 items-center gap-2 rounded-full bg-inset px-4 text-[14px] font-medium ring-1 ring-line">
                 <CheckCheck size={16} className="text-safe" />
                 {saved ? "피드백과 사진이 저장되었습니다" : "피드백이 저장되었습니다"}
               </span>
@@ -134,7 +134,7 @@ export function FeedbackCard({
                 onChange={(e) => setComment(e.target.value)}
                 maxLength={2000}
                 placeholder="출처나 근거가 있다면 남겨주세요 (선택)"
-                className="h-16 w-full resize-none rounded-stage bg-inset p-3 text-[13px] outline-none placeholder:text-faint focus:bg-white/[0.06]"
+                className="h-16 w-full resize-none rounded-stage bg-inset p-3 text-[13px] outline-none placeholder:text-faint ring-1 ring-line focus:bg-white focus:ring-brand/40"
               />
               {upload && <ConsentCheck checked={consent} onChange={setConsent} className="" />}
               <div className="grid grid-cols-2 items-center gap-2">
@@ -145,7 +145,7 @@ export function FeedbackCard({
                   </p>
                   {error && <p className="text-[12px] text-danger">{error}</p>}
                 </div>
-                <ActionButton onClick={send} disabled={sending} className="w-28 flex-none justify-self-start text-text">
+                <ActionButton onClick={send} disabled={sending} className="w-28 flex-none justify-self-start">
                   {sending ? "보내는 중…" : "보내기"}
                 </ActionButton>
               </div>

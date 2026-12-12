@@ -70,7 +70,7 @@ export function BreakdownCard({ result, mock: mockProp }: { result: AnalysisResu
                   )}
                 </div>
                 {ready && !reference && (
-                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.05]">
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-line">
                     <motion.div
                       className="h-full rounded-full"
                       style={{ background: color }}

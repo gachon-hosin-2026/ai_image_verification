@@ -225,3 +225,22 @@ def _feedback_sync(body: FeedbackRequest, settings: Settings) -> FeedbackRespons
 @router.post("/feedback", response_model=FeedbackResponse, status_code=status.HTTP_201_CREATED, summary="사용자 피드백 제출")
 async def submit_feedback(body: FeedbackRequest):
     return await run_in_threadpool(_feedback_sync, body, get_settings())
+
+
+# GET /api/v1/analysis/{analysis_id} — 검사번호로 예전 분석 결과 다시 보기
+# 1. 화면의 [검사번호로 찾기] 와 [리포트 링크 복사] 로 연 주소(/?id=검사번호)가 이 API 로 결과를 불러옴
+# 2. DB 에 저장해 둔 응답 JSON(result_json)을 그대로 돌려줌 → 다시 분석하지 않음 (latency_ms 도 처음 분석 때 값)
+# 3. 검사번호는 UUID 형식만 받음 (아니면 422). 없는 번호면 404 ANALYSIS_NOT_FOUND
+# 4. 다른 API 와 같이 접근 키가 필요함 (main.py 의 require_access_key)
+def _get_analysis_sync(analysis_id: str) -> AnalysisResponse:
+    with SessionLocal() as db:
+        row = db.get(Analysis, analysis_id)
+        if row is None:
+            raise AppError("해당 검사번호의 분석 기록을 찾을 수 없습니다.", code=ErrorCode.ANALYSIS_NOT_FOUND)
+        return AnalysisResponse.model_validate(row.result_json)
+
+
+# 검사번호로 결과 조회 API
+@router.get("/analysis/{analysis_id}", response_model=AnalysisResponse, summary="검사번호로 분석 결과 조회")
+async def get_analysis(analysis_id: uuid.UUID):
+    return await run_in_threadpool(_get_analysis_sync, str(analysis_id))

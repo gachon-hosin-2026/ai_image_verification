@@ -1,0 +1,255 @@
+// 검사 리포트 화면 (분석 결과 · 기록 다시 열기 · 검사번호로 찾기 모두 이 화면)
+// 1. 위 카드: 점수 원형 게이지 + 등급 알약 + 의심 신호 개수·조작 범위 + 결론 한 문장 + 파일·입수 경로·검사번호, 오른쪽에 [다른 사진 검사] [리포트 링크 복사]
+// 2. 왼쪽 탭: 탐지 결과(5개 항목 표) / 세부 정보(점수 계산·재압축 확인·수치) / 의심 영역 지도(사진 비교)
+//    → 부분 편집 의심이고 지도가 있으면 [의심 영역 지도] 탭으로 처음 열림
+// 3. 오른쪽: 수사 요약(점 색 + 한 문장) → 이렇게 해 보세요 → 참고 안내
+// 4. 그 아래 피드백 설문 (학습 데이터 동의는 파일로 올린 사진일 때만)
+// 5. Mock(시험용 임시 결과)이면 점수·등급을 회색으로, 결론 대신 "AI 판별 모델이 연결되지 않았어요" → 가짜 판정이 진짜처럼 보이지 않음
+// 6. 리포트 링크 = 이 사이트 주소 + ?id=검사번호 → 열면 서버에 저장된 결과를 다시 불러옴 (Home 이 처리)
+"use client";
+
+import { Check, Link2, RotateCcw } from "lucide-react";
+import { motion } from "motion/react";
+import { useState } from "react";
+import { GRADE_INFO } from "@/lib/grade";
+import { findSource, type SourceType } from "@/lib/sources";
+import { resultStageReady } from "@/lib/stages";
+import type { AnalysisResult } from "@/lib/types";
+import { useHealth } from "@/lib/useHealth";
+import { SCOPE_TEXT, TONE_COLOR, VERDICT, engineRows, summary } from "@/lib/verdict";
+import { BreakdownCard } from "../result/BreakdownCard";
+import { EvidenceCard } from "../result/EvidenceCard";
+import { FeedbackCard } from "../result/FeedbackCard";
+import { MetricsCard } from "../result/MetricsCard";
+import { RecompressCard } from "../result/RecompressCard";
+
+type Tab = "engines" | "details" | "map";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "engines", label: "탐지 결과" },
+  { id: "details", label: "세부 정보" },
+  { id: "map", label: "의심 영역 지도" },
+];
+
+export function ReportView({
+  result,
+  mock,
+  fileName,
+  sourceType,
+  upload,
+  onNew,
+}: {
+  result: AnalysisResult;
+  mock: boolean;
+  fileName?: string;
+  sourceType?: SourceType;
+  upload: boolean; // 파일로 올린 사진인지 (피드백 동의 칸)
+  onNew: () => void;
+}) {
+  const { health } = useHealth();
+  const dlReady = resultStageReady(health, "dl", mock);
+  const rows = engineRows(result, dlReady, sourceType);
+  const signals = rows.filter((r) => r.signal).length;
+  const g = GRADE_INFO[result.grade];
+  const color = mock ? "var(--color-faint)" : g.color;
+  const v = VERDICT[result.grade];
+  const local = result.manipulation_scope === "LOCAL_EDIT_SUSPECTED" && !mock && Boolean(result.visual_artifacts.ghost_url);
+  const [tab, setTab] = useState<Tab>(local ? "map" : "engines");
+  const [copied, setCopied] = useState(false);
+  const source = findSource(sourceType);
+
+  const copyLink = async () => {
+    const link = `${window.location.origin}/?id=${result.analysis_id}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt("이 주소를 복사하세요", link);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-8 md:px-5 md:py-12">
+      {/* 위 카드: 결론 */}
+      <section className="flex flex-col gap-6 rounded-[20px] border border-line bg-white p-6 md:flex-row md:items-center md:gap-10 md:p-10">
+        <Ring score={result.authenticity_score} color={color} />
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[15px] text-muted md:text-[17px]">
+            <span className="rounded-[8px] px-3 py-1 text-[15px] font-bold md:text-[17px]" style={{ background: `color-mix(in srgb, ${color} 14%, white)`, color }}>
+              {mock ? "임시" : g.short}
+            </span>
+            <span>
+              {signals > 0 ? (
+                <>
+                  {rows.length}개 항목 중 <b className="text-text">{signals}개</b>에서 의심 신호
+                </>
+              ) : (
+                `${rows.length}개 항목에서 뚜렷한 의심 신호 없음`
+              )}{" "}
+              · 조작 범위: {SCOPE_TEXT[result.manipulation_scope]}
+            </span>
+          </p>
+          <h1 className="mt-3 text-[28px] font-extrabold leading-snug tracking-[-0.02em] md:text-[40px]">
+            {mock ? "아직 AI 판별 모델이 연결되지 않았어요" : v.title}
+          </h1>
+          {mock && <p className="mt-1 text-[15px] text-muted">지금 점수는 화면 확인용 임시 값이에요. 판단에 쓰지 마세요.</p>}
+          <dl className="mt-4 flex flex-wrap gap-x-7 gap-y-1.5 text-[15px] md:text-[17px]">
+            {fileName && <Meta k="파일" v={fileName} />}
+            {source && <Meta k="입수 경로" v={source.short} />}
+            <Meta k="검사번호" v={result.analysis_id} mono />
+          </dl>
+        </div>
+        <div className="flex shrink-0 flex-col gap-3 md:w-64">
+          <button onClick={onNew} className="flex h-14 items-center justify-center gap-2 rounded-[12px] bg-brand text-[17px] font-bold text-white outline-none focus-visible:ring-4 focus-visible:ring-brand/30">
+            <RotateCcw size={18} /> 다른 사진 검사
+          </button>
+          <button onClick={copyLink} className="flex h-14 items-center justify-center gap-2 rounded-[12px] border border-line bg-white text-[17px] outline-none hover:bg-inset focus-visible:ring-4 focus-visible:ring-brand/20">
+            {copied ? <Check size={18} className="text-safe" /> : <Link2 size={18} />}
+            {copied ? "복사했어요" : "리포트 링크 복사"}
+          </button>
+        </div>
+      </section>
+
+      <div className="mt-7 grid grid-cols-1 gap-7 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="flex min-w-0 flex-col gap-7">
+          {/* 탭 */}
+          <section className="overflow-hidden rounded-[20px] border border-line bg-white">
+            <div role="tablist" className="flex overflow-x-auto border-b border-line px-2 md:px-4">
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  onClick={() => setTab(t.id)}
+                  className={`relative h-14 shrink-0 px-4 text-[16px] outline-none transition-colors focus-visible:bg-brand-soft md:h-[72px] md:px-6 md:text-[19px] ${
+                    tab === t.id ? "font-semibold text-brand" : "text-text/70 hover:text-text"
+                  }`}
+                >
+                  {t.label}
+                  {tab === t.id && <span className="absolute inset-x-0 bottom-0 h-[3px] bg-brand" />}
+                </button>
+              ))}
+            </div>
+
+            {tab === "engines" && <EngineTable rows={rows} />}
+            {tab === "details" && (
+              <ul className="grid gap-3 p-3 md:grid-cols-2 md:p-4">
+                <BreakdownCard result={result} mock={mock} />
+                <RecompressCard result={result} originMock={mock} />
+                <MetricsCard result={result} mock={mock} />
+              </ul>
+            )}
+            {tab === "map" && (
+              <ul className="p-3 md:p-4">
+                <EvidenceCard result={result} mock={mock} />
+              </ul>
+            )}
+          </section>
+
+          <ul>
+            <FeedbackCard result={result} sourceType={sourceType} upload={upload} />
+          </ul>
+        </div>
+
+        {/* 오른쪽 */}
+        <aside className="flex flex-col gap-5">
+          <section className="rounded-[20px] border border-line bg-white p-6">
+            <h2 className="text-[19px] font-bold">수사 요약</h2>
+            <ul className="mt-4 flex flex-col gap-3.5">
+              {summary(result, dlReady).map((s) => (
+                <li key={s.text} className="flex gap-3 text-[16px] leading-relaxed md:text-[17px]">
+                  <span className="mt-[0.55em] size-2.5 shrink-0 rounded-full" style={{ background: mock ? TONE_COLOR.none : TONE_COLOR[s.tone] }} aria-hidden="true" />
+                  <span>{s.text}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section className="rounded-[20px] border border-brand/25 bg-brand-soft p-6">
+            <h2 className="text-[19px] font-bold">이렇게 해 보세요</h2>
+            <ul className="mt-3 flex flex-col gap-2">
+              {v.todo.map((t) => (
+                <li key={t} className="text-[16px] leading-relaxed md:text-[17px]">
+                  {t}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <p className="px-1 text-[14px] leading-relaxed text-muted">
+            AIPI 결과는 판단을 돕는 참고 정보이며 진위를 확정하지 않습니다. 점수는 딥러닝 판별에 촬영 정보·AI 서명 가감을 더한 값이에요.
+          </p>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function Meta({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
+  return (
+    <div className="flex min-w-0 gap-2">
+      <dt className="shrink-0 text-muted">{k}</dt>
+      <dd className={`min-w-0 break-all font-semibold ${mono ? "font-mono text-[13px] font-normal leading-[1.9] text-muted md:text-[14px]" : ""}`}>{v}</dd>
+    </div>
+  );
+}
+
+// 점수 원형 게이지 (위쪽에서 시계 방향으로 점수만큼 채움)
+function Ring({ score, color }: { score: number; color: string }) {
+  const r = 54;
+  const c = 2 * Math.PI * r;
+  return (
+    <div className="relative mx-auto size-[150px] shrink-0 md:size-[170px]" role="img" aria-label={`100점 만점에 ${score}점, 높을수록 실제 사진에 가까움`}>
+      <svg viewBox="0 0 128 128" className="size-full -rotate-90">
+        <circle cx="64" cy="64" r={r} fill="none" stroke="#e5e9f0" strokeWidth="11" />
+        <motion.circle
+          cx="64"
+          cy="64"
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth="11"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          initial={{ strokeDashoffset: c }}
+          animate={{ strokeDashoffset: c * (1 - Math.max(score, 0.5) / 100) }}
+          transition={{ duration: 1, ease: [0.16, 1, 0.3, 1] }}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-[46px] font-extrabold leading-none tracking-[-0.03em] md:text-[54px]">{score}</span>
+        <span className="mt-1 text-[15px] text-muted">/ 100</span>
+      </div>
+    </div>
+  );
+}
+
+// 탐지 결과 표 (검사 엔진 · 결과 · 점수 반영)
+function EngineTable({ rows }: { rows: ReturnType<typeof engineRows> }) {
+  return (
+    <table className="w-full text-left">
+      <thead>
+        <tr className="border-b border-line bg-inset text-[14px] text-muted md:text-[16px]">
+          <th className="px-4 py-4 font-semibold md:px-7">검사 엔진</th>
+          <th className="px-2 py-4 font-semibold">결과</th>
+          <th className="px-4 py-4 text-right font-semibold md:px-7">점수 반영</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.name} className="border-b border-line last:border-0 align-top">
+            <td className="px-4 py-5 md:px-7">
+              <p className="text-[16px] font-medium md:text-[18px]">{r.name}</p>
+              {r.sub && <p className="mt-0.5 text-[13px] text-muted md:text-[15px]">{r.sub}</p>}
+            </td>
+            <td className="px-2 py-5">
+              <p className={`text-[16px] md:text-[18px] ${r.tone === "none" ? "text-muted" : "font-semibold"}`} style={r.tone === "none" ? undefined : { color: TONE_COLOR[r.tone] }}>
+                {r.result}
+              </p>
+              {r.detail && <p className="mt-0.5 text-[13px] text-muted md:text-[15px]">{r.detail}</p>}
+            </td>
+            <td className={`px-4 py-5 text-right font-mono text-[16px] md:px-7 md:text-[18px] ${r.score === "참고" ? "font-sans text-muted" : ""}`}>{r.score}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

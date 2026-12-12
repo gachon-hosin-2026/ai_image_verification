@@ -11,7 +11,7 @@ export const GRADE_INFO: Record<Grade, { label: string; short: string; color: st
 
 // 조작 범위 표시 글자·점 색
 // 1. 등급 이름("실사 유력" 등)과 겹치지 않는 말을 씀 → 점수 카드 알약 2개가 같은 말을 반복하거나 서로 어긋나 보이지 않음
-// 2. 화면에서는 앞에 "조작 범위 ·" 를 붙여 등급 알약과 구분 (ScoreCard). 판정 기준은 백엔드 stage5_report.py 그대로
+// 2. 리포트 화면은 lib/verdict.ts 의 SCOPE_TEXT 를 씀. 판정 기준은 백엔드 stage5_report.py 그대로
 export const SCOPE_INFO: Record<Scope, { label: string; desc: string; color: string }> = {
   LIKELY_AUTHENTIC: { label: "뚜렷한 흔적 없음", desc: "부분 편집이나 전면 생성 신호가 뚜렷하지 않습니다.", color: "var(--color-faint)" },
   LOCAL_EDIT_SUSPECTED: { label: "부분 편집 의심", desc: "이미지 일부 영역에서만 이상 신호가 모여 있습니다.", color: "var(--color-caution)" },

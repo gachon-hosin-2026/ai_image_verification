@@ -1,7 +1,7 @@
 // SNS 재압축 테스트 카드
 // 1. 버튼을 누르면 백엔드가 원본을 50% 축소 + JPEG 75 로 재압축해 다시 분석
 // 2. 원본 점수 → 재압축 점수를 나란히 보여줌. 그래서 카톡·인스타로 퍼진 뒤에도 판정이 유지되는지 확인 가능
-//    → Mock 모드면 점수가 가짜라서 회색 + "(임시)" 로 흐리게 (ScoreCard 와 같은 규칙)
+//    → Mock 모드면 점수가 가짜라서 회색 + "(임시)" 로 흐리게 (리포트 화면과 같은 규칙)
 // 3. 아래에 단계별 변화 4줄 (딥러닝·FFT·ELA·EXIF): "원본 점수 → 재압축 점수" + 재압축 쪽 설명 한 줄
 //    → 값이 바뀐 줄은 강조, 준비 안 된 단계는 회색 "구현 안됨" → 재압축이 어느 단계 판정을 바꿨는지 바로 보임
 // 4. 응답에 원본·재압축 분석 결과 전체가 들어 있어서 백엔드 변경 없이 화면에서만 비교함
@@ -62,7 +62,7 @@ function StageChanges({ original, recompressed, health }: { original: AnalysisRe
         return (
           <div
             key={after.factor}
-            className={`rounded-card border-l-2 bg-inset px-3 py-2 ${changed ? "border-white" : "border-transparent"}`}
+            className={`rounded-card border-l-2 bg-inset px-3 py-2 ${changed ? "border-brand" : "border-transparent"}`}
           >
             <div className="flex items-baseline justify-between gap-3 text-[13px]">
               <span className={`flex items-center gap-1.5 ${ready ? (changed ? "text-text" : "text-muted") : "text-faint"}`}>
@@ -143,7 +143,7 @@ export function RecompressCard({ result, originMock }: { result: AnalysisResult;
               <ArrowRight className="text-faint" />
               <Score label="재압축 후" score={data.recompressed_score} grade={data.recompressed.grade} mock={mock} />
             </div>
-            <span className="lift mt-4 inline-flex h-7 items-center rounded-full bg-chip-on px-3 font-mono text-[12px]">
+            <span className="mt-4 inline-flex h-7 items-center rounded-full bg-inset px-3 font-mono text-[12px] ring-1 ring-line">
               변화 {fmtDelta(data.score_diff)}점{(mock || before) && " (임시)"}
             </span>
             {staleOrigin && <p className="mt-3 text-center text-[12px] text-caution">예전 임시 결과라 비교가 정확하지 않아요</p>}
@@ -156,7 +156,7 @@ export function RecompressCard({ result, originMock }: { result: AnalysisResult;
             <motion.div
               animate={loading ? { rotate: 360 } : { rotate: 0 }}
               transition={loading ? { repeat: Infinity, duration: 1, ease: "linear" } : {}}
-              className="lift flex size-14 items-center justify-center rounded-[16px] bg-chip-on"
+              className="flex size-14 items-center justify-center rounded-[16px] bg-brand-soft text-brand"
             >
               <Repeat2 size={22} strokeWidth={1.7} />
             </motion.div>

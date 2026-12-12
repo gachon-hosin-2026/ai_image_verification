@@ -2,7 +2,7 @@
 // 1. 카드를 누르면 그 결과를 다시 열어봄 (서버에 다시 요청하지 않음)
 // 2. 등급 칩으로 걸러보기 가능
 // 3. 카드 아래에 분석 시각과 사진 출처(있을 때만)를 표시
-// 4. 그 기록을 만든 때의 모드가 Mock 이면(모드 없는 예전 기록 포함) 점수·등급을 회색 + "(임시)" → ScoreCard 와 같은 규칙
+// 4. 그 기록을 만든 때의 모드가 Mock 이면(모드 없는 예전 기록 포함) 점수·등급을 회색 + "(임시)" → 리포트 화면과 같은 규칙
 //    → 지금 서버가 실제 모드여도 Mock 때 기록이 진짜 판정처럼 보이지 않음 (lib/history.ts 의 recordMock)
 "use client";
 
@@ -49,8 +49,8 @@ export function HistoryView({ items, onOpen, onClear }: { items: HistoryItem[]; 
       </div>
 
       {shown.length === 0 ? (
-        <div className="mt-5 flex h-[300px] items-center justify-center rounded-panel bg-box text-[14px] text-muted">
-          {items.length === 0 ? "아직 분석한 이미지가 없습니다" : "이 등급의 기록이 없습니다"}
+        <div className="mt-5 flex h-[300px] items-center justify-center rounded-panel border border-line bg-box text-[15px] text-muted">
+          {items.length === 0 ? "아직 검사한 사진이 없어요" : "이 등급의 기록이 없어요"}
         </div>
       ) : (
         <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -60,11 +60,11 @@ export function HistoryView({ items, onOpen, onClear }: { items: HistoryItem[]; 
               const mock = recordMock(h);
               return (
                 <Card key={h.result.analysis_id}>
-                  <Stage minH="min-h-[200px]" className="bg-black/30">
+                  <Stage minH="min-h-[200px]" className="bg-navy">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={assetUrl(h.result.visual_artifacts.original_url)} alt="" className="absolute inset-0 size-full object-cover opacity-80" />
                     <span
-                      className="lift absolute bottom-3 left-3 inline-flex h-8 items-center gap-2 rounded-full bg-black/70 px-3 font-mono text-[14px] backdrop-blur"
+                      className="absolute bottom-3 left-3 inline-flex h-8 items-center gap-2 rounded-full bg-white px-3 font-mono text-[14px] font-semibold shadow"
                       style={{ color: mock ? "var(--color-faint)" : g.color }}
                     >
                       {h.result.authenticity_score}
