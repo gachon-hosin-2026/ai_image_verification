@@ -11,6 +11,7 @@
 # 사용 예 (ml/ 폴더):
 #   python scripts/07_meta_features.py --manifest data/manifests/augmented.csv \
 #     --onnx artifacts/exp013_ensemble/detector.onnx --out artifacts/meta/exp013/features.csv
+#   GPU 로 돌리려면 끝에 --gpu (onnxruntime-gpu + CUDA 빌드 torch 필요)
 from __future__ import annotations
 
 import argparse
@@ -56,6 +57,33 @@ def extract(raw: bytes, session, tmp: Path) -> dict[str, float]:
     }
 
 
+# --gpu 일 때 모델 세션 만들기 (ml 에서만 씀, 서버는 계속 CPU)
+# 1. torch(CUDA 빌드)에 들어 있는 CUDA·cuDNN 라이브러리를 먼저 불러옴 → CUDA 를 따로 설치하지 않아도 됨
+# 2. CUDA 를 못 쓰면 조용히 CPU 로 바뀌지 않고 멈춤 → 느린 CPU 로 몇 시간 도는 일을 막음
+# 3. 출력 이름·입력 개수 검사는 stage3_model.load_model 과 같음. GPU 계산값은 CPU 와 소수점 아래 아주 작게 다를 수 있음
+def gpu_session(model_path: Path):
+    import onnxruntime as ort
+
+    try:
+        import torch  # noqa: F401  (CUDA DLL 을 프로세스에 올리는 용도)
+    except ImportError:
+        pass
+    if hasattr(ort, "preload_dlls"):
+        ort.preload_dlls()
+    if "CUDAExecutionProvider" not in ort.get_available_providers():
+        sys.exit("CUDA 를 쓸 수 없음: pip install onnxruntime-gpu (onnxruntime 은 먼저 지우기) 후 다시 실행")
+    # use_tf32=0: 30xx 이상 GPU 의 빠른 근사 곱셈(TF32)을 끔 → CPU(서비스) 계산값과 더 가깝게
+    cuda = ("CUDAExecutionProvider", {"use_tf32": 0})
+    session = ort.InferenceSession(str(model_path), providers=[cuda, "CPUExecutionProvider"])
+    if session.get_providers()[0] != "CUDAExecutionProvider":
+        sys.exit(f"GPU 세션을 만들지 못함 (실제 사용: {session.get_providers()})")
+    outputs = [o.name for o in session.get_outputs()]
+    if len(session.get_inputs()) != 1 or "p_real" not in outputs:
+        sys.exit(f"모델 형식이 다릅니다 (입력 1개 + 출력 p_real 필요). 출력: {outputs}")
+    print("딥러닝 모델: GPU (CUDAExecutionProvider)")
+    return session
+
+
 # manifest 의 각 이미지에 서버 Stage 1~3 을 돌려 메타 분류기 피처 CSV 작성
 def main() -> None:
     ap = argparse.ArgumentParser(description="Stage 4 메타 분류기용 피처 CSV 만들기 (backend 코드 사용)")
@@ -65,6 +93,7 @@ def main() -> None:
     ap.add_argument("--splits", default=f"{SPLIT_META},{SPLIT_TEST},{SPLIT_UNSEEN}")
     ap.add_argument("--variants", default="", help="쉼표로 구분 (비우면 전부)")
     ap.add_argument("--limit", type=int, default=0, help="세트·변형마다 최대 장수 (0 = 전부, 연습용)")
+    ap.add_argument("--gpu", action="store_true", help="딥러닝 모델을 GPU(CUDA)로 실행 (onnxruntime-gpu 필요)")
     args = ap.parse_args()
 
     splits = set(args.splits.split(","))
@@ -90,7 +119,7 @@ def main() -> None:
     todo = [r for r in rows if r["path"] not in done]
     print(f"대상 {len(rows)}장 (이미 계산 {len(rows) - len(todo)}장) → {len(todo)}장 계산")
 
-    session = stage3_model.load_model(resolve(args.onnx))
+    session = gpu_session(resolve(args.onnx)) if args.gpu else stage3_model.load_model(resolve(args.onnx))
     failed: Counter = Counter()
     t0 = time.time()
     with tempfile.TemporaryDirectory() as td, open(out, "a", newline="", encoding="utf-8") as f:

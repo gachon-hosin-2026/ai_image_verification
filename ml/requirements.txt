@@ -1,6 +1,11 @@
 # 학습·평가용 패키지 (backend/requirements.txt 와 별도)
 # GPU 가 없으면 torch 는 CPU 버전으로 설치해도 됨:
 #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# NVIDIA GPU (드라이버가 CUDA 12.x 까지 지원할 때, 예: RTX 3070 + 드라이버 560) 로 돌리려면:
+#   pip install torch==2.14.1+cu126 torchvision==0.29.1+cu126 --index-url https://download.pytorch.org/whl/cu126
+#   pip uninstall -y onnxruntime; pip install onnxruntime-gpu==1.26.0
+#   (onnxruntime-gpu 1.32 는 CUDA 13 용 → 드라이버 560 에서는 GPU 를 못 씀)
+#   → 04_extract_features.py 는 GPU 를 자동으로 씀, 07_meta_features.py 는 --gpu 를 붙임
 
 # ── 딥러닝 ──
 torch>=2.3
