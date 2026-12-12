@@ -1,6 +1,6 @@
 // 시안 비교용 틀 (임시, 시안을 고르면 preview 폴더째 지움)
 // 1. 화면 아래에 떠 있는 조작 막대: 시안 바꾸기(감정서 / 대화형 / 신호등) + 예시 결과(안전·주의·경고·위험) + 내 사진 올리기
-// 2. 내 사진은 실제 서버로 분석 (/api/v1/analyze/image, 학습 동의 없음)
+// 2. 내 사진은 실제 서버로 분석 (/api/v1/analyze/image)
 // 3. 시안 화면(children)에는 지금 결과·분석 중 여부·사진 고르기 함수를 넘김
 "use client";
 
@@ -37,7 +37,7 @@ export function PreviewShell({ current, children }: { current: string; children:
     setResult(null);
     setSample(null);
     try {
-      setResult(await analyzeImage(file, false));
+      setResult(await analyzeImage(file));
     } catch (e) {
       setError((e as Error).message);
     } finally {
