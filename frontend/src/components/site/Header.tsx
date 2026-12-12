@@ -1,13 +1,14 @@
 // 화면 맨 위 남색 머리 줄 (모든 화면 공통)
 // 1. 왼쪽: 로고(스캔 아이콘) + 서비스 이름(lib/brand.ts) + 부제 → 누르면 첫 화면으로
-// 2. 오른쪽: 메뉴 (검사하기 / 검사 기록 / 작동 방식 / 정확도)
+// 2. 오른쪽: 메뉴 (검사 기록 / 작동 방식 / 정확도) + 파란 [사진 검사하기] 버튼
 //    → 작동 방식·정확도는 첫 화면 아래 구역으로 스크롤 (onNav 가 처리)
+//    → [사진 검사하기] 는 메뉴가 아니라 행동 버튼 → 첫 화면(검사 패널이 이미 보임)에서는 숨김 (cta = false)
 //    → 좁은 화면(md 미만)은 ☰ 버튼으로 접고, 누르면 머리 줄 아래로 메뉴가 펼쳐짐 (메뉴를 고르거나 다시 누르면 닫힘)
 // 3. 검사번호 찾기는 머리 줄에 두지 않음 → 검사 기록 화면 위쪽과 첫 화면 검사 패널의 탭에 있음
 // 4. 서버 상태는 로고 옆 작은 점 (초록 실제 판별 / 노랑 시험용 Mock / 빨강 연결 안 됨), 마우스를 올리면 설명
 "use client";
 
-import { Menu, ScanEye, X } from "lucide-react";
+import { Menu, ScanEye, Upload, X } from "lucide-react";
 import { useState } from "react";
 import { APP_NAME, APP_SUB } from "@/lib/brand";
 import { useHealth } from "@/lib/useHealth";
@@ -15,7 +16,6 @@ import { useHealth } from "@/lib/useHealth";
 export type NavTarget = "home" | "history" | "how" | "accuracy";
 
 const MENU: { id: NavTarget; label: string }[] = [
-  { id: "home", label: "검사하기" },
   { id: "history", label: "검사 기록" },
   { id: "how", label: "작동 방식" },
   { id: "accuracy", label: "정확도" },
@@ -23,7 +23,7 @@ const MENU: { id: NavTarget; label: string }[] = [
 
 const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-sky/60";
 
-export function Header({ active, onNav }: { active?: NavTarget; onNav: (t: NavTarget) => void }) {
+export function Header({ active, cta = true, onNav }: { active?: NavTarget; cta?: boolean; onNav: (t: NavTarget) => void }) {
   const [open, setOpen] = useState(false);
   const go = (t: NavTarget) => {
     setOpen(false);
@@ -52,6 +52,14 @@ export function Header({ active, onNav }: { active?: NavTarget; onNav: (t: NavTa
               {m.label}
             </button>
           ))}
+          {cta && (
+            <button
+              onClick={() => go("home")}
+              className="ml-2 flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] bg-brand px-4 text-[15px] font-semibold text-white outline-none hover:bg-brand/90 focus-visible:ring-2 focus-visible:ring-sky/60"
+            >
+              <Upload size={16} /> 사진 검사하기
+            </button>
+          )}
         </nav>
 
         <button
@@ -68,6 +76,14 @@ export function Header({ active, onNav }: { active?: NavTarget; onNav: (t: NavTa
 
       {open && (
         <nav id="mobile-menu" aria-label="메뉴" className="absolute inset-x-0 top-full border-t border-white/10 bg-navy px-3 pb-3 shadow-[0_12px_30px_rgba(0,0,0,0.25)] md:hidden">
+          {cta && (
+            <button
+              onClick={() => go("home")}
+              className="mb-1 mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-[10px] bg-brand text-[17px] font-semibold text-white outline-none focus-visible:ring-2 focus-visible:ring-sky/60"
+            >
+              <Upload size={18} /> 사진 검사하기
+            </button>
+          )}
           {MENU.map((m) => (
             <button
               key={m.id}

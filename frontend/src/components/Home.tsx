@@ -236,7 +236,7 @@ export function Home() {
         </>
       ) : (
         <>
-          <Header active={view === "history" ? "history" : undefined} onNav={nav} />
+          <Header active={view === "history" ? "history" : undefined} cta={view === "history"} onNav={nav} />
           {view === "history" ? (
             <main className="mx-auto max-w-6xl px-5 py-12">
               <h1 className="text-[30px] font-bold tracking-[-0.01em]">검사 기록</h1>
