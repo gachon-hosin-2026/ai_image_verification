@@ -1,0 +1,10 @@
+# 실험 015 — exp014 + 맥락 피처 (07b_spectrum_features.py 의 ctx_*) (이슈 #90)
+# 맥락: 원래 형식(JPEG·PNG·WEBP), JPEG 품질, 짧은 변, DQ 이중 압축 흔적 유무·세기
+# 이유: FFT·ELA 가 믿을 만한지는 사진 상태에 따라 다름 (예: 2배 확대본에서 FFT 방향이 뒤집힘, 09 진단)
+# 확인할 것: exp014 보다 나은지, 특히 kakao·upscale2x
+name: exp015_meta_context
+seed: 42
+features: artifacts/meta/exp013/features.csv
+extra: artifacts/meta/exp013/extra.csv
+feature_groups: [dl, fft_ela, ctx]
+model: xgb

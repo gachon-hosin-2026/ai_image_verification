@@ -1,0 +1,8 @@
+# 실험 017 — 딥러닝 + FFT·ELA + 맥락 + 스펙트럼 전부 (exp015·016 합침) (이슈 #92)
+# 확인할 것: 두 묶음을 합쳤을 때 각각보다 나은지
+name: exp017_meta_all
+seed: 42
+features: artifacts/meta/exp013/features.csv
+extra: artifacts/meta/exp013/extra.csv
+feature_groups: [dl, fft_ela, ctx, spec]
+model: xgb

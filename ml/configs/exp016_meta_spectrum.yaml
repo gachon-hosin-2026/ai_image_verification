@@ -1,0 +1,9 @@
+# 실험 016 — exp014 + 반경 스펙트럼 48칸 + 주기 피크 세기 (07b_spectrum_features.py 의 spec_*) (이슈 #91)
+# 이유: 지금 FFT 는 고주파 비율·기울기 2개뿐이라 스펙트럼 모양과 업샘플링 격자 피크를 뭉갬
+# 확인할 것: exp014 보다 나은지, 특히 처음 보는 생성기(세트 D)
+name: exp016_meta_spectrum
+seed: 42
+features: artifacts/meta/exp013/features.csv
+extra: artifacts/meta/exp013/extra.csv
+feature_groups: [dl, fft_ela, spec]
+model: xgb
