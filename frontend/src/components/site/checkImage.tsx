@@ -25,7 +25,7 @@ export function Analyzing() {
   return (
     <span className="inline-flex h-9 items-center gap-2 rounded-full bg-navy px-4 text-[14px] text-white" role="status">
       <span className="size-3.5 animate-spin rounded-full border-2 border-white/25 border-t-white" />
-      단서를 찾는 중… <span className="font-mono text-[13px] text-white/60">{sec}초</span>
+      AI 흔적을 탐지하는 중… <span className="font-mono text-[13px] text-white/60">{sec}초</span>
     </span>
   );
 }

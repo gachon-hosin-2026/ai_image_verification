@@ -9,11 +9,11 @@ export function Hero({ children }: { children: ReactNode }) {
   return (
     <section>
       <div className="bg-navy px-5 pb-28 pt-14 text-center text-white md:pb-32 md:pt-20">
-        <p className="font-mono text-[13px] tracking-[0.25em] text-sky md:text-[15px]">AI IMAGE INVESTIGATION</p>
+        <p className="font-mono text-[13px] tracking-[0.25em] text-sky md:text-[15px]">AI IMAGE DETECTION</p>
         <h1 className="mt-5 text-[34px] font-extrabold leading-[1.25] tracking-[-0.02em] md:text-[58px]">
           이거 진짜예요?
           <br />
-          사진 속 AI 흔적을 수사합니다
+          사진 속 AI 흔적을 탐지합니다
         </h1>
         <p className="mx-auto mt-5 max-w-2xl text-[16px] leading-relaxed text-white/80 md:text-[20px]">
           4개 검사 엔진이 한 장의 사진을 함께 살펴보고, 판정과 근거를 리포트로 보여 드려요.
@@ -26,7 +26,7 @@ export function Hero({ children }: { children: ReactNode }) {
 
 const ENGINES = [
   { n: "01", name: "딥러닝 판별", desc: "사진 전체의 질감과 경계를 봐요. 촬영 정보가 지워져도 픽셀만으로 판단해요.", role: "점수의 기준" },
-  { n: "02", name: "촬영 정보 · AI 서명", desc: "EXIF 카메라 기록과 C2PA AI 생성 서명을 확인해요. 남아 있으면 가장 확실한 증거예요.", role: "+5 / −15 가감" },
+  { n: "02", name: "촬영 정보 · AI 서명", desc: "EXIF 카메라 기록과 C2PA AI 생성 서명을 확인해요. 남아 있으면 가장 확실한 근거예요.", role: "+5 / −15 가감" },
   { n: "03", name: "편집 흔적 (ELA)", desc: "다시 압축했을 때의 오차로 사진 일부만 고친 위치를 지도로 보여 줘요.", role: "참고" },
   { n: "04", name: "주파수 분석 (FFT)", desc: "사진을 주파수로 바꿔 고주파 분포를 수치로 보여 줘요.", role: "참고" },
 ];
@@ -35,7 +35,7 @@ export function Engines() {
   return (
     <section id="how" className="mx-auto max-w-6xl scroll-mt-6 px-5 pt-20">
       <h2 className="text-[26px] font-bold tracking-[-0.01em] md:text-[34px]">4개 검사 엔진이 함께 봅니다</h2>
-      <p className="mt-2 text-[16px] text-muted md:text-[18px]">하나만 보면 그 방법의 약점에 속아요. 서로 다른 단서를 모아 판정합니다.</p>
+      <p className="mt-2 text-[16px] text-muted md:text-[18px]">하나만 보면 그 방법의 약점에 속아요. 서로 다른 신호를 모아 판정합니다.</p>
       <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {ENGINES.map((e) => (
           <li key={e.n} className="flex flex-col rounded-[14px] border border-line bg-white p-6">

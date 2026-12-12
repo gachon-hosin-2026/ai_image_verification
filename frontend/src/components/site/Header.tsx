@@ -1,5 +1,5 @@
 // 화면 맨 위 남색 머리 줄
-// 1. 왼쪽: 로고(돋보기) + 서비스 이름(lib/brand.ts) + 부제 → 누르면 첫 화면으로
+// 1. 왼쪽: 로고(스캔 아이콘) + 서비스 이름(lib/brand.ts) + 부제 → 누르면 첫 화면으로
 // 2. 첫 화면·기록 화면(variant="home"): 오른쪽에 메뉴 (검사하기 / 검사 기록 / 작동 방식 / 정확도)
 //    → 작동 방식·정확도는 첫 화면 아래 구역으로 스크롤 (onNav 가 처리)
 // 3. 리포트 화면(variant="report"): 같은 메뉴 + 넓은 화면(lg 이상)에서는 검사번호 입력칸도 → Enter 로 그 검사번호의 리포트를 엶
@@ -7,7 +7,7 @@
 // 4. 서버 상태는 로고 옆 작은 점 (초록 실제 판별 / 노랑 시험용 Mock / 빨강 연결 안 됨), 마우스를 올리면 설명
 "use client";
 
-import { ZoomIn } from "lucide-react";
+import { ScanEye } from "lucide-react";
 import { useState } from "react";
 import { APP_NAME, APP_SUB } from "@/lib/brand";
 import { useHealth } from "@/lib/useHealth";
@@ -38,7 +38,7 @@ export function Header({
     <header className="bg-navy text-white">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-5 md:h-[76px]">
         <button type="button" onClick={() => onNav("home")} aria-label={`${APP_NAME} 첫 화면으로`} className={`flex shrink-0 items-center gap-2.5 rounded-card ${FOCUS}`}>
-          <ZoomIn size={28} strokeWidth={2.4} className="text-sky" aria-hidden="true" />
+          <ScanEye size={28} strokeWidth={2.4} className="text-sky" aria-hidden="true" />
           <span className="text-[24px] font-extrabold tracking-tight">{APP_NAME}</span>
           <span className="hidden text-[14px] text-white/60 sm:inline">{APP_SUB}</span>
         </button>
