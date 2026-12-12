@@ -38,6 +38,24 @@ html {
   color-scheme: light;
 }
 
+/* 누를 수 있는 것 위에서는 손가락 커서
+   1. Tailwind v4 는 버튼 커서를 기본 화살표로 둠 → 버튼·탭·링크처럼 누르는 요소는 모두 pointer 로 되돌림
+   2. 누를 수 없는(disabled) 버튼은 금지 표시 */
+@layer base {
+  button:not(:disabled),
+  [role="button"],
+  [role="tab"],
+  [role="radio"],
+  a[href],
+  label:has(input[type="checkbox"]),
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
 body {
   background: var(--color-bg);
   color: var(--color-text);
