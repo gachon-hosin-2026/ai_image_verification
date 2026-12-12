@@ -4,7 +4,8 @@
 // 3. 검사번호로 찾기: 예전 리포트의 검사번호 → onLookup (서버에 저장된 결과를 다시 불러옴)
 // 4. 동의 체크 없이 바로 검사함 → 사진을 넣자마자 막히는 일이 없게. 대신 "외부로 보내지 않음" 안내를 아래에 한 줄로 보여줌
 //    → 학습 데이터 동의는 여기서 받지 않음 (결과 화면 피드백 카드에서 따로 받음)
-// 5. 입수 경로(어디서 받은 사진인지)는 선택. 사진을 넣으면 바로 검사가 시작되니 사진 넣는 곳 위에 크게 둠
+// 5. 입수 경로(어디서 받은 사진인지)는 파일 탭에서만 선택. 사진을 넣으면 바로 검사가 시작되니 사진 넣는 곳 위에 크게 둠
+//    → 사진 주소 탭은 묻지 않고 주소로 정함 (SNS 도메인 → SNS, 그 밖 → 웹사이트, lib/sources.ts 의 sourceFromUrl)
 //    → 고르면 리포트와 피드백에 같이 표시·저장 (lib/sources.ts), 고른 값은 다음 방문 때도 기억 (lib/lastPick.ts)
 // 6. 분석 중에는 미리보기 위에 스캔 라인과 "검사 중… N초"
 "use client";
@@ -12,7 +13,7 @@
 import { ArrowRight, Lock, Upload } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { lastPick } from "@/lib/lastPick";
-import { SOURCES, type SourceType } from "@/lib/sources";
+import { SOURCES, sourceFromUrl, type SourceType } from "@/lib/sources";
 import { Analyzing, checkImage } from "./checkImage";
 
 type Tab = "file" | "url" | "id";
@@ -69,7 +70,8 @@ export function UploadPanel({
   const sendUrl = () => {
     const v = url.trim();
     if (v.length < 4 || !ready()) return;
-    onUrl(/^https?:\/\//i.test(v) ? v : `https://${v}`, source);
+    const full = /^https?:\/\//i.test(v) ? v : `https://${v}`;
+    onUrl(full, sourceFromUrl(full));
   };
 
   // Ctrl+V 붙여넣기: 이미지면 파일 검사, http 주소면 사진 주소 탭에 채움
@@ -116,8 +118,8 @@ export function UploadPanel({
       </div>
 
       <div className="p-5 md:p-10">
-        {/* 입수 경로 (파일·주소 탭) — 사진을 넣으면 바로 검사가 시작되니 먼저 보이게 위에 둠 */}
-        {tab !== "id" && (
+        {/* 입수 경로 (파일 탭만) — 사진을 넣으면 바로 검사가 시작되니 먼저 보이게 위에 둠 */}
+        {tab === "file" && (
           <div className="mb-6">
             <p className="text-[17px] font-semibold md:text-[18px]">
               어디서 받은 사진인가요? <span className="text-[14px] font-normal text-muted md:text-[15px]">선택 · 고르면 점수 읽는 법을 같이 알려드려요</span>

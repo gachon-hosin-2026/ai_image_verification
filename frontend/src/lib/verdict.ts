@@ -60,7 +60,8 @@ function metaInfo(r: AnalysisResult) {
     capped: note !== "",
     original: Number(note.match(/원래 ([+-]?\d+)점/)?.[1] ?? 0),
     c2pa: clean.startsWith("C2PA"), // C2PA 서명·읽기 결과 (stage1 의 DETAIL_C2PA_*)
-    editing: clean.startsWith("편집 프로그램"), // 편집 프로그램 흔적 (DETAIL_EDITING, DETAIL_EDITING_CAMERA)
+    editing: clean.startsWith("편집 프로그램") || clean.startsWith("삼성 갤러리 편집기"), // 편집 흔적 (DETAIL_EDITING, DETAIL_EDITING_CAMERA, DETAIL_SAMSUNG_EDIT)
+    samsung: clean.startsWith("삼성 갤러리 편집기"), // 삼성 갤러리 편집기로 저장 (PR #84 의 DETAIL_SAMSUNG_EDIT)
     editingCamera: clean.includes("카메라 촬영 정보는 있지만"),
     empty: clean.startsWith("정보 없음"), // DETAIL_NEUTRAL
   };
@@ -74,6 +75,7 @@ function metaSentence(r: AnalysisResult): { tone: Tone; text: string } {
   if (meta > 0)
     return { tone: "good", text: m.c2pa ? "파일 안에 카메라로 찍었다는 서명(C2PA)이 남아 있어요." : "파일 안에 카메라로 찍은 기록이 남아 있어요." };
   if (m.editingCamera) return { tone: "none", text: "카메라 기록은 있지만 편집 프로그램을 거친 흔적이 있어서 점수에 더하지 않았어요." };
+  if (m.samsung) return { tone: "none", text: "삼성 갤러리에서 편집한 흔적이 있어서 촬영 정보는 점수에 더하지 않았어요." };
   if (m.editing) return { tone: "none", text: "편집 프로그램을 거친 사진이라 촬영 정보는 점수에 쓰지 않았어요." };
   if (m.empty) return { tone: "none", text: "촬영 정보가 없어서 사진만 보고 판단했어요." };
   return { tone: "none", text: "촬영 정보는 점수에 쓰지 않고 사진만 보고 판단했어요." };
@@ -165,9 +167,13 @@ export function engineRows(r: AnalysisResult, dlReady: boolean, source?: SourceT
   } else if (m.editing) {
     exifRow = {
       name: "EXIF 촬영 정보",
-      result: "편집 프로그램 흔적",
+      result: m.samsung ? "갤러리 편집 흔적" : "편집 프로그램 흔적",
       tone: "none",
-      detail: m.editingCamera ? "카메라 기록은 있지만 편집 프로그램을 거쳐 더하지 않음" : "편집 프로그램으로 저장된 사진",
+      detail: m.samsung
+        ? "삼성 갤러리 편집기로 저장됨 · 어떤 편집인지는 알 수 없음"
+        : m.editingCamera
+          ? "카메라 기록은 있지만 편집 프로그램을 거쳐 더하지 않음"
+          : "편집 프로그램으로 저장된 사진",
       score: "±0",
       signal: false,
     };

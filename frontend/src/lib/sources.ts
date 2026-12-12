@@ -44,3 +44,16 @@ export const SOURCES: SourceInfo[] = [
 export function findSource(id?: string | null): SourceInfo | undefined {
   return SOURCES.find((s) => s.id === id);
 }
+
+// 링크로 검사할 때의 출처 (사용자에게 묻지 않고 주소로 정함)
+// 1. 링크면 "직접 촬영·카카오톡·화면 캡처" 는 해당하지 않음 → SNS 도메인이면 sns, 그 밖은 web
+// 2. 주소를 읽지 못하면 web
+const SNS_HOSTS = ["instagram.com", "facebook.com", "fb.com", "x.com", "twitter.com", "threads.net", "threads.com", "tiktok.com", "pinterest.com", "reddit.com", "band.us"];
+export function sourceFromUrl(url: string): SourceType {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return SNS_HOSTS.some((h) => host === h || host.endsWith(`.${h}`)) ? "sns" : "web";
+  } catch {
+    return "web";
+  }
+}
