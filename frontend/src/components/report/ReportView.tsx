@@ -1,8 +1,10 @@
 // 검사 리포트 화면 (분석 결과 · 기록 다시 열기 · 검사번호로 찾기 모두 이 화면)
-// 1. 위 카드: 점수 원형 게이지 + 등급 알약 + 의심 신호 개수·조작 범위 + 결론 한 문장 + 파일·입수 경로·검사번호(옆에 복사), 오른쪽에 [결과 이미지 저장] [다른 사진 검사] + 검사 기록 보기
+// 1. 위 카드: 검사한 사진 썸네일(누르면 크게) + 점수 원형 게이지 + 등급 알약 + 의심 신호 개수·조작 범위 + 결론 한 문장 + 파일(링크)·입수 경로·검사번호(옆에 복사)
+//    → 그 아래 버튼 한 줄: [결과 이미지 저장] [다른 사진 검사] 검사 기록 보기
 // 2. 왼쪽 탭: 탐지 결과(5개 항목 표) / 세부 정보(점수 계산·재압축 확인·수치) / 의심 영역 지도(사진 비교)
 //    → 부분 편집 의심이고 지도가 있으면 [의심 영역 지도] 탭으로 처음 열림
-// 3. 오른쪽: 수사 요약(점 색 + 한 문장) → 이렇게 해 보세요 → 참고 안내
+//    → 링크로 검사했으면 "링크에서 가져온 사진" 이라고 적음 → 페이지의 대표 사진 1장만 가져오니 엉뚱한 사진(로고 등)을 검사했는지 바로 알 수 있게
+// 3. 오른쪽: 결과 요약(점 색 + 한 문장) → 이렇게 해 보세요 → 참고 안내
 // 4. 그 아래 피드백 설문 (학습 데이터 동의는 파일로 올린 사진일 때만)
 // 5. Mock(시험용 임시 결과)이면 점수·등급을 회색으로, 결론 대신 "AI 판별 모델이 연결되지 않았어요" → 가짜 판정이 진짜처럼 보이지 않음
 // 6. 결과 이미지 = 공유용 카드 PNG (lib/shareCard.ts) → 링크는 접근 키가 없는 사람에게 안 열려서 이미지로 공유
@@ -12,6 +14,7 @@
 import { Check, Copy, Download, History, LoaderCircle, RotateCcw } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
+import { assetUrl } from "@/lib/api";
 import { saveCard } from "@/lib/shareCard";
 import { GRADE_INFO } from "@/lib/grade";
 import { findSource, type SourceType } from "@/lib/sources";
@@ -39,6 +42,7 @@ export function ReportView({
   sourceType,
   upload,
   photo,
+  fromUrl,
   onNew,
   onHistory,
 }: {
@@ -47,7 +51,8 @@ export function ReportView({
   fileName?: string;
   sourceType?: SourceType;
   upload: boolean; // 파일로 올린 사진인지 (피드백 동의 칸)
-  photo?: string; // 방금 올린 사진의 미리보기 주소 (결과 이미지 썸네일)
+  photo?: string; // 방금 올린 사진의 미리보기 주소 (없으면 서버에 저장된 원본을 씀)
+  fromUrl?: boolean; // 링크로 검사했는지
   onNew: () => void;
   onHistory: () => void;
 }) {
@@ -65,6 +70,8 @@ export function ReportView({
 
   const [saving, setSaving] = useState<"idle" | "busy" | "done" | "fail">("idle");
   const lines = summary(result, dlReady);
+  const original = result.visual_artifacts.original_url;
+  const shot = photo ?? (original ? assetUrl(original) : undefined); // 검사한 사진
 
   const copyId = async () => {
     try {
@@ -79,7 +86,7 @@ export function ReportView({
   const saveImage = async () => {
     setSaving("busy");
     try {
-      const r = await saveCard({ result, mock, signals, total: rows.length, lines, photo });
+      const r = await saveCard({ result, mock, signals, total: rows.length, lines, photo: shot });
       setSaving(r === "cancelled" ? "idle" : "done");
       if (r !== "cancelled") setTimeout(() => setSaving("idle"), 2500);
     } catch {
@@ -91,7 +98,18 @@ export function ReportView({
     <div className="mx-auto max-w-6xl px-4 py-8 md:px-5 md:py-12">
       {/* 위 카드: 결론 */}
       <section className="flex flex-col gap-6 rounded-[20px] border border-line bg-white p-6 md:flex-row md:items-center md:gap-10 md:p-10">
-        <Ring score={result.authenticity_score} color={color} />
+        <div className="flex shrink-0 items-center justify-center gap-6 md:gap-8">
+          {shot && (
+            <a href={shot} target="_blank" rel="noreferrer" className="group flex w-[120px] flex-col items-center gap-2 outline-none md:w-[150px]" title="크게 보기">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={shot} alt="검사한 사진" className="aspect-square w-full rounded-[12px] border border-line object-cover transition-opacity group-hover:opacity-90 group-focus-visible:ring-4 group-focus-visible:ring-brand/30" />
+              <span className={`text-center text-[13px] leading-snug md:text-[14px] ${fromUrl ? "font-semibold text-brand" : "text-muted"}`}>
+                {fromUrl ? "링크에서 가져온 사진" : "검사한 사진"}
+              </span>
+            </a>
+          )}
+          <Ring score={result.authenticity_score} color={color} />
+        </div>
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[15px] text-muted md:text-[17px]">
             <span className="rounded-[8px] px-3 py-1 text-[15px] font-bold md:text-[17px]" style={{ background: `color-mix(in srgb, ${color} 14%, white)`, color }}>
@@ -113,7 +131,7 @@ export function ReportView({
           </h1>
           {mock && <p className="mt-1 text-[15px] text-muted">지금 점수는 화면 확인용 임시 값이에요. 판단에 쓰지 마세요.</p>}
           <dl className="mt-4 flex flex-wrap gap-x-7 gap-y-1.5 text-[15px] md:text-[17px]">
-            {fileName && <Meta k="파일" v={fileName} />}
+            {fileName && <Meta k={fromUrl ? "링크" : "파일"} v={fileName} />}
             {source && <Meta k="입수 경로" v={source.short} />}
             <Meta k="검사번호" v={result.analysis_id} mono>
               <button
@@ -126,23 +144,24 @@ export function ReportView({
               </button>
             </Meta>
           </dl>
-        </div>
-        <div className="flex shrink-0 flex-col gap-3 md:w-64">
-          <button
-            onClick={saveImage}
-            disabled={saving === "busy"}
-            className="flex h-14 items-center justify-center gap-2 rounded-[12px] bg-brand text-[17px] font-bold text-white outline-none focus-visible:ring-4 focus-visible:ring-brand/30 disabled:opacity-70"
-          >
-            {saving === "busy" ? <LoaderCircle size={18} className="animate-spin" /> : saving === "done" ? <Check size={18} /> : <Download size={18} />}
-            {saving === "busy" ? "만드는 중…" : saving === "done" ? "저장했어요" : "결과 이미지 저장"}
-          </button>
-          <button onClick={onNew} className="flex h-14 items-center justify-center gap-2 rounded-[12px] border border-line bg-white text-[17px] outline-none hover:bg-inset focus-visible:ring-4 focus-visible:ring-brand/20">
-            <RotateCcw size={18} /> 다른 사진 검사
-          </button>
-          <button onClick={onHistory} className="flex h-9 items-center justify-center gap-1.5 rounded-card text-[15px] text-muted outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-brand/30">
-            <History size={16} /> 검사 기록 보기
-          </button>
-          {saving === "fail" && <p className="text-center text-[14px] text-danger">이미지를 만들지 못했어요. 화면을 캡처해 주세요.</p>}
+          {/* 버튼 (결론 글 아래 한 줄) */}
+          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+            <button
+              onClick={saveImage}
+              disabled={saving === "busy"}
+              className="flex h-12 items-center justify-center gap-2 rounded-[12px] bg-brand px-6 text-[16px] font-bold text-white outline-none focus-visible:ring-4 focus-visible:ring-brand/30 disabled:opacity-70 md:h-[52px] md:text-[17px]"
+            >
+              {saving === "busy" ? <LoaderCircle size={18} className="animate-spin" /> : saving === "done" ? <Check size={18} /> : <Download size={18} />}
+              {saving === "busy" ? "만드는 중…" : saving === "done" ? "저장했어요" : "결과 이미지 저장"}
+            </button>
+            <button onClick={onNew} className="flex h-12 items-center justify-center gap-2 rounded-[12px] border border-line bg-white px-6 text-[16px] outline-none md:h-[52px] md:text-[17px] hover:bg-inset focus-visible:ring-4 focus-visible:ring-brand/20">
+              <RotateCcw size={18} /> 다른 사진 검사
+            </button>
+            <button onClick={onHistory} className="flex h-10 items-center justify-center gap-1.5 rounded-card px-2 text-[15px] text-muted outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-brand/30">
+              <History size={16} /> 검사 기록 보기
+            </button>
+          </div>
+          {saving === "fail" && <p className="mt-2 text-[14px] text-danger">이미지를 만들지 못했어요. 화면을 캡처해 주세요.</p>}
         </div>
       </section>
 
@@ -190,7 +209,7 @@ export function ReportView({
         {/* 오른쪽 */}
         <aside className="flex flex-col gap-5">
           <section className="rounded-[20px] border border-line bg-white p-6">
-            <h2 className="text-[19px] font-bold">수사 요약</h2>
+            <h2 className="text-[19px] font-bold">결과 요약</h2>
             <ul className="mt-4 flex flex-col gap-3.5">
               {lines.map((s) => (
                 <li key={s.text} className="flex gap-3 text-[16px] leading-relaxed md:text-[17px]">
@@ -211,7 +230,7 @@ export function ReportView({
             </ul>
           </section>
           <p className="px-1 text-[14px] leading-relaxed text-muted">
-            AIPI 결과는 판단을 돕는 참고 정보이며 진위를 확정하지 않습니다. 점수는 딥러닝 판별에 촬영 정보·AI 서명 가감을 더한 값이에요.
+            검사 결과는 판단을 돕는 참고 정보이며 진위를 확정하지 않습니다. 점수는 딥러닝 판별에 촬영 정보·AI 서명 가감을 더한 값이에요.
           </p>
         </aside>
       </div>
@@ -234,7 +253,7 @@ function Ring({ score, color }: { score: number; color: string }) {
   const r = 54;
   const c = 2 * Math.PI * r;
   return (
-    <div className="relative mx-auto size-[150px] shrink-0 md:size-[170px]" role="img" aria-label={`100점 만점에 ${score}점, 높을수록 실제 사진에 가까움`}>
+    <div className="relative size-[150px] shrink-0 md:size-[170px]" role="img" aria-label={`100점 만점에 ${score}점, 높을수록 실제 사진에 가까움`}>
       <svg viewBox="0 0 128 128" className="size-full -rotate-90">
         <circle cx="64" cy="64" r={r} fill="none" stroke="#e5e9f0" strokeWidth="11" />
         <motion.circle

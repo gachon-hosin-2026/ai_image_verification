@@ -1,4 +1,4 @@
-// 분석 결과를 리포트 화면의 쉬운 말로 바꾸는 코드 (결론 문장, 수사 요약, 탐지 결과 표)
+// 분석 결과를 리포트 화면의 쉬운 말로 바꾸는 코드 (결론 문장, 결과 요약, 탐지 결과 표)
 // 1. 백엔드 응답 형식은 그대로 두고 화면에서만 해석함 → 판정 기준은 백엔드(stage4·stage5)와 같은 값을 씀
 //    → 딥러닝 실사 확률 구간 0.80 / 0.55 / 0.30 (lib/breakdown.ts 의 dlTierColor 와 같음), 메타데이터 상태 -1 / 0 / +1, 조작 범위
 // 2. EXIF 와 C2PA 는 백엔드가 한 줄(breakdown 의 "EXIF 메타데이터")로 보냄 → 설명(detail)에 "C2PA" 가 있으면 C2PA 줄로 나눠서 보여줌
@@ -66,7 +66,7 @@ function metaInfo(r: AnalysisResult) {
   };
 }
 
-// 수사 요약의 촬영 정보 문장 (백엔드 stage1_metadata.py 의 DETAIL_* 문구 기준)
+// 결과 요약의 촬영 정보 문장 (백엔드 stage1_metadata.py 의 DETAIL_* 문구 기준)
 function metaSentence(r: AnalysisResult): { tone: Tone; text: string } {
   const meta = r.metrics.meta_status_code;
   const m = metaInfo(r);
@@ -79,7 +79,7 @@ function metaSentence(r: AnalysisResult): { tone: Tone; text: string } {
   return { tone: "none", text: "촬영 정보는 점수에 쓰지 않고 사진만 보고 판단했어요." };
 }
 
-// 수사 요약 (점 색 + 한 문장)
+// 결과 요약 (점 색 + 한 문장)
 export function summary(r: AnalysisResult, dlReady: boolean): { tone: Tone; text: string }[] {
   const out: { tone: Tone; text: string }[] = [];
   const p = r.metrics.dl_human_prob;

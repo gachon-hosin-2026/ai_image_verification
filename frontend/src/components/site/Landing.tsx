@@ -78,7 +78,7 @@ export function Footer() {
   return (
     <footer className="mx-auto mt-20 max-w-6xl px-5 pb-12">
       <div className="flex flex-col gap-2 border-t border-line pt-8 text-[14px] text-muted md:flex-row md:justify-between">
-        <p>AIPI 결과는 판단을 돕는 참고 정보이며 사진의 진위를 확정하지 않습니다.</p>
+        <p>검사 결과는 판단을 돕는 참고 정보이며 사진의 진위를 확정하지 않습니다.</p>
         <p>호신팀 · 가천대학교 실무프로젝트</p>
       </div>
     </footer>

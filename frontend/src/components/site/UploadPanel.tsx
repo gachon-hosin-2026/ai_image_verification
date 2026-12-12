@@ -206,7 +206,8 @@ export function UploadPanel({
 
         {tab === "url" && (
           <Line
-            label="기사·게시글 주소나 사진 주소를 붙여넣으세요. 대표 사진을 찾아 검사해요."
+            label="기사·게시글 주소나 사진 주소를 붙여넣으세요."
+            note="페이지의 대표 사진 1장을 검사해요. 원하는 사진이 아니면 사진을 직접 저장해서 [파일] 탭으로 올려 주세요. 인스타그램처럼 로그인이 필요한 곳은 잘 안 될 수 있어요."
             value={url}
             onChange={setUrl}
             placeholder="https://"
@@ -233,7 +234,7 @@ export function UploadPanel({
         {/* 외부로 보내지 않음 안내 (파일·주소 탭) */}
         {tab !== "id" && (
           <p className="mt-4 flex items-center justify-center gap-1.5 text-[14px] text-muted">
-            <Lock size={14} aria-hidden="true" /> 사진은 외부로 보내지 않고 AIPI 서버에서만 분석해요
+            <Lock size={14} aria-hidden="true" /> 사진은 외부로 보내지 않고 이 서비스의 서버에서만 분석해요
           </p>
         )}
 
@@ -246,6 +247,7 @@ export function UploadPanel({
 // 한 줄 입력 + 버튼 (사진 주소 · 검사번호 탭)
 function Line({
   label,
+  note,
   value,
   onChange,
   placeholder,
@@ -256,6 +258,7 @@ function Line({
   footer,
 }: {
   label: string;
+  note?: string;
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
@@ -274,6 +277,7 @@ function Line({
       }}
     >
       <p className="text-[16px] font-medium">{label}</p>
+      {note && <p className="mt-1.5 text-[14px] leading-relaxed text-muted">{note}</p>}
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <input
           autoFocus

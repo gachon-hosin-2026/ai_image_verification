@@ -1,10 +1,10 @@
 // 결과 이미지 카드 만들기 (리포트의 [결과 이미지 저장] 버튼)
 // 1. 화면을 캡처하지 않고 Canvas 에 공유용 카드를 따로 그림 → 화면 크기와 상관없이 늘 같은 모양 (세로 1080×1350, 인스타·카톡 미리보기 비율)
-// 2. 내용: AIPI 머리 줄 · 날짜 / 사진 썸네일(있을 때만, 작게) + 점수 원 / 등급 · 결론 / 의심 신호 개수 · 조작 범위 / 수사 요약 / 이렇게 해 보세요 / 검사번호 · 참고용 안내
+// 2. 내용: 서비스 이름 머리 줄 · 날짜 / 검사한 사진 썸네일(작게) + 점수 원 / 등급 · 결론 / 의심 신호 개수 · 조작 범위 / 결과 요약 / 이렇게 해 보세요 / 검사번호 · 참고용 안내
 // 3. 색은 globals.css 의 변수 값을 읽어서 씀 → 화면과 같은 색. Canvas 는 var(--…) 를 못 읽어서 실제 색 값으로 바꿈
 // 4. 휴대폰(손가락 터치 화면)에서는 공유 창을 열어 카톡 등으로 바로 보냄, 컴퓨터에서는 PNG 파일로 내려받음
 // 5. "참고용이며 진위를 확정하지 않음" 문구는 항상 넣음 → 이미지만 돌아다녀도 확정 판정처럼 읽히지 않게
-import { APP_NAME, APP_SUB } from "./brand";
+import { APP_NAME, APP_SUB, FILE_PREFIX } from "./brand";
 import { GRADE_INFO } from "./grade";
 import type { AnalysisResult } from "./types";
 import { SCOPE_TEXT, TONE_COLOR, VERDICT, type Tone } from "./verdict";
@@ -20,8 +20,8 @@ export interface CardInput {
   mock: boolean;
   signals: number; // 의심 신호가 나온 항목 수
   total: number; // 전체 항목 수
-  lines: { tone: Tone; text: string }[]; // 수사 요약
-  photo?: string; // 미리보기 사진 주소 (파일로 올린 사진일 때만)
+  lines: { tone: Tone; text: string }[]; // 결과 요약
+  photo?: string; // 검사한 사진 주소 (방금 올린 미리보기 또는 서버에 저장된 원본)
 }
 
 // "var(--color-safe)" → "#15803d"
@@ -71,6 +71,8 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
+    // 다른 주소(백엔드를 따로 둔 경우)의 사진은 CORS 로 받음 → 허용 안 되면 사진 없이 그림 (그대로 그리면 캔버스를 저장할 수 없게 됨)
+    if (!src.startsWith("blob:") && !src.startsWith("data:") && new URL(src, location.href).origin !== location.origin) img.crossOrigin = "anonymous";
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = src;
@@ -204,7 +206,7 @@ export async function drawCard(c: CardInput): Promise<Blob> {
   ctx.fillStyle = line;
   ctx.fillRect(PAD, y, W - PAD * 2, 2);
 
-  // 수사 요약
+  // 결과 요약
   y += 52;
   ctx.font = `500 32px ${SANS}`;
   const lines = mock ? [{ tone: "none" as Tone, text: "점수는 화면 확인용 임시 값이에요. 판단에 쓰지 마세요." }] : c.lines;
@@ -247,7 +249,7 @@ export async function drawCard(c: CardInput): Promise<Blob> {
   ctx.font = `500 24px ${MONO}`;
   ctx.fillText(r.analysis_id, PAD + lw, by);
   ctx.font = `500 26px ${SANS}`;
-  ctx.fillText("AIPI 결과는 판단을 돕는 참고 정보이며 진위를 확정하지 않습니다.", PAD, by + 44);
+  ctx.fillText("검사 결과는 판단을 돕는 참고 정보이며 진위를 확정하지 않습니다.", PAD, by + 44);
 
   return new Promise((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("이미지를 만들지 못했어요."))), "image/png"),
@@ -257,7 +259,7 @@ export async function drawCard(c: CardInput): Promise<Blob> {
 // 카드를 만들어 휴대폰이면 공유 창, 컴퓨터면 파일 내려받기
 export async function saveCard(c: CardInput): Promise<"shared" | "saved" | "cancelled"> {
   const blob = await drawCard(c);
-  const name = `AIPI_검사결과_${c.result.analysis_id.slice(0, 8)}.png`;
+  const name = `${FILE_PREFIX}_검사결과_${c.result.analysis_id.slice(0, 8)}.png`;
   const file = new File([blob], name, { type: "image/png" });
   const touch = window.matchMedia("(pointer: coarse)").matches;
   if (touch && navigator.canShare?.({ files: [file] })) {

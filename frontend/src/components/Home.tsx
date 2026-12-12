@@ -197,6 +197,7 @@ export function Home() {
             sourceType={sourceType}
             upload={method === "file"}
             photo={blob?.url}
+            fromUrl={method === "url"}
             onNew={goHome}
             onHistory={() => nav("history")}
           />
