@@ -212,11 +212,12 @@ def _raise(exc_type):
         (lambda req: httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html><p>no image</p></html>"),
          "페이지에서 분석할 이미지를 찾지 못했습니다."),
         (lambda req: httpx.Response(404), "URL에서 콘텐츠를 가져오지 못했습니다. (HTTP 404)"),
+        (lambda req: httpx.Response(403), "이 사이트는 외부에서 사진을 가져가는 것을 막고 있습니다. 사진을 저장한 뒤 파일로 올려 주세요."),
         (lambda req: httpx.Response(302, headers={"location": str(req.url)}), "리다이렉트 횟수가 너무 많습니다."),
         (_raise(httpx.ReadTimeout), "URL 응답 시간이 초과되었습니다."),
         (_raise(httpx.ConnectError), "URL에 연결하지 못했습니다."),
     ],
-    ids=["no-image", "http-404", "redirect-loop", "timeout", "connect-error"],
+    ids=["no-image", "http-404", "http-403-blocked", "redirect-loop", "timeout", "connect-error"],
 )
 def test_image_extract_failed(client, auth, fake_web, handler, message):
     fake_web(handler)
