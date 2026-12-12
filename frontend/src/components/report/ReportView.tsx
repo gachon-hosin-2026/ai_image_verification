@@ -201,9 +201,7 @@ export function ReportView({
             )}
           </section>
 
-          <ul>
-            <FeedbackCard result={result} sourceType={sourceType} upload={upload} />
-          </ul>
+          <FeedbackCard result={result} sourceType={sourceType} upload={upload} />
         </div>
 
         {/* 오른쪽 */}
