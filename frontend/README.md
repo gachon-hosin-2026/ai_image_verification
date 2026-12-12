@@ -42,14 +42,14 @@ BACKEND_URL=https://xodus217.taile57f46.ts.net    # 공용 서버에 붙이기 (
 | `src/app/globals.css` | 색·모양 디자인 토큰. **전체 색을 바꾸려면 여기만** |
 | `src/app/layout.tsx` | 폰트(Pretendard, Geist Mono), 페이지 제목 |
 | `next.config.ts` | 백엔드 프록시 주소·업로드 한도 |
-| `src/components/Home.tsx` | 메인 화면. 분석 흐름, 첫 화면 / 검사 기록 / 리포트 전환, 주소창 `?id=검사번호` |
-| `src/components/site/Header.tsx` | 남색 머리 줄 (로고, 메뉴, 서버 상태 점, 리포트 화면의 검사번호 입력칸) |
-| `src/components/site/UploadPanel.tsx` | 첫 화면 검사 패널 (파일 · 사진 주소 · 검사번호로 찾기, 입수 경로, 분석 동의) |
+| `src/components/Home.tsx` | 메인 화면. 분석 흐름, 첫 화면 / 검사 기록 / 리포트 전환, 주소창 (`/` · `/?view=history` · `/?id=검사번호`, 뒤로 가기 지원) |
+| `src/components/site/Header.tsx` | 남색 머리 줄 (로고, 메뉴, 서버 상태 점, 좁은 화면은 ☰ 메뉴) |
+| `src/components/site/UploadPanel.tsx` | 첫 화면 검사 패널 (파일 · 사진 주소 · 검사번호로 찾기, 파일 탭의 입수 경로) |
 | `src/components/site/Landing.tsx` | 첫 화면 제목, 4개 검사 엔진, 정확도 숫자, 바닥글 |
 | `src/components/report/ReportView.tsx` | 검사 리포트 (점수 게이지, 결론, 탐지 결과 표, 결과 요약, 피드백) |
 | `src/components/result/*.tsx` | 리포트 탭 안의 카드 (의심 영역 지도, 점수 계산, 재압축 확인, 세부 수치, 피드백) |
-| `src/components/HistoryView.tsx` | 검사 기록 화면 |
-| `src/components/ui.tsx` | 카드·칩·버튼 공통 부품 |
+| `src/components/HistoryView.tsx` | 검사 기록 화면 (검사번호로 찾기, 등급별 걸러보기, 기록 카드) |
+| `src/components/ui.tsx` | 공통 부품 (리포트 카드 Panel, 의심 영역 지도용 카드·버튼) |
 | `src/lib/api.ts` | 백엔드 API 호출 |
 | `src/lib/types.ts` | API 응답 타입 (백엔드 스키마와 1:1) |
 | `src/lib/grade.ts` | 등급·조작 범위의 한국어 이름과 색 |

@@ -1,4 +1,4 @@
-// 여러 화면에서 같이 쓰는 기본 부품 (카드, 칩, 버튼, NEW 배지)
+// 여러 화면에서 같이 쓰는 기본 부품 (리포트 카드 Panel, 의심 영역 지도용 카드·무대·제목줄·버튼)
 // 1. 카드 구조: 바깥 카드(흰 바탕 + 얇은 테두리) → 안쪽 무대(stage) → 아래 제목줄 → 버튼 줄
 // 2. 모양을 바꾸고 싶으면 여기만 고치면 모든 카드에 같이 적용됨
 "use client";
@@ -40,6 +40,23 @@ export function Stage({
       {badge && <div className="absolute left-4 top-4 z-10">{badge}</div>}
       {children}
     </div>
+  );
+}
+
+// 리포트 화면용 카드 (흰 바탕 + 테두리, 위에 제목·설명 → 내용)
+// 1. 세부 정보 탭의 점수 계산·재압축 테스트·세부 수치가 같이 씀 → 결과 요약·피드백 카드와 같은 글자 크기
+export function Panel({ title, sub, right, children, className = "" }: { title: string; sub?: string; right?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={`min-w-0 rounded-[16px] border border-line bg-white p-5 md:p-6 ${className}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-[17px] font-bold md:text-[18px]">{title}</h3>
+          {sub && <p className="mt-1 text-[14px] leading-relaxed text-muted md:text-[15px]">{sub}</p>}
+        </div>
+        {right}
+      </div>
+      <div className="mt-5">{children}</div>
+    </section>
   );
 }
 
@@ -88,62 +105,5 @@ export function ActionButton({
     >
       {children}
     </motion.button>
-  );
-}
-
-// 알약 모양 필터 칩. 선택된 칩의 배경이 미끄러지듯 이동함(layoutId)
-// 1. disabled 면 흐리게 보이고 누를 수 없음 (예: 아직 가지 않은 단계)
-export function Chip({
-  label,
-  active,
-  onClick,
-  group,
-  disabled,
-}: {
-  label: string;
-  active: boolean;
-  onClick: () => void;
-  group: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={`relative flex h-7 shrink-0 items-center rounded-full px-3 text-[13px] transition-colors disabled:opacity-40 ${FOCUS} ${
-        active ? "text-brand" : "bg-chip text-muted enabled:hover:text-text"
-      }`}
-    >
-      {active && (
-        <motion.span
-          layoutId={`chip-${group}`}
-          className="absolute inset-0 rounded-full bg-brand-soft ring-1 ring-brand/30"
-          transition={{ type: "spring", stiffness: 400, damping: 32 }}
-        />
-      )}
-      <span className="relative">{label}</span>
-    </button>
-  );
-}
-
-// 손글씨 느낌의 'new' 배지 (참고 사이트 스타일)
-export function NewBadge({ text = "new" }: { text?: string }) {
-  return (
-    <span className="inline-flex h-5 -rotate-3 items-center rounded-[50%] border border-brand/60 px-2 font-mono text-[10px] italic leading-none text-brand">
-      {text}
-    </span>
-  );
-}
-
-// 상태 알약 (예: "분석 완료", "캐시됨")
-export function Pill({ children, color }: { children: ReactNode; color?: string }) {
-  return (
-    <span
-      className="inline-flex h-8 items-center gap-2 rounded-full border border-line bg-inset px-3.5 text-[13px] font-medium"
-      style={color ? { color } : undefined}
-    >
-      {children}
-    </span>
   );
 }

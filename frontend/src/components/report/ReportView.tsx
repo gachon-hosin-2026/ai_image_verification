@@ -188,11 +188,11 @@ export function ReportView({
 
             {tab === "engines" && <EngineTable rows={rows} />}
             {tab === "details" && (
-              <ul className="grid gap-3 p-3 md:grid-cols-2 md:p-4">
+              <div className="flex flex-col gap-4 bg-inset p-3 md:p-5">
                 <BreakdownCard result={result} mock={mock} />
                 <RecompressCard result={result} originMock={mock} />
                 <MetricsCard result={result} mock={mock} />
-              </ul>
+              </div>
             )}
             {tab === "map" && (
               <ul className="p-3 md:p-4">
@@ -205,7 +205,8 @@ export function ReportView({
         </div>
 
         {/* 오른쪽 */}
-        <aside className="flex flex-col gap-5">
+        {/* 좁은 화면에서는 결과 요약을 탭보다 먼저 (order-first) → 가장 중요한 요약이 위 카드 바로 아래에 보임 */}
+        <aside className="order-first flex flex-col gap-5 lg:order-none">
           <section className="rounded-[20px] border border-line bg-white p-6">
             <h2 className="text-[19px] font-bold">결과 요약</h2>
             <ul className="mt-4 flex flex-col gap-3.5">
@@ -276,10 +277,27 @@ function Ring({ score, color }: { score: number; color: string }) {
   );
 }
 
-// 탐지 결과 표 (검사 엔진 · 결과 · 점수 반영)
+// 탐지 결과 (검사 엔진 · 결과 · 점수 반영)
+// 1. 넓은 화면(md 이상)은 표, 좁은 화면은 항목별 카드 → 휴대폰에서 이름·설명이 중간에 끊기지 않게
 function EngineTable({ rows }: { rows: ReturnType<typeof engineRows> }) {
   return (
-    <table className="w-full text-left">
+    <>
+    <ul className="divide-y divide-line md:hidden">
+      {rows.map((r) => (
+        <li key={r.name} className="px-5 py-4">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-[16px] font-semibold">{r.name}</p>
+            <span className={`shrink-0 font-mono text-[16px] ${r.score === "참고" ? "font-sans text-[14px] text-muted" : "font-semibold"}`}>{r.score}</span>
+          </div>
+          {r.sub && <p className="text-[13px] text-muted">{r.sub}</p>}
+          <p className={`mt-2 text-[16px] ${r.tone === "none" ? "text-muted" : "font-semibold"}`} style={r.tone === "none" ? undefined : { color: TONE_COLOR[r.tone] }}>
+            {r.result}
+          </p>
+          {r.detail && <p className="mt-0.5 text-[14px] leading-relaxed text-muted">{r.detail}</p>}
+        </li>
+      ))}
+    </ul>
+    <table className="hidden w-full text-left md:table">
       <thead>
         <tr className="border-b border-line bg-inset text-[14px] text-muted md:text-[16px]">
           <th className="px-4 py-4 font-semibold md:px-7">검사 엔진</th>
@@ -305,5 +323,6 @@ function EngineTable({ rows }: { rows: ReturnType<typeof engineRows> }) {
         ))}
       </tbody>
     </table>
+    </>
   );
 }

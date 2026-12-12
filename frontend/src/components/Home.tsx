@@ -1,6 +1,6 @@
 // 메인 화면 (남색 머리 줄 + 첫 화면 / 검사 기록 / 리포트)
 // 1. 첫 화면: 제목 → 검사 패널(파일 · 사진 주소 · 검사번호로 찾기) → 4개 검사 엔진 → 정확도 → 바닥글
-//    → 결과가 오면 리포트 화면(ReportView)으로 바뀜, 머리 줄도 검사번호 입력칸으로 바뀜
+//    → 결과가 오면 리포트 화면(ReportView)으로 바뀜. 검사번호로 찾기는 검사 기록 화면 위쪽과 검사 패널의 탭에 있음
 // 2. 분석 흐름: 패널에서 파일·URL 입력 → API 호출 → 결과 저장 → 리포트 표시 + 기록에 추가
 // 3. 화면마다 주소가 다름: 첫 화면 / , 검사 기록 /?view=history , 리포트 /?id=검사번호
 //    → 화면을 바꿀 때 pushState 로 방문 기록에 쌓음 → 브라우저 뒤로 가기·앞으로 가기가 화면 사이를 오감 (popstate 에서 주소대로 화면을 다시 맞춤)
@@ -220,7 +220,7 @@ export function Home() {
     <MotionConfig reducedMotion="user">
       {result ? (
         <>
-          <Header variant="report" onNav={nav} onLookup={lookup} />
+          <Header onNav={nav} />
           <ReportView
             key={`${result.analysis_id}-${shownSeq}`}
             result={result}
@@ -236,12 +236,12 @@ export function Home() {
         </>
       ) : (
         <>
-          <Header variant="home" active={view === "history" ? "history" : undefined} onNav={nav} onLookup={lookup} />
+          <Header active={view === "history" ? "history" : undefined} onNav={nav} />
           {view === "history" ? (
             <main className="mx-auto max-w-6xl px-5 py-12">
               <h1 className="text-[30px] font-bold tracking-[-0.01em]">검사 기록</h1>
               <p className="mt-2 text-[16px] text-muted">이 브라우저에서 검사한 사진 목록이에요.</p>
-              <HistoryView items={items} onOpen={openHistory} onClear={history.clear} />
+              <HistoryView items={items} onOpen={openHistory} onClear={history.clear} onLookup={lookup} />
             </main>
           ) : (
             <main>
