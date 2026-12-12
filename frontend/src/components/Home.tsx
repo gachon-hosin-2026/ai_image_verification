@@ -74,14 +74,15 @@ export function Home() {
   };
 
   // 결과를 리포트로 보여주기
-  const show = (r: AnalysisResult, o: { mock: boolean; name?: string; source?: SourceType; method?: Method }) => {
+  // 1. keepPhoto: 방금 파일로 분석한 결과일 때만 미리보기 사진을 남겨 둠 → 결과 이미지 카드에 작게 넣음 (기록·검사번호로 연 결과엔 사진 없음)
+  const show = (r: AnalysisResult, o: { mock: boolean; name?: string; source?: SourceType; method?: Method; keepPhoto?: boolean }) => {
     setResult(r);
     setResultMock(o.mock);
     setFileName(o.name);
     setSourceType(o.source);
     setMethod(o.method);
     setShownSeq((n) => n + 1);
-    setBlob(null);
+    if (!o.keepPhoto) setBlob(null);
     setAddress(r.analysis_id);
     window.scrollTo({ top: 0 });
   };
@@ -118,7 +119,7 @@ export function Home() {
       const label = job.kind === "file" ? job.file.name : job.url.replace(/^https?:\/\//, "");
       history.add(r, label, job.source, mock ? "mock" : "production", job.kind);
       if (id !== runId.current) return;
-      show(r, { mock, name: label, source: job.source, method: job.kind });
+      show(r, { mock, name: label, source: job.source, method: job.kind, keepPhoto: job.kind === "file" });
     } catch (e) {
       if (id !== runId.current) return;
       setError((e as Error).message);
@@ -195,6 +196,7 @@ export function Home() {
             fileName={fileName}
             sourceType={sourceType}
             upload={method === "file"}
+            photo={blob?.url}
             onNew={goHome}
           />
         </>

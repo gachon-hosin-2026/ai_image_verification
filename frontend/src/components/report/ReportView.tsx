@@ -1,16 +1,18 @@
 // 검사 리포트 화면 (분석 결과 · 기록 다시 열기 · 검사번호로 찾기 모두 이 화면)
-// 1. 위 카드: 점수 원형 게이지 + 등급 알약 + 의심 신호 개수·조작 범위 + 결론 한 문장 + 파일·입수 경로·검사번호, 오른쪽에 [다른 사진 검사] [리포트 링크 복사]
+// 1. 위 카드: 점수 원형 게이지 + 등급 알약 + 의심 신호 개수·조작 범위 + 결론 한 문장 + 파일·입수 경로·검사번호(옆에 복사), 오른쪽에 [결과 이미지 저장] [다른 사진 검사]
 // 2. 왼쪽 탭: 탐지 결과(5개 항목 표) / 세부 정보(점수 계산·재압축 확인·수치) / 의심 영역 지도(사진 비교)
 //    → 부분 편집 의심이고 지도가 있으면 [의심 영역 지도] 탭으로 처음 열림
 // 3. 오른쪽: 수사 요약(점 색 + 한 문장) → 이렇게 해 보세요 → 참고 안내
 // 4. 그 아래 피드백 설문 (학습 데이터 동의는 파일로 올린 사진일 때만)
 // 5. Mock(시험용 임시 결과)이면 점수·등급을 회색으로, 결론 대신 "AI 판별 모델이 연결되지 않았어요" → 가짜 판정이 진짜처럼 보이지 않음
-// 6. 리포트 링크 = 이 사이트 주소 + ?id=검사번호 → 열면 서버에 저장된 결과를 다시 불러옴 (Home 이 처리)
+// 6. 결과 이미지 = 공유용 카드 PNG (lib/shareCard.ts) → 링크는 접근 키가 없는 사람에게 안 열려서 이미지로 공유
+//    → 파일로 올린 사진이면 썸네일을 작게 넣음. 검사번호는 키가 있는 사람이 다시 찾을 때 쓰도록 복사만 남김
 "use client";
 
-import { Check, Link2, RotateCcw } from "lucide-react";
+import { Check, Copy, Download, LoaderCircle, RotateCcw } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
+import { saveCard } from "@/lib/shareCard";
 import { GRADE_INFO } from "@/lib/grade";
 import { findSource, type SourceType } from "@/lib/sources";
 import { resultStageReady } from "@/lib/stages";
@@ -36,6 +38,7 @@ export function ReportView({
   fileName,
   sourceType,
   upload,
+  photo,
   onNew,
 }: {
   result: AnalysisResult;
@@ -43,6 +46,7 @@ export function ReportView({
   fileName?: string;
   sourceType?: SourceType;
   upload: boolean; // 파일로 올린 사진인지 (피드백 동의 칸)
+  photo?: string; // 방금 올린 사진의 미리보기 주소 (결과 이미지 썸네일)
   onNew: () => void;
 }) {
   const { health } = useHealth();
@@ -57,14 +61,27 @@ export function ReportView({
   const [copied, setCopied] = useState(false);
   const source = findSource(sourceType);
 
-  const copyLink = async () => {
-    const link = `${window.location.origin}/?id=${result.analysis_id}`;
+  const [saving, setSaving] = useState<"idle" | "busy" | "done" | "fail">("idle");
+  const lines = summary(result, dlReady);
+
+  const copyId = async () => {
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(result.analysis_id);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      window.prompt("이 주소를 복사하세요", link);
+      window.prompt("이 검사번호를 복사하세요", result.analysis_id);
+    }
+  };
+
+  const saveImage = async () => {
+    setSaving("busy");
+    try {
+      const r = await saveCard({ result, mock, signals, total: rows.length, lines, photo });
+      setSaving(r === "cancelled" ? "idle" : "done");
+      if (r !== "cancelled") setTimeout(() => setSaving("idle"), 2500);
+    } catch {
+      setSaving("fail");
     }
   };
 
@@ -96,17 +113,31 @@ export function ReportView({
           <dl className="mt-4 flex flex-wrap gap-x-7 gap-y-1.5 text-[15px] md:text-[17px]">
             {fileName && <Meta k="파일" v={fileName} />}
             {source && <Meta k="입수 경로" v={source.short} />}
-            <Meta k="검사번호" v={result.analysis_id} mono />
+            <Meta k="검사번호" v={result.analysis_id} mono>
+              <button
+                onClick={copyId}
+                aria-label="검사번호 복사"
+                className="mt-0.5 flex shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[13px] text-muted outline-none hover:bg-inset hover:text-text focus-visible:ring-2 focus-visible:ring-brand/30"
+              >
+                {copied ? <Check size={14} className="text-safe" /> : <Copy size={14} />}
+                {copied ? "복사함" : "복사"}
+              </button>
+            </Meta>
           </dl>
         </div>
         <div className="flex shrink-0 flex-col gap-3 md:w-64">
-          <button onClick={onNew} className="flex h-14 items-center justify-center gap-2 rounded-[12px] bg-brand text-[17px] font-bold text-white outline-none focus-visible:ring-4 focus-visible:ring-brand/30">
+          <button
+            onClick={saveImage}
+            disabled={saving === "busy"}
+            className="flex h-14 items-center justify-center gap-2 rounded-[12px] bg-brand text-[17px] font-bold text-white outline-none focus-visible:ring-4 focus-visible:ring-brand/30 disabled:opacity-70"
+          >
+            {saving === "busy" ? <LoaderCircle size={18} className="animate-spin" /> : saving === "done" ? <Check size={18} /> : <Download size={18} />}
+            {saving === "busy" ? "만드는 중…" : saving === "done" ? "저장했어요" : "결과 이미지 저장"}
+          </button>
+          <button onClick={onNew} className="flex h-14 items-center justify-center gap-2 rounded-[12px] border border-line bg-white text-[17px] outline-none hover:bg-inset focus-visible:ring-4 focus-visible:ring-brand/20">
             <RotateCcw size={18} /> 다른 사진 검사
           </button>
-          <button onClick={copyLink} className="flex h-14 items-center justify-center gap-2 rounded-[12px] border border-line bg-white text-[17px] outline-none hover:bg-inset focus-visible:ring-4 focus-visible:ring-brand/20">
-            {copied ? <Check size={18} className="text-safe" /> : <Link2 size={18} />}
-            {copied ? "복사했어요" : "리포트 링크 복사"}
-          </button>
+          {saving === "fail" && <p className="text-center text-[14px] text-danger">이미지를 만들지 못했어요. 화면을 캡처해 주세요.</p>}
         </div>
       </section>
 
@@ -156,7 +187,7 @@ export function ReportView({
           <section className="rounded-[20px] border border-line bg-white p-6">
             <h2 className="text-[19px] font-bold">수사 요약</h2>
             <ul className="mt-4 flex flex-col gap-3.5">
-              {summary(result, dlReady).map((s) => (
+              {lines.map((s) => (
                 <li key={s.text} className="flex gap-3 text-[16px] leading-relaxed md:text-[17px]">
                   <span className="mt-[0.55em] size-2.5 shrink-0 rounded-full" style={{ background: mock ? TONE_COLOR.none : TONE_COLOR[s.tone] }} aria-hidden="true" />
                   <span>{s.text}</span>
@@ -183,11 +214,12 @@ export function ReportView({
   );
 }
 
-function Meta({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
+function Meta({ k, v, mono, children }: { k: string; v: string; mono?: boolean; children?: React.ReactNode }) {
   return (
     <div className="flex min-w-0 gap-2">
       <dt className="shrink-0 text-muted">{k}</dt>
       <dd className={`min-w-0 break-all font-semibold ${mono ? "font-mono text-[13px] font-normal leading-[1.9] text-muted md:text-[14px]" : ""}`}>{v}</dd>
+      {children}
     </div>
   );
 }

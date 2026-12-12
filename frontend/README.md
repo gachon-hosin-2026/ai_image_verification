@@ -54,6 +54,7 @@ BACKEND_URL=https://xodus217.taile57f46.ts.net    # 공용 서버에 붙이기 (
 | `src/lib/types.ts` | API 응답 타입 (백엔드 스키마와 1:1) |
 | `src/lib/grade.ts` | 등급·조작 범위의 한국어 이름과 색 |
 | `src/lib/verdict.ts` | 결론 문장, 수사 요약, 탐지 결과 표 (응답을 쉬운 말로) |
+| `src/lib/shareCard.ts` | 결과 이미지 카드 (공유용 PNG, 휴대폰은 공유 창 · 컴퓨터는 내려받기) |
 | `src/lib/history.ts` | 분석 기록 (브라우저 localStorage) |
 
 이어서 할 일은 코드 안의 `TODO` 주석으로 표시해 두었습니다. (VS Code 검색: `TODO`)
