@@ -14,6 +14,7 @@ ml/
 ├── requirements.txt        # 학습용 패키지 (backend 와 별도)
 ├── common.py               # 공통 함수 (설정, 시드, 라벨, manifest, 피처 캐시)
 ├── backbones.py            # 백본 불러오기 + 입력 전처리 (timm / open_clip)
+├── mlp_head.py             # 작은 MLP 판단층 (exp018~, 서버 모델 exp023)
 ├── configs/                # 실험 설정 (실험 1개 = 파일 1개)
 │   └── exp000_baseline.yaml
 ├── scripts/                # 번호 순서대로 실행
@@ -23,6 +24,8 @@ ml/
 │   ├── 04_extract_features.py  # 백본 피처 한 번만 뽑아 저장 (CPU 가능)
 │   ├── 05_train_head.py        # 헤드 학습 + 평가 + results.csv 기록
 │   ├── 06_export_onnx.py       # 백본+헤드 → backend 용 detector.onnx
+│   ├── 06b_export_fusion.py    # 여러 판단층(MLP 포함) 평균 + 기준값 보정 → detector.onnx (exp015~)
+│   ├── check_onnx.py           # detector.onnx 를 서버와 같은 전처리로 폴더별 점검 (backend 설치 없이)
 │   ├── 07_meta_features.py     # backend Stage 0~3 코드로 Stage 4 입력 7개 계산 (세트 B·C·D)
 │   └── 08_train_meta.py        # Stage 4 메타 분류기 학습·평가 → meta_xgb.joblib
 ├── data/                   # 이미지는 Git 에 올리지 않음
@@ -140,6 +143,24 @@ python scripts/eval_service.py --fieldtest-dir data/raw/testset \
 - 변형: `orig` 그대로 / `jpeg75` 같은 크기 재압축 / `sns` 50% 축소 + JPEG 75 (서버 재압축 테스트와 같음)
 - OpenFake core 의 실사 중 `imagenet` 은 학습 데이터(Tiny-GenImage 실사)와 같은 출처라 점수가 좋게 나올 수 있음 → `docci` 를 같이 볼 것
 - 플랫폼(중고거래 앱·메신저)이 사진을 어떻게 바꾸는지는 `inspect_images.py --dir <폴더>` 로 형식·크기·JPEG 품질·EXIF 를 확인
+
+## 최신 생성기 학습 (exp014~023, 서버 모델 exp023)
+
+자세한 내용과 결과는 [reports/exp014-023_dl.md](experiments/reports/exp014-023_dl.md). 실행 기록은 `experiments/runners/`.
+
+| 스크립트 | 하는 일 |
+|---|---|
+| `00_download_openfake.py --split train --index-files 40` | OpenFake core/train 일부 받기 (train 은 파일이 많아 목록을 골고루 일부만 만듦) |
+| `00_add_openfake_train.py` | OpenFake train → 세트 A, validation → B·C 반씩 (편향 제거 v2) |
+| `00_get_extra_ai.py` · `00_add_extra_ai.py` | T2I-CoReBench-Images · Qwen-Image-Bench (최신 상용 생성기, gpt-image-2 포함) → 프롬프트 해시로 A 75 · B 10 · C 15 |
+| `00_add_openfake_more.py` | OpenFake test·reddit 도 학습 (팀 시험 목록은 row_id 해시로 **절반만** 학습) |
+| `00_add_app_ai.py` | 팀원이 앱으로 만든 AI 사진 → 팀 시험과 같은 사진 제외, 20% 시험용, 나머지 여러 버전 |
+| `00_add_team_folder.py` | 팀 시험 폴더(realtest) 전체를 학습에 (서비스용 최종판 exp023 만) |
+| `06b_export_fusion.py --config configs/exp023_final.yaml` | MLP 판단층 + 기준값 0.7 을 파일 안에 넣어 detector.onnx (backend 그대로) |
+
+- **exp021 부터 `openfake_core.csv`·`openfake_reddit.csv` 의 절반을 학습에 씀** → 이 모델을 `eval_service.py` 로 OpenFake 시험할 때는
+  학습 안 한 절반만 봐야 공정함 (`00_add_openfake_more.keep_for_test(group_id, 42, 0.5)` 가 True 인 사진)
+- exp023 은 팀 시험 폴더(realtest)도 학습함 → 그 폴더 정확도는 보고 수치로 쓰지 않음
 
 ## 세트 규칙 (데이터 누수 방지)
 

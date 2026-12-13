@@ -26,7 +26,9 @@ def build_backbone(cfg: dict[str, Any]) -> tuple[torch.nn.Module, int, tuple, tu
         import timm
 
         # num_classes=0 → 헤드 제거 / pretrained_weights: false 는 동작 확인용(가중치 다운로드 없이)
-        model = timm.create_model(name, pretrained=cfg.get("pretrained_weights", True), num_classes=0)
+        # timm_kwargs: 모델 만들 때 넘길 값 (예: DINOv2 는 img_size: 224 → 위치 임베딩을 224 에 맞춤)
+        model = timm.create_model(name, pretrained=cfg.get("pretrained_weights", True), num_classes=0,
+                                  **(cfg.get("timm_kwargs") or {}))
         dc = timm.data.resolve_data_config({}, model=model)
         mean, std, dim = tuple(dc["mean"]), tuple(dc["std"]), model.num_features
 

@@ -59,8 +59,10 @@ DL_NEUTRAL_PROB = 0.5
 #     (fix/forensics-empty-ghost, 이슈 #79, 그림·ghost_url 만 바뀜, 점수·수치 그대로)
 # 15. 14 = Stage 1: 삼성 갤러리 편집 흔적(SEF PhotoEditor_Re_Edit_Data)이 있으면 카메라 +1 대신 중립 + 삼성 편집 문구
 #     (fix/stage1-samsung-edit, 이슈 #83, 갤러리 편집본의 점수·meta_status_code·내역서 EXIF 줄이 바뀜)
+# 16. 15 = Stage 3 모델 exp013 → exp023 (최신 생성기·앱 사진 학습, ml/experiments/reports/exp014-023_dl.md)
+#     (feat/stage3-exp023, 입력·출력 형식 그대로, dl_human_prob·점수·판정·히트맵이 바뀜)
 # models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
-PIPELINE_VERSION = 14
+PIPELINE_VERSION = 15
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
