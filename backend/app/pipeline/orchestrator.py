@@ -61,8 +61,10 @@ DL_NEUTRAL_PROB = 0.5
 #     (fix/stage1-samsung-edit, 이슈 #83, 갤러리 편집본의 점수·meta_status_code·내역서 EXIF 줄이 바뀜)
 # 16. 15 = Stage 3 모델 exp013 → exp023 (최신 생성기·앱 사진 학습, ml/experiments/reports/exp014-023_dl.md)
 #     (feat/stage3-exp023, 입력·출력 형식 그대로, dl_human_prob·점수·판정·히트맵이 바뀜)
+# 17. 16 = Stage 1: Credit 칸에 애플·구글 AI 편집 문구만 있고 IPTC AI 표시가 없으면 카메라 +1 대신 중립 + Credit 문구
+#     (fix/stage1-credit-ai-edit, 이슈 #94, 그런 사진의 점수·meta_status_code·내역서 EXIF 줄이 바뀜)
 # models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
-PIPELINE_VERSION = 15
+PIPELINE_VERSION = 16
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
 logger = logging.getLogger(__name__)
