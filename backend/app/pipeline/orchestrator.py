@@ -86,10 +86,17 @@ def stage_ready(models: "LoadedModels | None") -> dict[str, bool]:
 # 1. 분석 버전 + 단계 준비 여부 → API 가 결과를 저장할 때 result_json 의 "_pipeline" 에 같이 넣음
 # 2. 캐시에서 꺼낸 결과의 _pipeline 이 이것과 다르면 다시 분석
 #    → 예전 결과(_pipeline 없음)·버전 올림·MOCK_STAGE3 켜고 끈 경우(dl 준비 여부)·점수 방식(SCORE_MODE) 바꾼 경우 모두 새로 계산됨
+# 3. 딥러닝 모델 지문(stage3_model.fingerprint)·메타 분류기 이름도 넣음
+#    → detector.onnx 나 분류기 파일만 바꾸고 PIPELINE_VERSION 을 안 올려도 예전 모델 결과가 캐시에서 나가지 않음
+#    → 지문이 들어가기 전 결과(_pipeline 에 detector 없음)는 한 번 다시 분석됨
 def pipeline_signature(models: "LoadedModels | None") -> dict:
     sig = {"version": PIPELINE_VERSION, "stages": stage_ready(models)}
     if models is not None and models.score_mode != stage4_ensemble.SCORE_MODE_DL:
         sig["score"] = models.score_mode
+        if models.meta_classifier is not None:
+            sig["meta"] = models.meta_classifier.info.get("name", "")
+    if models is not None and models.detector_fp is not None:
+        sig["detector"] = models.detector_fp
     return sig
 
 
@@ -105,6 +112,7 @@ class LoadedModels:
     onnx_session: Any = None
     meta_classifier: Any = None
     score_mode: str = stage4_ensemble.SCORE_MODE_DL
+    detector_fp: list[float] | None = None  # 불러온 딥러닝 모델 지문 (캐시 서명용, main.py 가 채움)
 
     # 실제 분석을 할 수 있는지
     # 1. ONNX 모델은 항상 필요, 메타 분류기는 meta 모드일 때만 필요

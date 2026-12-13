@@ -235,6 +235,9 @@ def compute_score(features: dict[str, float], classifier: MetaClassifier | None,
 # 1. 표준화 + 로지스틱 회귀 파이프라인이면: 이 사진에서 FFT 피처 2개·ELA 피처 3개가 로짓에 기여한 크기(|계수 × 표준화 값|) 비율
 # 2. 그 밖의 모델(XGBoost 등)은 기여도를 바로 못 구하므로 반반
 # 3. 설명용 나눔. 합계(FFT 몫 + ELA 몫 = 보정)는 항상 맞음
+# 4. 근사임: 보정에는 분류기가 dl_human_prob·meta_status_code 를 dl 방식과 다르게 쓴 영향도 섞여 있는데,
+#    내역서 딥러닝 줄(실사 확률 × 100)·EXIF 줄(규칙 가감점)은 dl 방식 값 그대로 두므로 그 몫까지 FFT·ELA 줄에 보임
+#    (SCORE_MODE=meta 일 때만 해당, 기본 dl 은 FFT·ELA 줄이 0점 참고 줄)
 _FFT_IDX = (FEATURE_ORDER.index("fft_hf_ratio"), FEATURE_ORDER.index("fft_slope"))
 _ELA_IDX = (FEATURE_ORDER.index("ela_mean"), FEATURE_ORDER.index("ela_std"), FEATURE_ORDER.index("ela_top5_concentration"))
 

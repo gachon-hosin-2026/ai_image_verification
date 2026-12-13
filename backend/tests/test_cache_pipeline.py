@@ -98,3 +98,15 @@ def test_model_validate_ignores_pipeline():
         parsed = AnalysisResponse.model_validate(row.result_json)
     assert "_pipeline" not in parsed.model_dump()
     assert parsed.analysis_id == first.analysis_id
+
+
+# 딥러닝 모델 지문만 바뀌어도(detector.onnx 교체, 버전은 그대로) 다시 분석 → 예전 모델 결과를 캐시에서 내보내지 않음
+def test_detector_change_reanalyzes():
+    raw = _jpeg(41)
+    old, new = LoadedModels(detector_fp=[0.1, 0.2]), LoadedModels(detector_fp=[0.3, 0.2])
+    first = _analyze(raw, old)
+    assert _analyze(raw, old).analysis_id == first.analysis_id
+    second = _analyze(raw, new)
+    assert second.analysis_id != first.analysis_id
+    assert pipeline_signature(new)["detector"] == [0.3, 0.2]
+    assert "detector" not in pipeline_signature(LoadedModels())
