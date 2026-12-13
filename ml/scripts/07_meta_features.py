@@ -57,6 +57,38 @@ def extract(raw: bytes, session, tmp: Path) -> dict[str, float]:
     }
 
 
+# --workers 용: 모델을 뺀 나머지 (Stage 0~2 + 모델 입력 만들기) 를 CPU 프로세스에서 계산
+# 1. 원본이 큰 사진(8MP 등)은 전처리·ELA 가 장당 1~3초 → 여러 프로세스로 나누고, GPU 모델은 메인 프로세스 하나만 씀
+# 2. 모델 입력은 stage3_model.prepare_input (run_model 이 쓰는 함수 그대로) → 점수 계산은 extract 와 같음
+#    → 다른 점: 히트맵 그림을 만들지 않음 (점수와 무관한 표시용)
+_TMP: Path | None = None
+
+
+def _cpu_part(path: str) -> tuple[str, dict | None, object, str]:
+    global _TMP
+    if _TMP is None:
+        _TMP = Path(tempfile.mkdtemp())
+    try:
+        pre = preprocess_bytes(resolve(path).read_bytes())
+        meta = stage1_metadata.analyze_metadata(pre.raw_bytes, pre.exif_bytes, pre.mime)
+        fo = stage2_forensics.analyze_forensics(pre.original_rgb, pre.raw_bytes, pre.mime, _TMP / "ela.png")
+        x, _ = stage3_model.prepare_input(pre.original_rgb)
+        if x is None:
+            x = pre.model_tensor
+        feats = {"fft_hf_ratio": fo.fft_hf_ratio, "fft_slope": fo.fft_slope, "ela_mean": fo.ela_mean,
+                 "ela_std": fo.ela_std, "ela_top5_concentration": fo.ela_top5_concentration,
+                 "meta_status_code": float(meta.status_code)}
+        return path, feats, x, ""
+    except Exception as e:  # 형식 오류·깨진 파일 등 → 서버도 400 으로 거절하는 이미지
+        return path, None, None, type(e).__name__
+
+
+def _p_real(session, x) -> float:
+    names = [o.name for o in session.get_outputs()]
+    out = dict(zip(names, session.run(None, {session.get_inputs()[0].name: x})))
+    return round(stage3_model._clip01(float(out["p_real"].reshape(-1)[0])), 4)  # run_model 과 같은 반올림
+
+
 # --gpu 일 때 모델 세션 만들기 (ml 에서만 씀, 서버는 계속 CPU)
 # 1. torch(CUDA 빌드)에 들어 있는 CUDA·cuDNN 라이브러리를 먼저 불러옴 → CUDA 를 따로 설치하지 않아도 됨
 # 2. CUDA 를 못 쓰면 조용히 CPU 로 바뀌지 않고 멈춤 → 느린 CPU 로 몇 시간 도는 일을 막음
@@ -94,6 +126,8 @@ def main() -> None:
     ap.add_argument("--variants", default="", help="쉼표로 구분 (비우면 전부)")
     ap.add_argument("--limit", type=int, default=0, help="세트·변형마다 최대 장수 (0 = 전부, 연습용)")
     ap.add_argument("--gpu", action="store_true", help="딥러닝 모델을 GPU(CUDA)로 실행 (onnxruntime-gpu 필요)")
+    ap.add_argument("--shard", default="", help="k/n: n 개로 나눈 것 중 k 번째(0부터)만 → 여러 프로세스로 동시에 돌릴 때 (--out 은 따로)")
+    ap.add_argument("--workers", type=int, default=0, help="Stage 0~2 를 나눠 돌릴 CPU 프로세스 수 (0 = 한 프로세스에서 전부)")
     args = ap.parse_args()
 
     splits = set(args.splits.split(","))
@@ -109,6 +143,9 @@ def main() -> None:
                 seen[key] += 1
                 kept.append(r)
         rows = kept
+    if args.shard:
+        k, n = map(int, args.shard.split("/"))
+        rows = rows[k::n]
 
     out = resolve(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -122,6 +159,29 @@ def main() -> None:
     session = gpu_session(resolve(args.onnx)) if args.gpu else stage3_model.load_model(resolve(args.onnx))
     failed: Counter = Counter()
     t0 = time.time()
+    if args.workers:
+        from multiprocessing import Pool
+
+        by_path = {r["path"]: r for r in todo}
+        with Pool(args.workers) as pool, open(out, "a", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=FIELDS)
+            if not done:
+                w.writeheader()
+            for i, (path, feats, x, err) in enumerate(pool.imap_unordered(_cpu_part, list(by_path), chunksize=2), 1):
+                if feats is None:
+                    failed[err] += 1
+                else:
+                    r = by_path[path]
+                    w.writerow({**{k: r.get(k, "") for k in INFO_FIELDS}, "dl_human_prob": _p_real(session, x), **feats})
+                if i % 200 == 0 or i == len(todo):
+                    f.flush()
+                    rate = i / (time.time() - t0)
+                    print(f"  {i}/{len(todo)}  ({rate:.1f}장/초, 남은 시간 약 {(len(todo) - i) / rate / 60:.0f}분)", flush=True)
+        if failed:
+            print(f"실패(건너뜀): {dict(failed)}")
+        print(f"저장: {out}")
+        return
+
     with tempfile.TemporaryDirectory() as td, open(out, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         if not done:

@@ -77,6 +77,16 @@ def test_meta_breakdown_keeps_stage_deltas():
     assert [r.delta for r in rows] == [0, 0, -10, 5]
 
 
+# 메타 분류기가 점수를 냄: 딥러닝 점수 + FFT 몫 + ELA 몫 + EXIF = 최종 점수, FFT·ELA 문구 끝에 "(메타 분류기 보정)"
+def test_classifier_breakdown_sums_to_score():
+    ens = s4.EnsembleResult(authenticity_score=42, grade=s4.score_to_grade(42), dl_score=55, meta_applied=5,
+                            fft_adjust=-7, ela_adjust=-11, classifier_used=True)
+    rows = s5.build_breakdown(_model(0.55), _forensics(False), MetadataResult(score_delta=5, detail="x"), ens)
+    assert [r.delta for r in rows] == [-45, -7, -11, 5]
+    assert 100 + sum(r.delta for r in rows) == 42
+    assert rows[1].detail.endswith(s5.NOTE_CLASSIFIER) and rows[2].detail.endswith(s5.NOTE_CLASSIFIER)
+
+
 # ── 실제 모드 전체 흐름 (가짜 ONNX 모델, 메타 분류기 없음) ──────────
 
 # 실제 모드 전체 흐름 (가짜 모델로 Stage 0~5)
@@ -106,3 +116,18 @@ def test_imwrite_korean_path(tmp_path):
     imwrite(out, img)
     back = cv2.imdecode(np.frombuffer(out.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
     assert back.shape == (8, 8, 3) and int(back[0, 0, 0]) == 200
+
+
+# 분류기 보정 줄은 "판정하지 않음"·"참고용" 문구를 쓰지 않음 (점수가 들어갔으므로)
+def test_classifier_detail_not_reference():
+    from app.pipeline.stage2_forensics import DETAIL_ELA_LOSSLESS, DETAIL_FFT_VALUES_ONLY
+
+    f = ForensicsResult(
+        fft_hf_ratio=0.14, fft_slope=-1.85, ela_mean=4.2, ela_std=18.4, ela_top5_concentration=0.1,
+        fft_delta=0, fft_detail=DETAIL_FFT_VALUES_ONLY, ela_delta=0, ela_detail=DETAIL_ELA_LOSSLESS, ela_image_path=Path("ela.png"),
+    )
+    ens = s4.EnsembleResult(authenticity_score=40, grade=s4.score_to_grade(40), dl_score=45, fft_adjust=-2, ela_adjust=-3,
+                            classifier_used=True)
+    rows = s5.build_breakdown(_model(0.45), f, MetadataResult(score_delta=0, detail="x"), ens)
+    assert rows[1].detail == s5.CLASSIFIER_FFT_DETAIL + s5.NOTE_CLASSIFIER
+    assert "참고" not in rows[2].detail and rows[2].detail.endswith(s5.NOTE_CLASSIFIER)

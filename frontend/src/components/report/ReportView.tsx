@@ -15,6 +15,7 @@ import { Check, Copy, Download, History, LoaderCircle, RotateCcw } from "lucide-
 import { motion } from "motion/react";
 import { useState } from "react";
 import { assetUrl } from "@/lib/api";
+import { hasClassifier } from "@/lib/breakdown";
 import { saveCard } from "@/lib/shareCard";
 import { GRADE_INFO } from "@/lib/grade";
 import { findSource, type SourceType } from "@/lib/sources";
@@ -229,7 +230,10 @@ export function ReportView({
             </ul>
           </section>
           <p className="px-1 text-[14px] leading-relaxed text-muted">
-            검사 결과는 판단을 돕는 참고 정보이며 진위를 확정하지 않습니다. 점수는 딥러닝 판별에 촬영 정보·AI 서명 가감을 더한 값이에요.
+            검사 결과는 판단을 돕는 참고 정보이며 진위를 확정하지 않습니다.{" "}
+            {hasClassifier(result.breakdown)
+              ? "점수는 딥러닝 판별에 촬영 정보·AI 서명 가감과 FFT·ELA 보정을 더한 값이에요."
+              : "점수는 딥러닝 판별에 촬영 정보·AI 서명 가감을 더한 값이에요."}
           </p>
         </aside>
       </div>

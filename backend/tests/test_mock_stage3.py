@@ -119,6 +119,31 @@ def test_load_on_with_file(fake_model):
     assert "p_real" in [o.name for o in sess.get_outputs()]
 
 
+# 메타 분류기 파일이 없거나 깨졌으면 None + 경고 로그 → lifespan 이 dl 방식으로 시작 (분석 503 없음)
+def test_load_meta_missing_or_broken(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger=main_module.logger.name):
+        assert main_module._load_meta_or_none(tmp_path / "meta_xgb.joblib") is None
+        (tmp_path / "broken.joblib").write_bytes(b"not a joblib")
+        assert main_module._load_meta_or_none(tmp_path / "broken.joblib") is None
+    assert sum("dl 점수 방식으로 시작" in r.getMessage() for r in caplog.records) == 2
+
+
+# 구간 제한 없는 예전 분류기 파일(meta_exp013 등)도 None → dl 방식 / 구간 있는 파일은 그대로 불러옴
+def test_load_meta_requires_gate(tmp_path, caplog):
+    import joblib
+
+    from tests.test_stage4_ensemble import ConstModel
+    from app.pipeline import stage4_ensemble as s4
+
+    old, new = tmp_path / "old.joblib", tmp_path / "new.joblib"
+    joblib.dump({"model": ConstModel(), "features": list(s4.FEATURE_ORDER), "info": {"name": "meta_exp013"}}, old)
+    joblib.dump({"model": ConstModel(), "features": list(s4.FEATURE_ORDER), "info": {}, "gate": [0.3, 0.8]}, new)
+    with caplog.at_level(logging.WARNING, logger=main_module.logger.name):
+        assert main_module._load_meta_or_none(old) is None
+    assert any("구간 제한 없는 예전 메타 분류기(meta_exp013)" in r.getMessage() for r in caplog.records)
+    assert main_module._load_meta_or_none(new).gate == (0.3, 0.8)
+
+
 # ── 단계 준비 여부 (stage_ready) ───────────────────────────
 
 # 5. 모델 세션이 있을 때만 dl True, 나머지는 항상 True
@@ -203,3 +228,31 @@ def test_api_with_model(client, auth, session, app_models, tmp_path):
 # 10. 서버에 모델이 없는 상태(기본) → /health dl False
 def test_api_without_model(client):
     assert client.get("/health").json()["stages"]["dl"] is False
+
+
+# 딥러닝 모델 지문: 같은 모델이면 같은 값, 분류기 파일의 지문이 지금 모델과 다르거나 없으면 None → dl 방식
+def test_meta_detector_fingerprint(tmp_path, session, caplog):
+    import joblib
+
+    from tests.test_stage4_ensemble import ConstModel
+    from app.pipeline import stage4_ensemble as s4
+
+    fp = stage3_model.fingerprint(session)
+    assert len(fp) == 6 and fp == stage3_model.fingerprint(session)
+    assert stage3_model.same_fingerprint(fp, [v + 5e-4 for v in fp])
+    assert not stage3_model.same_fingerprint(fp, [fp[0] + 0.01, *fp[1:]])
+
+    def save(name, detector):
+        path = tmp_path / name
+        bundle = {"model": ConstModel(), "features": list(s4.FEATURE_ORDER), "info": {"name": name}, "gate": [0.3, 0.8]}
+        if detector is not None:
+            bundle["detector"] = detector
+        joblib.dump(bundle, path)
+        return path
+
+    assert main_module._load_meta_or_none(save("same", fp), session).detector == fp
+    with caplog.at_level(logging.WARNING, logger=main_module.logger.name):
+        assert main_module._load_meta_or_none(save("other", [fp[0] + 0.2, *fp[1:]]), session) is None
+        assert main_module._load_meta_or_none(save("none", None), session) is None
+    msgs = " ".join(r.getMessage() for r in caplog.records)
+    assert "학습 때와 다른 딥러닝 모델" in msgs and "지문이 없어" in msgs

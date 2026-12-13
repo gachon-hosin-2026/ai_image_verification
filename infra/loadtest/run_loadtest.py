@@ -1,6 +1,6 @@
 # 부하 테스트 실행기 — 서버를 따로 띄우고 동시 사용자 수를 바꿔 가며 k6 를 돌림
 # 1. 시험용 서버: backend 를 별도 포트로 띄움 (평소 .env 는 그대로, 아래 값만 환경 변수로 덮어씀)
-#    - --mode production (기본): USE_MOCK_PIPELINE=false → 실제 서비스와 같은 Stage 0~5 (점수 방식은 SCORE_MODE, 기본 dl)
+#    - --mode production (기본): USE_MOCK_PIPELINE=false → 실제 서비스와 같은 Stage 0~5 (점수 방식은 SCORE_MODE, 기본 meta)
 #    - --mode mock: USE_MOCK_PIPELINE=true + MOCK_STAGE3=true → Stage 1·2·3 진짜 계산, 점수만 Mock (예전 측정 방식)
 #    - 동시 분석 수 제한(MAX_CONCURRENT_ANALYSES·MAX_QUEUED_ANALYSES)은 .env 값 그대로 → 결과 CSV 에 같이 기록
 #    - CACHE_MATCH=off : 같은 사진도 매번 새로 분석 / RATE_LIMIT_PER_MIN=0 : IP 제한 끔 / ACCESS_KEY 비움

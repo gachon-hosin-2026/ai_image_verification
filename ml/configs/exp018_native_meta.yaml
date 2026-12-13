@@ -1,0 +1,11 @@
+# 실험 018 — 원본 해상도 데이터로 메타 분류기 다시 학습: 딥러닝 + FFT·ELA + 메타데이터 (이슈 #95)
+# 데이터: 11_build_native.py (FODB 폰 원본 27대 + Synthbuster 생성기 원본 6종, 메신저 사본 wa·fb 는 실사·AI 같은 방식)
+#   → 세트 D = dalle3·firefly (학습에 안 쓴 생성기), split S = FODB 진짜 SNS 사본 (실사만, 평가용)
+# 이유: exp014~017 은 학습 사진(256px PNG, EXIF 없음)과 실제 사진(1000~3000px JPEG)이 달라 실환경에서 실사 오탐이 늘었음
+# 확인할 것: 실환경·OpenFake 에서 딥러닝 단독보다 나은지 (특히 같은 오탐에서 AI 놓침)
+name: exp018_native_meta
+seed: 42
+features: artifacts/native/features.csv
+extra: artifacts/native/extra.csv
+feature_groups: [dl, fft_ela, meta]
+model: xgb

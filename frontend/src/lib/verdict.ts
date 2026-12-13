@@ -3,6 +3,7 @@
 //    → 딥러닝 실사 확률 구간 0.80 / 0.55 / 0.30 (lib/breakdown.ts 의 dlTierColor 와 같음), 메타데이터 상태 -1 / 0 / +1, 조작 범위
 // 2. EXIF 와 C2PA 는 백엔드가 한 줄(breakdown 의 "EXIF 메타데이터")로 보냄 → 설명(detail)에 "C2PA" 가 있으면 C2PA 줄로 나눠서 보여줌
 // 3. dlReady 가 false 면(Mock·모델 연결 전) 딥러닝 값으로 문장을 만들지 않음 → 가짜 확률이 근거처럼 보이지 않음
+import { hasClassifier } from "./breakdown";
 import type { SourceType } from "./sources";
 import type { AnalysisResult, Grade, Scope } from "./types";
 
@@ -99,6 +100,15 @@ export function summary(r: AnalysisResult, dlReady: boolean): { tone: Tone; text
     });
   }
   out.push(metaSentence(r));
+  // 메타 분류기가 FFT·ELA 를 함께 보고 점수를 바꿨으면 그 크기 (lib/breakdown.ts 의 hasClassifier)
+  if (dlReady && hasClassifier(r.breakdown)) {
+    const adj = r.breakdown[1].delta + r.breakdown[2].delta;
+    if (adj !== 0)
+      out.push({
+        tone: adj > 0 ? "good" : "bad",
+        text: `주파수(FFT)·압축 흔적(ELA)을 함께 보고 점수를 ${signed(adj)}점 보정했어요.`,
+      });
+  }
   if (r.manipulation_scope === "LOCAL_EDIT_SUSPECTED")
     out.push({ tone: "bad", text: "사진 일부에서 고친 흔적이 보여요. [의심 영역 지도] 탭에서 위치를 볼 수 있어요." });
   else out.push({ tone: "none", text: "일부만 고친 흔적은 없어요." });
@@ -193,16 +203,20 @@ export function engineRows(r: AnalysisResult, dlReady: boolean, source?: SourceT
   rows.push(exifRow, c2paRow);
 
   // 4. ELA 편집 흔적
+  // 메타 분류기가 점수를 냈으면 FFT·ELA 점수 칸에 보정 점수, 아니면 "참고"
+  const classifier = dlReady && hasClassifier(r.breakdown);
+  const elaScore = classifier ? signed(r.breakdown[2].delta) : "참고";
+  const fftScore = classifier ? signed(r.breakdown[1].delta) : "참고";
   const ela = r.breakdown.find((b) => b.factor.includes("ELA"))?.detail ?? "";
   if (r.manipulation_scope === "LOCAL_EDIT_SUSPECTED") {
-    rows.push({ name: "ELA 편집 흔적", result: "일부 편집 의심", tone: "bad", detail: "[의심 영역 지도] 탭에서 위치 확인", score: "참고", signal: true });
+    rows.push({ name: "ELA 편집 흔적", result: "일부 편집 의심", tone: "bad", detail: "[의심 영역 지도] 탭에서 위치 확인", score: elaScore, signal: true });
   } else if (/무손실/.test(ela)) {
-    rows.push({ name: "ELA 편집 흔적", result: "참고만", tone: "none", detail: "PNG·WEBP 원본이라 압축 흔적으로 보기 어려움", score: "참고", signal: false });
+    rows.push({ name: "ELA 편집 흔적", result: classifier ? "편집 판정 어려움" : "참고만", tone: "none", detail: "PNG·WEBP 원본이라 압축 흔적으로 보기 어려움", score: elaScore, signal: false });
   } else {
-    rows.push({ name: "ELA 편집 흔적", result: "이상 없음", tone: "good", detail: "일부만 고친 흔적 없음", score: "참고", signal: false });
+    rows.push({ name: "ELA 편집 흔적", result: "이상 없음", tone: "good", detail: "일부만 고친 흔적 없음", score: elaScore, signal: false });
   }
 
-  // 5. FFT 주파수 (판정하지 않고 수치만)
-  rows.push({ name: "FFT 주파수", result: `고주파 비율 ${r.metrics.fft_hf_ratio.toFixed(4)}`, tone: "none", score: "참고", signal: false });
+  // 5. FFT 주파수 (판정하지 않고 수치만, 메타 분류기가 점수를 냈으면 보정 점수)
+  rows.push({ name: "FFT 주파수", result: `고주파 비율 ${r.metrics.fft_hf_ratio.toFixed(4)}`, tone: "none", score: fftScore, signal: false });
   return rows;
 }

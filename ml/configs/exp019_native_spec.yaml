@@ -1,0 +1,8 @@
+# 실험 019 — exp018 + 반경 스펙트럼·주기 피크 (spec_*) (이슈 #96)
+# 확인할 것: 원본 해상도로 배우면 스펙트럼이 실환경·OpenFake 에서도 도움이 되는지 (exp016 은 출처 차이를 배움)
+name: exp019_native_spec
+seed: 42
+features: artifacts/native/features.csv
+extra: artifacts/native/extra.csv
+feature_groups: [dl, fft_ela, meta, spec]
+model: xgb

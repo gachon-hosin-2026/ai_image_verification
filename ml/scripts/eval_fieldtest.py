@@ -43,7 +43,7 @@ from eval_service import auc  # noqa: E402
 try:
     from app.core.config import MODELS_DIR, Settings  # noqa: E402
     from app.core.errors import AppError  # noqa: E402
-    from app.pipeline import orchestrator, stage3_model  # noqa: E402
+    from app.pipeline import orchestrator, stage3_model, stage4_ensemble  # noqa: E402
     from app.pipeline.orchestrator import ArtifactPaths, LoadedModels  # noqa: E402
     from app.pipeline.stage0_preprocess import preprocess_bytes  # noqa: E402
     from app.pipeline.stage1_metadata import analyze_metadata  # noqa: E402
@@ -174,9 +174,16 @@ def main() -> None:
     print(f"짝 찾음 {sum(v is not None for v in pair_of.values()) - len(origin)}장 · 못 찾음 {len(unpaired)}장")
 
     # 2) 실제 모드 파이프라인 (서버와 같은 함수, 결과 이미지는 임시 폴더)
-    models = LoadedModels(onnx_session=stage3_model.load_model(Path(args.onnx)), score_mode=Settings().SCORE_MODE)
-    if models.score_mode != "dl":
-        sys.exit("SCORE_MODE=dl 만 지원 (meta 는 메타 분류기 파일 필요)")
+    #    → 점수 방식은 서버와 같음: SCORE_MODE=meta 면 backend/models 의 META_CLASSIFIER_FILE, 못 읽으면 dl (서버 main.py 와 같은 규칙)
+    settings = Settings()
+    models = LoadedModels(onnx_session=stage3_model.load_model(Path(args.onnx)), score_mode=settings.SCORE_MODE)
+    if models.score_mode == stage4_ensemble.SCORE_MODE_META:
+        try:
+            models.meta_classifier = stage4_ensemble.load_meta_classifier(MODELS_DIR / settings.META_CLASSIFIER_FILE)
+        except (FileNotFoundError, OSError, ValueError) as e:
+            print(f"메타 분류기를 못 불러와 dl 방식으로 평가: {e}")
+            models.score_mode = stage4_ensemble.SCORE_MODE_DL
+    print(f"점수 방식: {models.score_mode}")
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
         for n, (p, route, label) in enumerate(files, 1):

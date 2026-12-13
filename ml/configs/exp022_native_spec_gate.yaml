@@ -1,0 +1,9 @@
+# 실험 022 — exp019 과 같은 피처, 딥러닝이 헷갈리는 구간(0.3~0.8)에서만 메타 점수 사용 (밖은 지금 서비스 점수 그대로) (이슈 #99)
+# 이유: exp018 이 실환경은 좋아졌지만 OpenFake core 에서 AUC·실사 오탐이 나빠짐 → 딥러닝이 확신하는 사진은 건드리지 않게
+name: exp022_native_spec_gate
+seed: 42
+features: artifacts/native/features.csv
+extra: artifacts/native/extra.csv
+feature_groups: [dl, fft_ela, meta, spec]
+model: xgb
+gate: [0.3, 0.8]
