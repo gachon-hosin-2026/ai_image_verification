@@ -52,12 +52,19 @@ rate_limiter = RateLimiter(settings.RATE_LIMIT_PER_MIN)
 # 메타 분류기 불러오기 (SCORE_MODE=meta 일 때, 서버 시작 때 한 번)
 # 1. 파일이 없거나 형식이 다르면 경고 로그만 남기고 None → lifespan 이 dl 방식으로 바꿔 분석은 계속 됨
 #    → 분류기 파일은 Git 에 없어서(공개 저장소) 받지 못한 PC 에서도 서버가 503 없이 동작
+# 2. 구간 제한(gate)이 없는 예전 분류기(meta_exp013 등)도 None → dl 방식
+#    → 예전 .env 의 META_CLASSIFIER_FILE=meta_xgb.joblib 이 남아 있어도 검증 안 된 방식으로 모든 사진을 계산하지 않게
 def _load_meta_or_none(path: Path) -> Any:
     try:
-        return stage4_ensemble.load_meta_classifier(path)
+        clf = stage4_ensemble.load_meta_classifier(path)
     except (FileNotFoundError, OSError, ValueError) as e:
         logger.warning("메타 분류기를 못 불러와 dl 점수 방식으로 시작합니다: %s", e)
         return None
+    if clf.gate is None:
+        logger.warning("구간 제한 없는 예전 메타 분류기(%s)라 dl 점수 방식으로 시작합니다. "
+                       ".env META_CLASSIFIER_FILE 을 meta_exp025.joblib 으로 바꾸세요", clf.info.get("name", path.name))
+        return None
+    return clf
 
 
 # Mock 모드에서 딥러닝 모델(Stage 3) 불러오기 → 세션 또는 None
@@ -114,8 +121,6 @@ async def lifespan(app: FastAPI):
         if models.meta_classifier is not None:
             clf = models.meta_classifier
             logger.info("메타 분류기: %s (구간 %s, 보정 %s)", clf.info.get("name", "?"), clf.gate, clf.calibration is not None)
-            if clf.gate is None:
-                logger.warning("구간 제한 없는 예전 메타 분류기입니다. 모든 사진을 분류기로 계산합니다 (.env META_CLASSIFIER_FILE 확인)")
     app.state.models = models
     # 동시 분석 수 제한 (core/concurrency.py)
     app.state.analysis_slots = AnalysisSlots(settings.MAX_CONCURRENT_ANALYSES, settings.MAX_QUEUED_ANALYSES)

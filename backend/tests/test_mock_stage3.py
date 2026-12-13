@@ -128,6 +128,22 @@ def test_load_meta_missing_or_broken(tmp_path, caplog):
     assert sum("dl 점수 방식으로 시작" in r.getMessage() for r in caplog.records) == 2
 
 
+# 구간 제한 없는 예전 분류기 파일(meta_exp013 등)도 None → dl 방식 / 구간 있는 파일은 그대로 불러옴
+def test_load_meta_requires_gate(tmp_path, caplog):
+    import joblib
+
+    from tests.test_stage4_ensemble import ConstModel
+    from app.pipeline import stage4_ensemble as s4
+
+    old, new = tmp_path / "old.joblib", tmp_path / "new.joblib"
+    joblib.dump({"model": ConstModel(), "features": list(s4.FEATURE_ORDER), "info": {"name": "meta_exp013"}}, old)
+    joblib.dump({"model": ConstModel(), "features": list(s4.FEATURE_ORDER), "info": {}, "gate": [0.3, 0.8]}, new)
+    with caplog.at_level(logging.WARNING, logger=main_module.logger.name):
+        assert main_module._load_meta_or_none(old) is None
+    assert any("구간 제한 없는 예전 메타 분류기(meta_exp013)" in r.getMessage() for r in caplog.records)
+    assert main_module._load_meta_or_none(new).gate == (0.3, 0.8)
+
+
 # ── 단계 준비 여부 (stage_ready) ───────────────────────────
 
 # 5. 모델 세션이 있을 때만 dl True, 나머지는 항상 True
