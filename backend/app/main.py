@@ -64,7 +64,7 @@ def _load_meta_or_none(path: Path, session: Any = None) -> Any:
         return None
     if clf.gate is None:
         logger.warning("구간 제한 없는 예전 메타 분류기(%s)라 dl 점수 방식으로 시작합니다. "
-                       ".env META_CLASSIFIER_FILE 을 meta_exp025.joblib 으로 바꾸세요", clf.info.get("name", path.name))
+                       "지금 detector.onnx 로 메타 분류기를 다시 학습하세요 (10_meta_experiment.py --save)", clf.info.get("name", path.name))
         return None
     if session is not None:
         name = clf.info.get("name", path.name)

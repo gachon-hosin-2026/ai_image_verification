@@ -299,3 +299,9 @@ time,exp,backbone,input_mode,train_variants,eval_set,variant,n_real,n_ai,acc,auc
 2026-12-13T15:40:21,exp025_native_meta_gate_lr_calib,meta_logreg,stage4,B,D,fb,1537,800,0.878,0.9771,0.8447,0.1692,0.0312
 2026-12-13T15:40:21,exp025_native_meta_gate_lr_calib,meta_logreg,stage4,B,D,orig,1537,800,0.9315,0.9928,0.9082,0.0982,0.0112
 2026-12-13T15:40:21,exp025_native_meta_gate_lr_calib,meta_logreg,stage4,B,D,wa,1537,800,0.8691,0.9823,0.8367,0.1887,0.02
+2026-12-13T17:05:18,exp026_dl023_meta_gate_lr_calib,meta_logreg,stage4,B,C,fb,1537,1604,0.9526,0.9895,0.9528,0.0312,0.063
+2026-12-13T17:05:18,exp026_dl023_meta_gate_lr_calib,meta_logreg,stage4,B,C,orig,1537,1604,0.95,0.9903,0.951,0.0488,0.0511
+2026-12-13T17:05:18,exp026_dl023_meta_gate_lr_calib,meta_logreg,stage4,B,C,wa,1537,1604,0.965,0.9941,0.9656,0.0338,0.0362
+2026-12-13T17:05:18,exp026_dl023_meta_gate_lr_calib,meta_logreg,stage4,B,D,fb,1537,800,0.9042,0.962,0.8478,0.0312,0.22
+2026-12-13T17:05:18,exp026_dl023_meta_gate_lr_calib,meta_logreg,stage4,B,D,orig,1537,800,0.8776,0.9579,0.8046,0.0488,0.2637
+2026-12-13T17:05:18,exp026_dl023_meta_gate_lr_calib,meta_logreg,stage4,B,D,wa,1537,800,0.8964,0.9401,0.8345,0.0338,0.2375

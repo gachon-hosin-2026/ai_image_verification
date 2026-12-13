@@ -23,10 +23,10 @@ git clone https://github.com/gachon-hosin-2026/ai_image_verification.git
 
 ### AI·포렌식 분석 개발
 위와 같이 실행한 뒤 `backend/app/pipeline/` 에서 작업합니다.
-- Stage 0~5 구현 완료. 실제 모드 점수는 기본 `SCORE_MODE=meta`: 딥러닝 실사 확률이 0.3~0.8 로 애매한 사진만 메타 분류기가 FFT·ELA·메타데이터를 함께 보고 점수를 냄 (ml exp025, 이슈 #102)
-  - 분류기 파일 `models/meta_exp025.joblib` 은 Git 에 없음 (팀 공유 폴더). 파일이 없으면 서버가 `SCORE_MODE=dl` (딥러닝 실사 확률 × 100 + EXIF 가감점)로 시작함
+- Stage 0~5 구현 완료. 실제 모드 점수는 기본 `SCORE_MODE=dl` (딥러닝 실사 확률 × 100 + EXIF 가감점). Stage 2(FFT·ELA)는 조작 범위 판정과 근거 표시에 씀
+  - `SCORE_MODE=meta` + `models/meta_xgb.joblib` 이면 딥러닝 확률이 애매한 사진만 메타 분류기가 FFT·ELA·메타데이터를 함께 보고 점수를 냄. 딥러닝 exp023 에서는 효과가 없어 기본은 dl (ml exp026, 이슈 #108)
 - Mock 모드에서도 Stage 1·2 는 실제로 계산함. 딥러닝(Stage 3)까지 실제로 보려면 `backend\.env` 에 `MOCK_STAGE3=true` 를 넣고 `backend\models\detector.onnx` 를 둠
-- 실제 모드(`USE_MOCK_PIPELINE=false`)는 `models/detector.onnx` 만 있으면 동작 (`models/meta_exp025.joblib` 이 있으면 meta 점수 방식)
+- 실제 모드(`USE_MOCK_PIPELINE=false`)는 `models/detector.onnx` 만 있으면 동작 (`SCORE_MODE=meta` 면 지금 detector.onnx 로 학습한 `models/meta_xgb.joblib` 도 필요, 없으면 dl 로 시작)
 - 테스트: `backend` 폴더에서 `.venv\Scripts\python -m pytest`
 
 ### 공용 서버 관리 (태연)

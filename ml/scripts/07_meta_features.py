@@ -12,6 +12,8 @@
 #   python scripts/07_meta_features.py --manifest data/manifests/augmented.csv \
 #     --onnx artifacts/exp013_ensemble/detector.onnx --out artifacts/meta/exp013/features.csv
 #   GPU 로 돌리려면 끝에 --gpu (onnxruntime-gpu + CUDA 빌드 torch 필요)
+#   딥러닝 모델만 바꿨을 때: --reuse <예전 features.csv> → Stage 1·2 값은 그대로 가져오고 dl_human_prob 만 새로 계산
+#     (Stage 1·2 는 딥러닝 모델과 무관. 예전 CSV 에 있는 사진만 계산)
 from __future__ import annotations
 
 import argparse
@@ -83,6 +85,16 @@ def _cpu_part(path: str) -> tuple[str, dict | None, object, str]:
         return path, None, None, type(e).__name__
 
 
+# --reuse 용: 모델 입력만 만듦 (Stage 1·2 는 예전 CSV 값을 씀)
+def _dl_input(path: str) -> tuple[str, dict | None, object, str]:
+    try:
+        pre = preprocess_bytes(resolve(path).read_bytes())
+        x, _ = stage3_model.prepare_input(pre.original_rgb)
+        return path, {}, pre.model_tensor if x is None else x, ""
+    except Exception as e:
+        return path, None, None, type(e).__name__
+
+
 def _p_real(session, x) -> float:
     names = [o.name for o in session.get_outputs()]
     out = dict(zip(names, session.run(None, {session.get_inputs()[0].name: x})))
@@ -128,6 +140,7 @@ def main() -> None:
     ap.add_argument("--gpu", action="store_true", help="딥러닝 모델을 GPU(CUDA)로 실행 (onnxruntime-gpu 필요)")
     ap.add_argument("--shard", default="", help="k/n: n 개로 나눈 것 중 k 번째(0부터)만 → 여러 프로세스로 동시에 돌릴 때 (--out 은 따로)")
     ap.add_argument("--workers", type=int, default=0, help="Stage 0~2 를 나눠 돌릴 CPU 프로세스 수 (0 = 한 프로세스에서 전부)")
+    ap.add_argument("--reuse", default="", help="예전 피처 CSV → Stage 1·2 값을 가져오고 dl_human_prob 만 새로 계산 (--workers 필요)")
     args = ap.parse_args()
 
     splits = set(args.splits.split(","))
@@ -143,6 +156,13 @@ def main() -> None:
                 seen[key] += 1
                 kept.append(r)
         rows = kept
+    reuse: dict[str, dict] = {}
+    if args.reuse:
+        if not args.workers:
+            sys.exit("--reuse 는 --workers 와 같이 쓰기")
+        with open(resolve(args.reuse), newline="", encoding="utf-8") as f:
+            reuse = {r["path"]: r for r in csv.DictReader(f)}
+        rows = [r for r in rows if r["path"] in reuse]
     if args.shard:
         k, n = map(int, args.shard.split("/"))
         rows = rows[k::n]
@@ -150,6 +170,7 @@ def main() -> None:
     out = resolve(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     done: set[str] = set()
+    new_file = not out.exists() or out.stat().st_size == 0  # 머리줄은 새 파일일 때만 (0장으로 끝난 파일에 두 번 쓰지 않게)
     if out.exists():
         with open(out, newline="", encoding="utf-8") as f:
             done = {r["path"] for r in csv.DictReader(f)}
@@ -165,13 +186,16 @@ def main() -> None:
         by_path = {r["path"]: r for r in todo}
         with Pool(args.workers) as pool, open(out, "a", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=FIELDS)
-            if not done:
+            if new_file:
                 w.writeheader()
-            for i, (path, feats, x, err) in enumerate(pool.imap_unordered(_cpu_part, list(by_path), chunksize=2), 1):
+            part = _dl_input if reuse else _cpu_part
+            for i, (path, feats, x, err) in enumerate(pool.imap_unordered(part, list(by_path), chunksize=2), 1):
                 if feats is None:
                     failed[err] += 1
                 else:
                     r = by_path[path]
+                    if reuse:
+                        feats = {k: reuse[path][k] for k in FEATURE_ORDER if k != "dl_human_prob"}
                     w.writerow({**{k: r.get(k, "") for k in INFO_FIELDS}, "dl_human_prob": _p_real(session, x), **feats})
                 if i % 200 == 0 or i == len(todo):
                     f.flush()
@@ -184,7 +208,7 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as td, open(out, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
-        if not done:
+        if new_file:
             w.writeheader()
         for i, r in enumerate(todo, 1):
             try:
