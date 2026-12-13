@@ -1,0 +1,8 @@
+# 실험 020 — exp019 + 맥락 피처 (형식·JPEG 품질·짧은 변·DQ 흔적) (이슈 #97)
+# 확인할 것: 맥락이 원본 해상도 데이터에서는 도움이 되는지 (형식만으로 가르는 지름길을 배우지 않는지 실환경으로 확인)
+name: exp020_native_all
+seed: 42
+features: artifacts/native/features.csv
+extra: artifacts/native/extra.csv
+feature_groups: [dl, fft_ela, meta, spec, ctx]
+model: xgb
