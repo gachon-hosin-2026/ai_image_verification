@@ -17,8 +17,11 @@ from PIL.PngImagePlugin import PngInfo
 from app.pipeline import stage1_metadata as s1
 from app.pipeline.stage1_metadata import (
     DETAIL_C2PA_PRESENT,
+    DETAIL_CREDIT_AI_EDIT,
+    DETAIL_CREDIT_AI_EDIT_CAMERA,
     DETAIL_EDITING,
     DETAIL_EDITING_CAMERA,
+    DETAIL_IPTC_AI_COMPOSITE,
     DETAIL_MENTION,
     DETAIL_WEAK_CONFLICT,
     DETAIL_NEUTRAL,
@@ -1534,3 +1537,217 @@ def test_samsung_sef_negative_block_is_skipped():
     struct.pack_into("<I", raw, start + 12 + 4, start - (fake - len(raw)))
     assert start - struct.unpack_from("<I", raw, start + 16)[0] == -40
     assert s1._has_samsung_edit(bytes(raw)) is False
+
+
+# ── Credit AI 편집 표시 (이슈 #94) ─────────────────────────
+
+# XMP photoshop:Credit 요소 / 속성
+# 1. value 를 그대로 넣음 → 앞뒤 공백·대소문자 변형도 이 함수로 만듦
+# 2. dst 를 주면 같은 rdf:Description 에 IPTC DigitalSourceType 요소도 넣음 (애플·구글 실제 구성 흉내)
+def _credit_xmp(value: str, dst: str | None = None) -> str:
+    extra = f"<Iptc4xmpExt:DigitalSourceType>{_IPTC}{dst}</Iptc4xmpExt:DigitalSourceType>" if dst else ""
+    return _XMP_HEAD + f"<photoshop:Credit>{value}</photoshop:Credit>" + extra + _XMP_TAIL
+
+
+def _credit_attr_xmp(value: str, dst: str | None = None) -> str:
+    attrs = f' photoshop:Credit="{value}"'
+    if dst:
+        attrs += f' Iptc4xmpExt:DigitalSourceType="{_IPTC}{dst}"'
+    return _XMP_HEAD.replace("<rdf:Description>", f"<rdf:Description{attrs}>") + _XMP_TAIL
+
+
+# IPTC IIM 필드 하나 (1C, 레코드, 데이터셋, 길이(2, BE), 값) / length 를 주면 실제 길이 대신 그 값을 적음
+def _iim(dataset: int, value: bytes, length: int | None = None) -> bytes:
+    return b"\x1c\x02" + bytes([dataset]) + struct.pack(">H", len(value) if length is None else length) + value
+
+
+# JPEG 의 SOI 바로 뒤에 APP13(Photoshop 3.0 / 8BIM 0x0404 = IPTC IIM) 끼워 넣기
+def _with_iim(jpeg: bytes, iptc: bytes) -> bytes:
+    res = b"8BIM" + struct.pack(">H", 0x0404) + b"\x00\x00" + struct.pack(">I", len(iptc)) + iptc + (b"\x00" if len(iptc) % 2 else b"")
+    body = b"Photoshop 3.0\x00" + res
+    return jpeg[:2] + b"\xff\xed" + struct.pack(">H", len(body) + 2) + body + jpeg[2:]
+
+
+_CANON_PLUS = (META_CAMERA, 5, "카메라 촬영 정보 확인 (Canon EOS R5)")
+
+
+# 회귀: Credit + IPTC DST composite → 지금처럼 -1 + "IPTC 표시: AI 합성·편집 이미지"
+# 1. 애플형: Credit "Apple Photos Clean Up" + DST, 카메라 정보 없음 (Make·Model·GPS 지워짐)
+# 2. 구글형: Credit "Edited with Google AI" + DST + 카메라 EXIF
+# 3. DST 속성형 + Credit 속성형
+@pytest.mark.parametrize("raw", [
+    _plain_jpeg(xmp=_credit_xmp("Apple Photos Clean Up", "compositeWithTrainedAlgorithmicMedia")),
+    _canon_jpeg(xmp=_credit_xmp("Edited with Google AI", "compositeWithTrainedAlgorithmicMedia")),
+    _canon_jpeg(xmp=_credit_attr_xmp("Edited with Google AI", "compositeWithTrainedAlgorithmicMedia")),
+], ids=["apple", "google_camera", "attr"])
+def test_credit_with_dst_is_still_minus_one(raw):
+    r = _run(raw, "image/jpeg")
+    assert (r.status_code, r.score_delta, r.detail) == (META_AI_SIGNATURE, -15, DETAIL_IPTC_AI_COMPOSITE)
+
+
+# Credit 만(DST 없음) + 카메라 EXIF → +1 대신 0 + Credit 카메라 문구, raw_tags 에 맞은 문구
+# 1. 요소형·속성형·IIM 2:110, 대소문자·앞뒤 공백 변형, Made with / Made by 표기 둘 다
+@pytest.mark.parametrize("raw, credit", [
+    (_canon_jpeg(xmp=_credit_xmp("Apple Photos Clean Up")), "Apple Photos Clean Up"),
+    (_canon_jpeg(xmp=_credit_xmp("Edited with Google AI")), "Edited with Google AI"),
+    (_canon_jpeg(xmp=_credit_xmp("Made with Google AI")), "Made with Google AI"),
+    (_canon_jpeg(xmp=_credit_xmp("Made by Google AI")), "Made by Google AI"),
+    (_canon_jpeg(xmp=_credit_xmp("  EDITED WITH GOOGLE AI ")), "EDITED WITH GOOGLE AI"),
+    (_canon_jpeg(xmp=_credit_attr_xmp("apple photos clean up")), "apple photos clean up"),
+    (_with_iim(_canon_jpeg(), _iim(110, b"Edited with Google AI")), "Edited with Google AI"),
+    (_with_iim(_canon_jpeg(), _iim(25, b"tag") + _iim(110, b"Apple Photos Clean Up")), "Apple Photos Clean Up"),
+], ids=["apple", "google_edited", "google_made_with", "google_made_by", "case_space", "attr", "iim", "iim_second_field"])
+def test_credit_only_with_camera_is_neutral(raw, credit):
+    r = _run(raw, "image/jpeg")
+    assert (r.status_code, r.score_delta, r.detail) == (META_NEUTRAL, 0, DETAIL_CREDIT_AI_EDIT_CAMERA)
+    assert r.raw_tags["credit"] == credit
+    assert r.camera_make == "Canon"
+
+
+# Credit 만 + 카메라 정보 없음 → 0 + Credit 기본 문구 (JPEG XMP·IIM, PNG iTXt XMP)
+@pytest.mark.parametrize("raw, mime", [
+    (_plain_jpeg(xmp=_credit_xmp("Apple Photos Clean Up")), "image/jpeg"),
+    (_with_iim(_plain_jpeg(), _iim(110, b"Made with Google AI")), "image/jpeg"),
+    (_png_with_chunks(_itxt("XML:com.adobe.xmp", _credit_xmp("Edited with Google AI"), compress=False)), "image/png"),
+], ids=["jpeg_xmp", "jpeg_iim", "png_xmp"])
+def test_credit_only_without_camera_is_neutral(raw, mime):
+    r = _run(raw, mime)
+    assert (r.status_code, r.score_delta, r.detail) == (META_NEUTRAL, 0, DETAIL_CREDIT_AI_EDIT)
+
+
+# 오탐 방지: 비슷한 문구·다른 칸 + 카메라 → +1 그대로, 맞지 않는 Credit 은 raw_tags 에 원문 없이 "(있음)"
+@pytest.mark.parametrize("raw, credit_tag", [
+    (_canon_jpeg(xmp=_credit_xmp("Photo by Apple Kim")), "(있음)"),
+    (_canon_jpeg(xmp=_credit_xmp("Google AI team")), "(있음)"),
+    (_canon_jpeg(xmp=_credit_xmp("Apple Photos Clean Up v2")), "(있음)"),
+    (_canon_jpeg(xmp=_credit_xmp("Edited with Google AI Studio")), "(있음)"),
+    (_with_iim(_canon_jpeg(), _iim(110, b"Photo by Apple Kim")), "(있음)"),
+    (_canon_jpeg(xmp=_XMP_HEAD + "<x:CreditLine>Edited with Google AI</x:CreditLine>" + _XMP_TAIL), None),
+    (_canon_jpeg(xmp=_XMP_HEAD + "<dc:description>Edited with Google AI</dc:description>" + _XMP_TAIL), None),
+    (_with_iim(_canon_jpeg(), _iim(120, b"Edited with Google AI")), None),
+], ids=["apple_kim", "google_team", "clean_up_v2", "ai_studio", "iim_apple_kim", "credit_line", "description", "iim_caption"])
+def test_credit_lookalikes_keep_plus_one(raw, credit_tag):
+    r = _run(raw, "image/jpeg")
+    assert (r.status_code, r.score_delta, r.detail) == _CANON_PLUS
+    assert r.raw_tags.get("credit") == credit_tag
+
+
+# 우선순위: Software 편집 → 삼성 SEF → Credit → 언급, C2PA 카메라 서명 +1 은 그대로
+def test_credit_priority_after_editing_and_samsung(monkeypatch):
+    xmp = _credit_xmp("Edited with Google AI")
+    r = _run(_canon_jpeg(xmp=xmp, software="GIMP 2.10"), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_EDITING_CAMERA)
+
+    r = _run(_sef_jpeg([(0xBA1, _SEF_EDIT)], base=_canon_jpeg(xmp=xmp)), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_SAMSUNG_EDIT)
+
+    r = _run(_canon_jpeg(xmp=xmp, description="inspired by Midjourney art"), "image/jpeg")
+    assert (r.status_code, r.detail, r.ai_tag_found) == (META_NEUTRAL, DETAIL_CREDIT_AI_EDIT_CAMERA, None)
+
+    monkeypatch.setattr(s1, "_read_c2pa", lambda raw, mime: ("present", _store("digitalCapture")))
+    r = _run(_canon_jpeg(xmp=xmp), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_CAMERA, "C2PA 서명: 카메라 촬영 원본")
+
+
+# Credit 문구가 화면(frontend lib/verdict.ts)의 다른 갈래에 걸리지 않는지
+# 1. verdict.ts 는 "카메라 촬영 정보는 있지만" 이 있으면 편집 프로그램 문장, "편집 프로그램"·"삼성 갤러리 편집기"·"C2PA"·"정보 없음" 으로
+#    시작하면 각자의 문장을 띄움 → Credit 문구 두 개에 이 표현이 없어야 일반 문장이 나옴
+def test_credit_detail_avoids_frontend_phrases():
+    for detail in (DETAIL_CREDIT_AI_EDIT, DETAIL_CREDIT_AI_EDIT_CAMERA):
+        assert "카메라 촬영 정보는 있지만" not in detail
+        assert not detail.startswith(("편집 프로그램", "삼성 갤러리 편집기", "C2PA", "정보 없음"))
+
+
+# IIM 2:110 이 두 번 있으면 Pillow 가 list 로 돌려줌 → 둘 다 확인 (첫 값이 사람 이름, 둘째가 AI 편집 문구)
+def test_iim_credit_repeated_field():
+    iptc = _iim(110, b"Photo by Kim") + _iim(110, b"Made with Google AI")
+    r = _run(_with_iim(_canon_jpeg(), iptc), "image/jpeg")
+    assert (r.status_code, r.score_delta, r.detail) == (META_NEUTRAL, 0, DETAIL_CREDIT_AI_EDIT_CAMERA)
+    assert r.raw_tags["credit"] == "Made with Google AI"
+
+
+# MPO(갤럭시·아이폰 여러 장 JPEG, Pillow 의 JpegImageFile 하위 클래스) 의 IIM Credit 도 읽음
+def test_mpo_iim_credit_is_neutral():
+    exif = Image.Exif()
+    exif[271] = "Canon"
+    exif[272] = "Canon EOS R5"
+    exif.get_ifd(EXIF_IFD)[0x829A] = 1 / 250
+    buf = io.BytesIO()
+    _pixels().save(buf, format="MPO", save_all=True, append_images=[_pixels()], exif=exif.tobytes())
+    raw = _with_iim(buf.getvalue(), _iim(110, b"Apple Photos Clean Up"))
+    assert Image.open(io.BytesIO(raw)).format == "MPO"
+    r = _run(raw, "image/jpeg")
+    assert (r.status_code, r.score_delta, r.detail) == (META_NEUTRAL, 0, DETAIL_CREDIT_AI_EDIT_CAMERA)
+
+
+# WEBP 의 XMP Credit + 카메라 EXIF → 0 + Credit 카메라 문구 (WEBP 는 IIM 이 없어 XMP 만 확인)
+def test_webp_xmp_credit_is_neutral():
+    exif = Image.Exif()
+    exif[271] = "Canon"
+    exif[272] = "Canon EOS R5"
+    exif.get_ifd(EXIF_IFD)[0x829A] = 1 / 250
+    buf = io.BytesIO()
+    _pixels().save(buf, format="WEBP", exif=exif.tobytes(), xmp=_credit_xmp("Edited with Google AI").encode("utf-8"))
+    r = _run(buf.getvalue(), "image/webp")
+    assert (r.status_code, r.score_delta, r.detail) == (META_NEUTRAL, 0, DETAIL_CREDIT_AI_EDIT_CAMERA)
+
+
+# 카메라 없음 + C2PA 있음(카메라 서명 아님) + Credit → Credit 문구가 "C2PA 정보 있음" 보다 먼저
+def test_credit_wins_over_c2pa_present(monkeypatch):
+    plain = {"active_manifest": "urn:a", "manifests": {"urn:a": _m([("c2pa.edited", "composite")])}}
+    monkeypatch.setattr(s1, "_read_c2pa", lambda raw, mime: ("present", plain))
+    r = _run(_plain_jpeg(xmp=_credit_xmp("Edited with Google AI")), "image/jpeg")
+    assert (r.status_code, r.detail) == (META_NEUTRAL, DETAIL_CREDIT_AI_EDIT)
+
+
+# Credit 정규식 공격 입력 (공백 채움) → 함수 직접·압축 iTXt PNG 모두 3초 안, 예외 없음
+def test_credit_regex_worst_case():
+    for xmp in (":Credit>" + " " * 250_000, (":Credit>" + " " * 600) * 400, ((":Credit>" + "a" * 52) * 5000)):
+        xmp = xmp[: s1.MAX_XMP_CHARS]
+        t = time.perf_counter()
+        assert s1._credit_ai_edit(xmp, None)[0] is None
+        assert time.perf_counter() - t < 3.0
+    raw = _png_with_chunks(_itxt("XML:com.adobe.xmp", ":Credit>" + " " * 250_000, compress=True))
+    t = time.perf_counter()
+    r = analyze_metadata(raw, None, "image/png")
+    assert time.perf_counter() - t < 3.0
+    assert r.status_code == META_NEUTRAL
+
+
+# 깨진·큰 IIM → 예외 없음·빠름·카메라 +1 그대로, 파싱 오류로 세지 않음
+# 1. 확장 길이 표시(0x8000 비트)로 Pillow 가 OSError 를 내는 경우
+# 2. 길이 값이 실제보다 큰 2:110, 넘친 끝이 다음 필드 끝과 맞음 → Pillow 는 예외 없이 뒤 필드 바이트까지 값으로 읽음
+#    → 값이 "문구 + 뒤 바이트" 라 정확 일치가 아님 → +1, raw_tags 는 "(있음)"
+# 3. 길이 값이 실제보다 큰 2:110, 넘친 끝이 다음 필드 중간 → Pillow 가 예외(SyntaxError)를 냄
+# 4. 필드 3000개(약 45KB)
+_IIM_NEXT = _iim(25, b"x" * 30)
+
+
+@pytest.mark.parametrize("iptc, credit_tag", [
+    (b"\x1c\x02\x6e\xff\xff" + b"z" * 10, None),
+    (_iim(110, b"Edited with Google AI", length=21 + len(_IIM_NEXT)) + _IIM_NEXT, "(있음)"),
+    (_iim(110, b"Edited with Google AI", length=40) + _IIM_NEXT, None),
+    (b"".join(_iim(25, b"x" * 10) for _ in range(3000)) + _iim(110, b"Photo by Kim"), "(있음)"),
+], ids=["extended_length", "length_swallows_next", "length_misaligned", "many_fields"])
+def test_broken_or_large_iim_keeps_plus_one(iptc, credit_tag):
+    raw = _with_iim(_canon_jpeg(), iptc)
+    t = time.perf_counter()
+    r = _run(raw, "image/jpeg")
+    assert time.perf_counter() - t < 1.0
+    assert (r.status_code, r.score_delta, r.detail) == _CANON_PLUS
+    assert r.raw_tags.get("credit") == credit_tag
+
+
+# 위 테스트의 전제 확인: Pillow 가 실제로 예외를 내는 경우와 뒤 바이트까지 읽는 경우가 둘 다 나옴
+# 1. Pillow 를 올려서 동작이 바뀌면 이 테스트가 먼저 알려 줌 → 위 테스트가 의도한 경로를 계속 지나는지 확인
+def test_iim_pillow_behaviour_premise():
+    from PIL import IptcImagePlugin
+
+    def read(iptc: bytes):
+        return IptcImagePlugin.getiptcinfo(Image.open(io.BytesIO(_with_iim(_canon_jpeg(), iptc))))
+
+    for bad in (b"\x1c\x02\x6e\xff\xff" + b"z" * 10, _iim(110, b"Edited with Google AI", length=40) + _IIM_NEXT):
+        with pytest.raises(Exception):
+            read(bad)
+    info = read(_iim(110, b"Edited with Google AI", length=21 + len(_IIM_NEXT)) + _IIM_NEXT)
+    assert info[(2, 110)] == b"Edited with Google AI" + _IIM_NEXT

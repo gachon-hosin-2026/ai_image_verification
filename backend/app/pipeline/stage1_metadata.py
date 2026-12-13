@@ -16,12 +16,12 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Iterator
 
-from PIL import Image
+from PIL import Image, IptcImagePlugin, JpegImagePlugin
 
 # meta_status_code 규칙 (-1 / 0 / +1)
 # 1. -1 = 기계 칸(EXIF Software·XMP CreatorTool·PNG 생성 도구 키)의 AI 도구 흔적, 또는 C2PA·IPTC AI 생성 표시 → Stage 4 에서 AI 쪽 근거
-# 2.  0 = 중립 (정보 없음·SNS 재전송·편집 흔적·파싱 오류·사람 칸 언급·Software 단어 충돌·C2PA 서명 실패·읽기 실패·원격 정보) → 감점 금지
-# 3. +1 = 실제 카메라 촬영 정보(EXIF, Software 편집 프로그램·삼성 갤러리 편집 흔적 없음) 또는 C2PA 카메라 촬영 서명 → 실사 쪽 근거 (약하게)
+# 2.  0 = 중립 (정보 없음·SNS 재전송·편집 흔적·Credit AI 편집 표시·파싱 오류·사람 칸 언급·Software 단어 충돌·C2PA 서명 실패·읽기 실패·원격 정보) → 감점 금지
+# 3. +1 = 실제 카메라 촬영 정보(EXIF, Software 편집 프로그램·삼성 갤러리 편집 흔적·Credit AI 편집 표시 없음) 또는 C2PA 카메라 촬영 서명 → 실사 쪽 근거 (약하게)
 META_AI_SIGNATURE = -1
 META_NEUTRAL = 0
 META_CAMERA = 1
@@ -43,6 +43,10 @@ DETAIL_PARSE_ERROR = "메타데이터를 읽지 못함 (중립 처리)"
 DETAIL_EDITING = "편집 프로그램 사용 흔적 (중립 처리)"
 DETAIL_EDITING_CAMERA = "편집 프로그램 사용 흔적 (카메라 촬영 정보는 있지만 가점하지 않음, 중립 처리)"
 DETAIL_SAMSUNG_EDIT = "삼성 갤러리 편집기로 편집된 사진 (편집 종류는 파일에 없음, 중립 처리)"
+DETAIL_CREDIT_AI_EDIT = "AI 편집 표시(Credit) 있음, 표준 AI 표시는 없음 (중립 처리)"
+# Credit 카메라 문구는 "카메라 촬영 정보는 있지만" 대신 "카메라 기록이 있어도" 를 씀
+# 1. frontend lib/verdict.ts 가 '카메라 촬영 정보는 있지만' 이 들어 있으면 편집 프로그램 문장을 띄움 → Credit 사진에 틀린 문장이 나오지 않게
+DETAIL_CREDIT_AI_EDIT_CAMERA = "AI 편집 표시(Credit) 있음, 표준 AI 표시는 없음 (카메라 기록이 있어도 가점하지 않음, 중립 처리)"
 DETAIL_MENTION = "설명에 AI 도구 이름 언급 (참고, 중립)"
 DETAIL_WEAK_CONFLICT = "프로그램 이름에 AI 도구와 같은 단어 (참고, 중립)"
 DETAIL_C2PA_AI = "C2PA 서명: AI 생성 이미지로 표시됨"
@@ -140,6 +144,20 @@ _SEF_EDIT_NAME = b"PhotoEditor_Re_Edit_Data"
 MAX_SEF_ENTRIES = 64
 MAX_SEF_NAME_LEN = 256
 
+# Credit 칸의 AI 편집 문구 (XMP photoshop:Credit, IPTC IIM 2:110 Credit)
+# 1. 애플 사진 Clean Up = "Apple Photos Clean Up", 구글 Magic Eraser 등 = "Edited with Google AI" / "Made with Google AI"
+#    → 보통 IPTC DigitalSourceType composite 와 같이 들어가서 이미 -1. DST 가 지워지고 Credit 만 남으면 카메라 +1 을 주지 않음 (점수는 중립 0)
+# 2. Credit 은 사람이 쓰는 칸 → -1 근거로 쓰지 않음. 앞뒤 공백 제거·소문자 후 정확히 같을 때만 → "Photo by Apple Kim" 같은 글은 무시
+# 3. 공개 문서 필드 구성 기준, 실제 기기 표본 없음 (공개 포렌식 분석·구글 블로그·9to5google)
+#    IPTC 기사는 Made with, 9to5google 은 Made by 로 표기가 갈림 → 둘 다 넣음
+_CREDIT_AI_EDIT_VALUES = frozenset({
+    "apple photos clean up",
+    "edited with google ai",
+    "made with google ai",
+    "made by google ai",
+})
+_IIM_CREDIT = (2, 110)  # IPTC IIM 레코드 2·데이터셋 110 = Credit (Pillow getiptcinfo 키)
+
 # PNG·XMP 텍스트 칸 분류 (PNG 키는 소문자)
 # 1. 기계 칸 = 생성 도구가 자동으로 쓰는 PNG 키(parameters·prompt·workflow·software) → 강한+약한 키워드·구조 판정으로 -1 가능
 # 2. 그 밖의 PNG 키(comment·description·title 등)는 사람 칸 → -1 근거로 쓰지 않고 "언급" 참고 문구만
@@ -152,13 +170,18 @@ _XMP_INFO_KEYS = ("xmp", "XML:com.adobe.xmp")
 # XMP 값 꺼내는 정규식
 # 1. 이름 바로 앞이 "<" 또는 ":" 일 때만 인정 → 태그·속성 이름 자리만 보고, 사람이 쓴 dc:description 본문 속 같은 글자는 무시
 # 2. 값은 공백·"<"·">" 가 아닌 글자로 시작하고 최대 512자 → 닫는 기호가 없는 공격용 XMP 에서도 되돌아가기가 짧아 선형 시간
-# 3. IPTC DigitalSourceType: 속성(="URL"), 요소(>URL<), rdf:resource="URL" 세 형태 / xmp:CreatorTool: 속성·요소 두 형태
+# 3. IPTC DigitalSourceType: 속성(="URL"), 요소(>URL<), rdf:resource="URL" 세 형태 / xmp:CreatorTool·photoshop:Credit: 속성·요소 두 형태
 _XMP_DST_RE = re.compile(
     r"""(?<=[<:])DigitalSourceType(?:\s*=\s*["']([^"'<>]{1,512})["']|\s*>\s*([^<>\s]{1,512})\s*<|\s+rdf:resource\s*=\s*["']([^"'<>]{1,512})["'])""",
     re.IGNORECASE,
 )
 _XMP_CREATOR_TOOL_RE = re.compile(
     r"""(?<=[<:])CreatorTool(?:\s*=\s*["']([^"'<>]{1,512})["']|\s*>\s*([^<>\s][^<>]{0,511})<)""",
+    re.IGNORECASE,
+)
+# 4. photoshop:Credit: CreatorTool 과 같은 모양(속성·요소 두 형태) → 이름 바로 뒤가 = 또는 > 일 때만이라 CreditLine 같은 다른 이름은 안 걸림
+_XMP_CREDIT_RE = re.compile(
+    r"""(?<=[<:])Credit(?:\s*=\s*["']([^"'<>]{1,512})["']|\s*>\s*([^<>\s][^<>]{0,511})<)""",
     re.IGNORECASE,
 )
 
@@ -335,6 +358,7 @@ def analyze_metadata(raw_bytes: bytes, exif_bytes: bytes | None, mime: str) -> M
 # 2. +1 은 C2PA 카메라 서명 → EXIF 카메라 정보 순. C2PA 서명 실패·읽기 실패·원격 정보, Software 약한 키워드 충돌이면 +1 을 주지 않음
 #    EXIF 카메라 정보 +1 은 Software 에 편집 프로그램 흔적이 없을 때만 → 있으면 중립 + "카메라 정보는 있지만 가점하지 않음" 문구
 #    EXIF 카메라 정보 +1 은 삼성 SEF 편집 흔적(PhotoEditor_Re_Edit_Data)이 없을 때만 → 있으면 중립 + 삼성 편집 문구
+#    EXIF 카메라 정보 +1 은 Credit 칸에 AI 편집 문구(애플·구글)가 없을 때만 → 있으면 중립 + Credit 문구 (IPTC DST 가 있으면 이미 위에서 -1)
 #    (C2PA 카메라 서명 +1 은 편집 흔적과 상관없이 그대로)
 # 3. 사람 칸(설명·코멘트·XMP 본문)의 AI 도구 이름은 -1 근거로 쓰지 않음 → 결과가 0 이고 언급 문구가 뽑힐 때만 ai_tag_found 에 남김
 # 4. 0 의 문구는 _neutral_detail 이 우선순위대로 고름
@@ -367,29 +391,35 @@ def _analyze(raw_bytes: bytes, exif_bytes: bytes | None, mime: str) -> MetadataR
     samsung_edit = _has_samsung_edit(raw_bytes)
     if samsung_edit:
         _put_raw(result.raw_tags, "samsung:edit", "(있음)")
+    credit_ai_edit, has_credit = _credit_ai_edit(meta.xmp, meta.img)
+    if credit_ai_edit:
+        _put_raw(result.raw_tags, "credit", credit_ai_edit)
+    elif has_credit:
+        _put_raw(result.raw_tags, "credit", "(있음)")  # 정해진 문구가 아니면 원문은 넣지 않음 (사진가 이름 등 사람이 쓴 글)
 
     if not (c2pa.blocks_camera or exif.weak_conflict):
         if c2pa.code == META_CAMERA and c2pa.detail:
             return _finish(result, META_CAMERA, c2pa.detail)
-        if exif.camera_detail and not exif.editing and not samsung_edit:
+        if exif.camera_detail and not exif.editing and not samsung_edit and not credit_ai_edit:
             return _finish(result, META_CAMERA, exif.camera_detail)
 
     # 아무것도 해당 없으면 중립 (이 분기는 지우지 말 것: EXIF 없음 = 감점 금지)
     mention = _first_match(meta.human) or exif.mention
-    detail = _neutral_detail(c2pa, exif, meta.error or exif.error, mention, samsung_edit)
+    detail = _neutral_detail(c2pa, exif, meta.error or exif.error, mention, samsung_edit, bool(credit_ai_edit))
     if detail == DETAIL_MENTION:
         result.ai_tag_found = mention
     return _finish(result, META_NEUTRAL, detail)
 
 
 # 0 일 때 detail 고르기 (위에서부터 먼저 해당하는 것)
-# 1. C2PA 서명 실패·읽기 실패·원격 정보 → 2. Software 약한 키워드 충돌 → 3. 파싱 오류 → 4. 편집 흔적(Software 편집 → 삼성 SEF 편집)
+# 1. C2PA 서명 실패·읽기 실패·원격 정보 → 2. Software 약한 키워드 충돌 → 3. 파싱 오류 → 4. 편집 흔적(Software 편집 → 삼성 SEF 편집 → Credit AI 편집)
 #    → 5. 사람 칸 AI 도구 언급 → 6. "C2PA 정보 있음" → 7. 기존 중립 문구
-# 2. 4번 편집 흔적은 카메라 촬영 정보도 있으면 DETAIL_EDITING_CAMERA → +1 이 빠진 이유가 내역서에 보임
+# 2. 4번 편집 흔적은 카메라 촬영 정보도 있으면 DETAIL_EDITING_CAMERA·DETAIL_CREDIT_AI_EDIT_CAMERA → +1 이 빠진 이유가 내역서에 보임
 #    Software 편집과 삼성 SEF 편집이 겹치면 Software 편집 문구가 먼저 → 점수는 같은 0
+#    Credit 은 사람 칸·실제 기기 표본 없음이라 편집 흔적 중 마지막, 언급보다는 앞 (+1 을 막는 이유라서 보여야 함)
 # 3. 파싱 오류가 겹치면(예: 카메라 EXIF + 편집 Software 인데 PNG 청크가 깨짐) 파싱 오류 문구가 먼저 → 점수는 같은 0
 def _neutral_detail(c2pa: _C2paOutcome, exif: _ExifOutcome, parse_error: bool, mention: str | None,
-                    samsung_edit: bool) -> str:
+                    samsung_edit: bool, credit_ai_edit: bool) -> str:
     if c2pa.blocks_camera and c2pa.detail:
         return c2pa.detail
     if exif.weak_conflict:
@@ -400,6 +430,8 @@ def _neutral_detail(c2pa: _C2paOutcome, exif: _ExifOutcome, parse_error: bool, m
         return DETAIL_EDITING_CAMERA if exif.camera_detail else DETAIL_EDITING
     if samsung_edit:
         return DETAIL_SAMSUNG_EDIT
+    if credit_ai_edit:
+        return DETAIL_CREDIT_AI_EDIT_CAMERA if exif.camera_detail else DETAIL_CREDIT_AI_EDIT
     if mention:
         return DETAIL_MENTION
     if c2pa.detail == DETAIL_C2PA_PRESENT:
@@ -836,6 +868,33 @@ def _xmp_creator_tool(xmp: str) -> str | None:
         return None
     value = next((g for g in match.groups() if g), "").strip()
     return value[:NAME_MAX_LEN] or None
+
+
+# Credit 칸에 AI 편집 문구가 있는지 → (맞은 문구 또는 None, Credit 칸이 하나라도 있었는지)
+# 1. XMP: _XMP_CREDIT_RE 로 태그·속성 자리의 값을 모두 꺼냄 (XMP 는 이미 256KB 에서 잘림 → 정규식 시간이 묶임)
+# 2. IPTC IIM 2:110: JPEG(MPO 포함)만 Pillow getiptcinfo 로 읽음 (APP13 Photoshop 0x0404) → WEBP·PNG 는 IIM 이 없어 XMP 만
+#    값은 bytes 또는 list[bytes] → utf-8(깨진 글자 버림), 200자에서 자름
+#    읽다가 예외가 나면 Credit 없음으로 봄 → 파싱 오류로 세지 않아 이상한 IPTC 가 든 기존 사진의 +1·문구가 바뀌지 않음
+# 3. 앞뒤 공백 제거·소문자 후 _CREDIT_AI_EDIT_VALUES 와 정확히 같을 때만 → 부분 일치 없음
+def _credit_ai_edit(xmp: str, img: Image.Image | None) -> tuple[str | None, bool]:
+    values: list[str] = []
+    if xmp:
+        for match in _XMP_CREDIT_RE.finditer(xmp):
+            values.append(next((g for g in match.groups() if g), ""))
+    if isinstance(img, JpegImagePlugin.JpegImageFile):
+        try:
+            iptc = IptcImagePlugin.getiptcinfo(img) or {}
+            raw = iptc.get(_IIM_CREDIT)
+            for item in raw if isinstance(raw, list) else [raw]:
+                if isinstance(item, (bytes, bytearray)):
+                    values.append(_to_text(item[:NAME_MAX_LEN * 4])[:NAME_MAX_LEN])  # utf-8 한 글자 최대 4바이트
+        except Exception:
+            pass
+    for value in values:
+        cleaned = value.strip()
+        if cleaned.lower() in _CREDIT_AI_EDIT_VALUES:
+            return cleaned, True
+    return None, bool(values)
 
 
 # 기계 칸에서 AI 도구 찾기 (-1 근거)
