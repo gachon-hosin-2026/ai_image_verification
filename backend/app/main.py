@@ -129,6 +129,12 @@ async def lifespan(app: FastAPI):
                 models.score_mode = stage4_ensemble.SCORE_MODE_DL
         if models.onnx_session is not None:
             logger.info("모델 로드 완료 (점수 방식: %s)", models.score_mode)
+    # 딥러닝 모델 지문 → 캐시 서명에 넣음 (모델 파일만 바꿔도 예전 결과를 다시 쓰지 않게, orchestrator.pipeline_signature)
+    if models.onnx_session is not None:
+        try:
+            models.detector_fp = stage3_model.fingerprint(models.onnx_session)
+        except Exception:  # 지문은 캐시 구분용이라 실패해도 서버는 켜짐 (버전·단계 준비 여부로만 구분)
+            logger.warning("딥러닝 모델 지문 계산 실패", exc_info=True)
         if models.meta_classifier is not None:
             clf = models.meta_classifier
             logger.info("메타 분류기: %s (구간 %s, 보정 %s)", clf.info.get("name", "?"), clf.gate, clf.calibration is not None)
