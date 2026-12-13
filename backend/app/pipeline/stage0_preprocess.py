@@ -35,6 +35,11 @@ MAX_REDIRECTS = 5
 # 요청 이름표 (User-Agent)
 # 1. "프로그램이름/버전 (+연락처 주소)" 형식 → 위키미디어처럼 연락처 없는 봇 요청을 403 으로 막는 사이트도 받아 줌
 USER_AGENT = "AuthenticityChecker/1.0 (+https://github.com/gachon-hosin-2026/ai_image_verification)"
+# 받을 수 있다고 알리는 형식 (Accept)
+# 1. image/avif는 넣지 않음 → 우리는 JPEG, PNG, WEBP만 읽는데, 넣으면 요청에 맞춰 형식을 바꿔 주는 사진 서버가
+#    .jpg 주소에서도 AVIF를 보내서 "지원하지 않는 파일 형식"으로 실패함 (이슈 #114)
+# 2. 나머지는 예전 값 그대로 → 형식을 바꿔 주지 않는 사이트는 받는 파일이 똑같음
+ACCEPT = "text/html,image/webp,image/*,*/*;q=0.8"
 # 사이트가 외부 요청을 막을 때 (401·403) 보여 줄 문구 → 사용자가 바로 할 수 있는 다른 방법을 알려 줌
 BLOCKED_MESSAGE = "이 사이트는 외부에서 사진을 가져가는 것을 막고 있습니다. 사진을 저장한 뒤 파일로 올려 주세요."
 
@@ -193,7 +198,7 @@ def _safe_get(client: httpx.Client, url: str, max_bytes: int) -> tuple[bytes, st
 # 2. 이미지면 바로 사용
 # 3. 반환: (이미지 바이트, 실제 이미지 URL)
 def fetch_image_from_url(url: str, max_bytes: int, timeout: float) -> tuple[bytes, str]:
-    headers = {"User-Agent": USER_AGENT, "Accept": "text/html,image/avif,image/webp,image/*,*/*;q=0.8"}
+    headers = {"User-Agent": USER_AGENT, "Accept": ACCEPT}
     try:
         with httpx.Client(follow_redirects=False, timeout=timeout, headers=headers) as client:
             body, ctype, final_url = _safe_get(client, url, max(max_bytes, MAX_HTML_BYTES))

@@ -253,6 +253,32 @@ def test_fake_web_success(client, auth, fake_web):
     assert set(r.json()) == set(AnalysisResponse.model_fields)
 
 
+# 형식을 바꿔 주는 사진 서버 (이슈 #114)
+# 1. 사진 요청의 Accept에 image/avif가 있으면 AVIF, 없으면 WEBP, JPEG를 줌
+# 2. 누가 Accept에 image/avif를 다시 넣으면 400 INVALID_FILE_TYPE이 나서 테스트가 실패함
+def test_url_server_switches_to_avif(client, auth, fake_web):
+    webp = io.BytesIO()
+    Image.new("RGB", (64, 48), (10, 120, 200)).save(webp, format="WEBP")
+    accepts = []
+
+    def handler(req):
+        if req.url.path == "/article":
+            return httpx.Response(200, headers={"content-type": "text/html"},
+                                  content=b'<meta property="og:image" content="/photo.jpg">')
+        accepts.append(req.headers.get("accept", ""))
+        if "image/avif" in accepts[-1]:
+            return httpx.Response(200, headers={"content-type": "image/avif"},
+                                  content=b"\x00\x00\x00\x1cftypavif" + b"\x00" * 64)
+        if "image/webp" in accepts[-1]:
+            return httpx.Response(200, headers={"content-type": "image/webp"}, content=webp.getvalue())
+        return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=_jpeg())
+
+    fake_web(handler)
+    r = _post_url(client, auth)
+    assert r.status_code == 200, r.text
+    assert accepts and "image/avif" not in accepts[0]
+
+
 # ── 413 FILE_TOO_LARGE ───────────────────────────────────────
 # 1. 미들웨어: Content-Length 가 한도+1MB 를 넘으면 라우팅 전에 413 → 없는 주소로 보내도 413 (404·401 보다 먼저)
 def test_too_large_middleware(client, small_limit):
