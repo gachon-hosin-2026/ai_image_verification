@@ -1,0 +1,9 @@
+# 실험 024 — exp021 과 같은 피처·구간 제한, 모델만 로지스틱 회귀 (표준화 + class_weight balanced) (이슈 #101)
+# 이유: XGBoost 는 나무 경계에서 점수가 계단처럼 바뀌어 같은 오탐에서 놓침이 거의 안 줄었음 → 매끄러운 모델로 비교
+name: exp024_native_meta_gate_lr
+seed: 42
+features: artifacts/native/features.csv
+extra: artifacts/native/extra.csv
+feature_groups: [dl, fft_ela, meta]
+model: logreg
+gate: [0.3, 0.8]
