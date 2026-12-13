@@ -61,7 +61,8 @@ def key(model: str, label: str) -> str:
 
 # 1단계: 묶음별 생성기 장수 + row_id 목록 (이미지 칸은 읽지 않음)
 # 1. need_row_ids=True 인데 예전 목록(row_id 없음)이면 다시 만듦 → manifest 의 사진이 어느 묶음에 있는지 찾는 데 씀
-def build_index(fs, config: str, split: str, path: Path, need_row_ids: bool = False) -> list[dict]:
+# 2. index_files>0 이면 파일을 골고루 그만큼만 읽음 (train 은 파일 수백 개·수 TB 라 전부 읽으면 몇 시간)
+def build_index(fs, config: str, split: str, path: Path, need_row_ids: bool = False, index_files: int = 0) -> list[dict]:
     if path.exists():
         index = json.loads(path.read_text(encoding="utf-8"))
         if not need_row_ids or all("row_ids" in g for g in index):
@@ -70,6 +71,10 @@ def build_index(fs, config: str, split: str, path: Path, need_row_ids: bool = Fa
     import pyarrow.parquet as pq
 
     files = sorted(p for p in fs.ls(f"{REPO}/{config}", detail=False) if Path(p).name.startswith(f"{split}-"))
+    if index_files and len(files) > index_files:
+        step = len(files) / index_files
+        print(f"파일 {len(files)}개 중 골고루 {index_files}개만 목록으로 만듦", flush=True)
+        files = [files[int(i * step)] for i in range(index_files)]
     index = []
     for n, p in enumerate(files, 1):
         with fs.open(p, "rb", block_size=1 << 20) as f:
@@ -79,7 +84,7 @@ def build_index(fs, config: str, split: str, path: Path, need_row_ids: bool = Fa
                 counts = Counter(key(m, l) for m, l in zip(t.column("model").to_pylist(), t.column("label").to_pylist()))
                 index.append({"file": p, "rg": i, "bytes": pf.metadata.row_group(i).total_byte_size, "counts": dict(counts),
                               "row_ids": t.column("row_id").to_pylist()})
-        print(f"  목록 {n}/{len(files)}: {Path(p).name}")
+        print(f"  목록 {n}/{len(files)}: {Path(p).name}", flush=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(index), encoding="utf-8")
     return index
@@ -145,6 +150,7 @@ def main() -> None:
     ap.add_argument("--out-root", default="data/raw/openfake")
     ap.add_argument("--manifest", default="", help="기본: data/manifests/openfake_<config>.csv")
     ap.add_argument("--index-only", action="store_true")
+    ap.add_argument("--index-files", type=int, default=0, help="목록을 만들 파일 수 (0 = 전부, train 처럼 큰 분할용)")
     args = ap.parse_args()
 
     from huggingface_hub import HfFileSystem
@@ -157,7 +163,7 @@ def main() -> None:
     missing = {r["group_id"].split("/", 1)[1]: r for r in listed.values() if not (ML_DIR / r["path"]).exists()}
 
     index = build_index(fs, args.config, args.split, root / f"index_{args.config}_{args.split}.json",
-                        need_row_ids=bool(missing))
+                        need_row_ids=bool(missing), index_files=args.index_files)
     total = Counter()
     for g in index:
         total.update(g["counts"])
@@ -205,7 +211,11 @@ def main() -> None:
 
     # 2) 목표 장수까지 새로 받기 (manifest 에 이미 있는 사진은 장수로 세고 줄은 다시 쓰지 않음)
     saved = Counter(key(r["generator"], "real" if r["label"] == str(LABEL_REAL) else "fake") for r in listed.values())
-    picked = choose(index, need, int(args.max_gb * 1e9), done)
+    # 목표에서 이미 저장한 장수를 빼고 고름 (목록을 다른 파일 묶음으로 다시 만들어도 이어 받기가 정확함)
+    need_left = {k: max(0, v - saved[k]) for k, v in need.items()}
+    left_index = [g for g in index if f"{g['file']}#{g['rg']}" not in done]
+    print("모자란 장수: " + ", ".join(f"{k.split('|', 1)[1]} {v}" for k, v in sorted(need_left.items(), key=lambda x: -x[1]) if v > 0)[:600])
+    picked = choose(left_index, need_left, int(args.max_gb * 1e9), set())
     print(f"\n받을 묶음 {len(picked)}개, 약 {sum(g['bytes'] for g in picked) / 1e9:.1f}GB (이미 받은 묶음 {len(done)}개)")
 
     manifest.parent.mkdir(parents=True, exist_ok=True)

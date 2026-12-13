@@ -1,0 +1,24 @@
+# 실험 014b — 최신 생성기(OpenFake train) 추가 (중간층)
+# exp012 와 다른 점: 학습 데이터에 OpenFake core/train·validation 추가 (중간층 8·12·16·20, C 0.01 · 원본 가중치 2 는 같음)
+# 확인할 것: exp012 의 약점(처음 보는 생성기, ChatGPT 57%)이 줄어드는지 + 진짜 사진 정확도 유지
+name: exp014_openfake_mid
+seed: 42
+
+manifest: data/manifests/augmented.csv
+
+backbone_lib: open_clip
+backbone: ViT-L-14
+pretrained: openai
+clip_layers: [8, 12, 16, 20]
+
+input_mode: resize
+image_size: 224
+batch_size: 64
+
+train_variants: [orig, kakao, jpeg60, rejpeg3, capture, upscale2x]
+eval_variants: []
+
+head:
+  C: 0.01
+  max_iter: 3000
+  orig_weight: 2.0

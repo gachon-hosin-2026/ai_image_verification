@@ -1,0 +1,9 @@
+# 실험 023 — 서버용 (MLP h1024 d0.3 wd1e-3, 기준값 0.7) (run_exp018.py --tag exp023 가 만듦)
+# CLIP ViT-L/14(중간층) + 판단층 평균 · 기준값은 검증 세트로 고르고 파일 안에서 0.5 로 옮김 → backend 그대로
+name: exp023_final
+seed: 42
+image_size: 224
+threshold: 0.7
+members:
+  - config: configs/exp014_openfake_mid.yaml
+    heads: [exp023_mlp]
