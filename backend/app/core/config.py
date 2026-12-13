@@ -55,9 +55,10 @@ class Settings(BaseSettings):
     URL_FETCH_TIMEOUT_SEC: float = 10.0
 
     # 실제 모드 점수 방식 (pipeline/stage4_ensemble.py)
-    # 1. dl (기본): 딥러닝 실사 확률 × 100 + 메타데이터 가감점. 메타 분류기 파일 필요 없음
-    # 2. meta: 메타 분류기(META_CLASSIFIER_FILE)로 점수. 파일이 없으면 분석이 503
-    SCORE_MODE: Literal["dl", "meta"] = "dl"
+    # 1. meta (기본): 메타 분류기(META_CLASSIFIER_FILE)로 점수. Stage 1~3 값을 모두 씀 (ml exp025, 이슈 #102)
+    #    → 파일이 없거나 읽지 못하면 경고를 남기고 dl 방식으로 시작 (분석은 계속 됨)
+    # 2. dl: 딥러닝 실사 확률 × 100 + 메타데이터 가감점. 메타 분류기 파일 필요 없음
+    SCORE_MODE: Literal["dl", "meta"] = "meta"
 
     # 학습 데이터 내보내기 폴더 (core/train_export.py)
     # 1. 결과 화면 설문에서 사진 학습 데이터 동의를 하면 원본, 분석 결과, 설문 답을 이 폴더에 복사함
@@ -66,7 +67,7 @@ class Settings(BaseSettings):
     TRAIN_EXPORT_DIR: str = ""
 
     ONNX_MODEL_FILE: str = "detector.onnx"
-    META_CLASSIFIER_FILE: str = "meta_xgb.joblib"
+    META_CLASSIFIER_FILE: str = "meta_exp025.joblib"  # ml exp025 (구간 제한 + 점수 보정, 이슈 #102). Git 에 없음
 
     # 업로드 최대 크기 (MB → 바이트)
     @property

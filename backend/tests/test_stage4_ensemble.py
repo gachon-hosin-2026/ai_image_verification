@@ -202,10 +202,13 @@ def test_dl_mode_rejects_non_finite():
 
 
 # meta 모드: 메타데이터 가감점을 따로 더하지 않음 (분류기가 이미 반영)
+# → 내역서용 값: 딥러닝 점수 + 규칙 가감점 + FFT 몫 + ELA 몫 = 최종 점수
 def test_meta_mode_ignores_meta_delta(tmp_path):
     clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
     r = s4.compute_score(FEATURES, clf, meta_delta=-15)
-    assert r.authenticity_score == 90 and r.dl_score is None
+    assert r.authenticity_score == 90 and r.classifier_used
+    assert r.dl_score == s4.prob_to_score(FEATURES["dl_human_prob"])
+    assert r.dl_score + r.meta_applied + r.fft_adjust + r.ela_adjust == 90
 
 
 # ── gate (구간 제한 meta 방식, 이슈 #101) ─────────────────────
@@ -231,21 +234,24 @@ def test_gate_loaded(tmp_path):
     assert s4.load_meta_classifier(_save(tmp_path, FakeModel())).gate is None
 
 
-# gate 안: 분류기 점수 (meta_delta 안 씀) / 밖: dl 방식과 똑같이 (딥러닝 점수 + meta_delta, 내역서용 dl_score 있음)
-@pytest.mark.parametrize("p,delta,score,dl_score", [
-    (0.5, 5, 20, None),     # 안 → 분류기 0.2
-    (0.3, -15, 20, None),   # 경계 포함
-    (0.8, 5, 20, None),
-    (0.9, 5, 95, 90),       # 위 → dl 방식
-    (0.1, -15, 0, 10),      # 아래 → dl 방식 (0 에서 잘림)
+# gate 안: 분류기 점수 (meta_delta 안 씀) / 밖: dl 방식과 똑같이 (딥러닝 점수 + meta_delta)
+# 둘 다 딥러닝 점수 + EXIF + FFT 몫 + ELA 몫 = 최종 점수 (밖이면 FFT·ELA 몫 0)
+@pytest.mark.parametrize("p,delta,score,used", [
+    (0.5, 5, 20, True),     # 안 → 분류기 0.2
+    (0.3, -15, 20, True),   # 경계 포함
+    (0.8, 5, 20, True),
+    (0.9, 5, 95, False),    # 위 → dl 방식
+    (0.1, -15, 0, False),   # 아래 → dl 방식 (0 에서 잘림)
 ])
-def test_gate_switches_between_meta_and_dl(tmp_path, p, delta, score, dl_score):
+def test_gate_switches_between_meta_and_dl(tmp_path, p, delta, score, used):
     clf = s4.load_meta_classifier(_save_gate(tmp_path, [0.3, 0.8]))
     r = s4.compute_score({**FEATURES, "dl_human_prob": p}, clf, meta_delta=delta)
     assert r.authenticity_score == score
-    assert r.dl_score == dl_score
-    if dl_score is not None:
-        assert r.dl_score + r.meta_applied == r.authenticity_score
+    assert r.classifier_used == used
+    assert r.dl_score == round(p * 100)
+    assert r.dl_score + r.meta_applied + r.fft_adjust + r.ela_adjust == r.authenticity_score
+    if not used:
+        assert r.fft_adjust == r.ela_adjust == 0
     assert r.grade == s4.score_to_grade(score)
 
 
@@ -270,7 +276,32 @@ def test_gate_with_sklearn_pipeline(tmp_path):
     r = s4.compute_score({**FEATURES, "dl_human_prob": 0.5}, clf)
     expected = s4.prob_to_score(model.predict_proba(np.array([[FEATURES[k] if k != "dl_human_prob" else 0.5
                                                                for k in s4.FEATURE_ORDER]]))[0, 1])
-    assert r.authenticity_score == expected and r.dl_score is None
+    assert r.authenticity_score == expected and r.classifier_used
+
+
+# 로지스틱 회귀면 분류기 보정을 FFT·ELA 기여 크기 비율로 나눔 → FFT 계수만 있는 모델이면 보정이 전부 FFT 줄로
+def test_adjust_split_by_logreg_contribution(tmp_path):
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(300, len(s4.FEATURE_ORDER)))
+    y = (x[:, 1] > 0).astype(int)  # fft_hf_ratio 로만 갈림
+    model = make_pipeline(StandardScaler(), LogisticRegression()).fit(x, y)
+    model.steps[-1][1].coef_[:] = 0.0
+    model.steps[-1][1].coef_[0, 1] = 3.0
+    clf = s4.load_meta_classifier(_save_gate(tmp_path, [0.0, 1.0], model))
+    r = s4.compute_score({**FEATURES, "dl_human_prob": 0.5, "fft_hf_ratio": 2.0}, clf)
+    assert r.classifier_used and r.ela_adjust == 0
+    assert r.fft_adjust == r.authenticity_score - r.dl_score - r.meta_applied != 0
+
+
+# 로지스틱 회귀가 아닌 모델(XGBoost 등)은 반반으로 나눔
+def test_adjust_split_half_for_other_models(tmp_path):
+    clf = s4.load_meta_classifier(_save_gate(tmp_path, [0.3, 0.8]))
+    r = s4.compute_score({**FEATURES, "dl_human_prob": 0.5}, clf)  # 50 → 20, 보정 −30
+    assert (r.fft_adjust, r.ela_adjust) == (-15, -15)
 
 
 def _save_calib(tmp_path, calib, gate=(0.3, 0.8)):

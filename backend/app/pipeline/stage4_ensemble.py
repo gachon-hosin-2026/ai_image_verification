@@ -1,9 +1,9 @@
 # Stage 4 — 최종 점수(0~100) + 4등급 계산 코드
 # 1. 점수 방식 두 가지 (.env SCORE_MODE)
-#    - dl (기본): 딥러닝 실사 확률 × 100 + Stage 1 메타데이터 가감점(AI 표시 -15, 카메라 EXIF +5)
-#      → 메타 분류기가 딥러닝만 쓴 것과 성능 차이 ±0.5%p 이내라서 (meta_exp013), 검증된 딥러닝 점수를 기본으로
+#    - dl: 딥러닝 실사 확률 × 100 + Stage 1 메타데이터 가감점(AI 표시 -15, 카메라 EXIF +5)
 #      → Stage 2(FFT·ELA)는 점수 대신 Stage 5 조작 범위 판정과 근거 표시에 씀
-#    - meta: Stage 1~3 수치를 메타 분류기(XGBoost 등)에 넣어 실사 확률을 구하고 0~100 점으로 바꿈
+#    - meta (기본): Stage 1~3 수치를 메타 분류기(XGBoost 등)에 넣어 실사 확률을 구하고 0~100 점으로 바꿈
+#      → 분류기 파일이 없거나 읽지 못하면 서버가 dl 방식으로 돌아감 (main.py)
 #      → 분류기 파일에 gate [아래, 위] 가 있으면 dl_human_prob 가 그 구간 안일 때만 분류기 점수,
 #        밖이면 dl 방식과 똑같이 계산 (딥러닝이 확신하는 사진은 그대로, 헷갈리는 사진만 FFT·ELA·메타데이터로 보정)
 #      → 근거: ml exp024 (원본 해상도 FODB+Synthbuster 로 학습한 로지스틱, gate 0.3~0.8) 가 실환경·OpenFake 에서
@@ -53,9 +53,15 @@ SCORE_MODE_META = "meta"
 class EnsembleResult:
     authenticity_score: int  # 0~100
     grade: Grade
-    # dl 방식일 때만: 딥러닝 점수(0~100)와 실제로 더해진 메타데이터 가감점 → Stage 5 내역서 합계를 최종 점수와 맞춤
+    # 딥러닝 점수(0~100)와 메타데이터 가감점 → Stage 5 내역서 합계를 최종 점수와 맞춤
+    # 1. dl 방식: 실제로 더해진 값
+    # 2. 분류기 방식: 딥러닝 점수 + 규칙 가감점(dl 방식과 같은 값) + 분류기 보정(fft_adjust + ela_adjust) = 최종 점수
+    #    → 분류기가 dl 방식에서 바꾼 만큼을 FFT·ELA 줄에 나눠 보여줌 (classifier_used=True)
     dl_score: int | None = None
     meta_applied: int = 0
+    fft_adjust: int = 0
+    ela_adjust: int = 0
+    classifier_used: bool = False
 
 
 # 불러온 분류기 + 실사 확률이 들어 있는 predict_proba 열 번호
@@ -179,6 +185,7 @@ def prob_to_score(p: float) -> int:
 # 2. Stage 1~3 은 실패해도 유한한 중립값을 넣으므로, 여기서 NaN·무한대가 오면 ValueError
 # 3. classifier 가 None 이면 dl 방식: 딥러닝 점수 + meta_delta(Stage 1 가감점) → 0~100 으로 자름
 # 4. classifier 가 있으면 meta 방식: predict_proba 의 실사 열 → 0~1 로 자름 → ×100 반올림 (meta_delta 안 씀, 피처에 이미 있음)
+#    → 내역서용으로 dl 방식 점수(딥러닝 + 규칙 가감점)와의 차이를 FFT·ELA 몫으로 나눔 (_split_adjust)
 # 5. classifier.gate 가 있고 dl_human_prob 가 그 구간 밖이면 3번(dl 방식)과 똑같이 계산 → 내역서도 dl 방식 그대로
 # 6. classifier.calibration 이 있으면 4번 확률을 np.interp 로 바꾼 뒤 점수로 만듦
 def compute_score(features: dict[str, float], classifier: MetaClassifier | None, meta_delta: int = 0) -> EnsembleResult:
@@ -187,10 +194,10 @@ def compute_score(features: dict[str, float], classifier: MetaClassifier | None,
     if bad:
         raise ValueError(f"Stage 4 입력 값이 숫자가 아닙니다: {bad}")
 
+    dl = prob_to_score(features["dl_human_prob"])
+    dl_way = min(100, max(0, dl + int(meta_delta)))
     if classifier is None or _outside_gate(classifier.gate, features["dl_human_prob"]):
-        dl = prob_to_score(features["dl_human_prob"])
-        score = min(100, max(0, dl + int(meta_delta)))
-        return EnsembleResult(authenticity_score=score, grade=score_to_grade(score), dl_score=dl, meta_applied=score - dl)
+        return EnsembleResult(authenticity_score=dl_way, grade=score_to_grade(dl_way), dl_score=dl, meta_applied=dl_way - dl)
 
     x = np.array([values], dtype=np.float32)
     p_real = float(classifier.model.predict_proba(x)[0, classifier.real_index])
@@ -200,4 +207,28 @@ def compute_score(features: dict[str, float], classifier: MetaClassifier | None,
     if classifier.calibration is not None:
         p_real = float(np.interp(p_real, *classifier.calibration))
     score = int(round(p_real * 100))
-    return EnsembleResult(authenticity_score=score, grade=score_to_grade(score))
+    fft_adjust = int(round((score - dl_way) * _fft_share(classifier.model, values)))
+    return EnsembleResult(
+        authenticity_score=score, grade=score_to_grade(score), dl_score=dl, meta_applied=dl_way - dl,
+        fft_adjust=fft_adjust, ela_adjust=score - dl_way - fft_adjust, classifier_used=True,
+    )
+
+
+# 분류기 보정(최종 점수 − dl 방식 점수) 중 FFT 몫의 비율 (나머지는 ELA)
+# 1. 표준화 + 로지스틱 회귀 파이프라인이면: 이 사진에서 FFT 피처 2개·ELA 피처 3개가 로짓에 기여한 크기(|계수 × 표준화 값|) 비율
+# 2. 그 밖의 모델(XGBoost 등)은 기여도를 바로 못 구하므로 반반
+# 3. 설명용 나눔. 합계(FFT 몫 + ELA 몫 = 보정)는 항상 맞음
+_FFT_IDX = (FEATURE_ORDER.index("fft_hf_ratio"), FEATURE_ORDER.index("fft_slope"))
+_ELA_IDX = (FEATURE_ORDER.index("ela_mean"), FEATURE_ORDER.index("ela_std"), FEATURE_ORDER.index("ela_top5_concentration"))
+
+
+def _fft_share(model: Any, values: list[float]) -> float:
+    try:
+        scaler, linear = model.steps[0][1], model.steps[-1][1]
+        z = (np.asarray(values, dtype=np.float64) - scaler.mean_) / scaler.scale_
+        c = np.abs(np.asarray(linear.coef_, dtype=np.float64).ravel() * z)
+        fft, ela = float(c[list(_FFT_IDX)].sum()), float(c[list(_ELA_IDX)].sum())
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return 0.5
+    total = fft + ela
+    return fft / total if math.isfinite(total) and total > 0 else 0.5

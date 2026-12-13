@@ -31,19 +31,30 @@ SCOPE_MIDDLE_SPLIT = 55
 # dl 방식 내역서에서 점수에 안 더한 줄(FFT·ELA)의 문구 뒤에 붙임
 NOTE_FFT_REFERENCE = " (참고, 점수 미반영)"
 NOTE_ELA_REFERENCE = " (참고, 조작 범위 판정에 사용)"
+# 메타 분류기가 점수를 낸 내역서에서 FFT·ELA 줄 문구 뒤에 붙임 (그 줄의 delta = 분류기 보정 중 그 단계 몫)
+NOTE_CLASSIFIER = " (메타 분류기 보정)"
 
 
 # breakdown 만들기 (항목 순서·이름은 API 계약 예시와 동일하게 유지)
 # 1. dl 방식(ensemble.dl_score 있음): 합계가 최종 점수와 같게 만듦
 #    → 딥러닝 줄 = 딥러닝 점수 − 100, EXIF 줄 = 실제로 더한 값, FFT·ELA 줄 = 0 + "참고" 문구
 #    → 화면의 "기준 100 + 항목별 가감 = 최종 점수" 가 맞음
-# 2. meta 방식: 각 단계가 정한 설명용 점수 그대로 (합계는 최종 점수와 다를 수 있음)
+#    → 메타 분류기가 점수를 냈으면(ensemble.classifier_used) FFT·ELA 줄 = 분류기 보정 몫 + "메타 분류기 보정" 문구
+#      → 딥러닝 점수 + EXIF + FFT + ELA = 최종 점수 (2단계 FFT·ELA 가 점수에 얼마나 들어갔는지 보임)
+# 2. ensemble 이 없거나 dl_score 가 없는 예전 형식: 각 단계가 정한 설명용 점수 그대로 (합계는 최종 점수와 다를 수 있음)
 def build_breakdown(
     model: ModelResult,
     forensics: ForensicsResult,
     meta: MetadataResult,
     ensemble: EnsembleResult | None = None,
 ) -> list[BreakdownItem]:
+    if ensemble is not None and ensemble.dl_score is not None and ensemble.classifier_used:
+        return [
+            BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=ensemble.dl_score - 100, detail=model.dl_detail),
+            BreakdownItem(factor="FFT 고주파 스펙트럼", delta=ensemble.fft_adjust, detail=forensics.fft_detail + NOTE_CLASSIFIER),
+            BreakdownItem(factor="ELA 압축 잔차", delta=ensemble.ela_adjust, detail=forensics.ela_detail + NOTE_CLASSIFIER),
+            BreakdownItem(factor="EXIF 메타데이터", delta=ensemble.meta_applied, detail=_meta_detail(meta, ensemble)),
+        ]
     if ensemble is not None and ensemble.dl_score is not None:
         return [
             BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=ensemble.dl_score - 100, detail=model.dl_detail),

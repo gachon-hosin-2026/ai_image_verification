@@ -2,11 +2,16 @@
 // 1. 백엔드 응답 형식은 그대로 두고, 문구(detail)와 수치만 보고 판단 → BreakdownCard·RecompressCard 가 같이 씀
 // 2. 근거: backend/app/pipeline/stage5_report.py — dl 방식은 FFT·ELA 줄 문구 끝에 "(참고, …)" 를 붙이고 delta 0 으로 보냄
 //    → 그 문구가 바뀌면 화면은 meta 방식(예전 표시)으로 보일 뿐 깨지지 않음
+// 3. 메타 분류기가 점수를 낸 내역서는 FFT·ELA 줄 문구 끝에 "(메타 분류기 보정)" + 그 단계 몫의 점수 (stage5 NOTE_CLASSIFIER)
+//    → 딥러닝 점수 + EXIF + FFT + ELA = 최종 점수 → dl 방식과 같은 식으로 보여주고, FFT·ELA 는 "참고" 대신 점수
 import type { BreakdownItem } from "./types";
 
 // 문구 끝의 "(참고, …)" 를 찾는 식
 // 1. 끝에 있을 때만 → 문구 중간의 괄호(예: "(부분 편집 의심)")는 참고 표시로 보지 않음
 const REFERENCE_TAIL = /\(참고, [^)]*\)$/;
+
+// 문구 끝의 "(메타 분류기 보정)" 을 찾는 식
+const CLASSIFIER_TAIL = /\(메타 분류기 보정\)$/;
 
 // 문구가 "(참고, …)" 로 끝나는 0점 줄인지
 // 1. dl 방식의 FFT·ELA 줄이 해당. EXIF 중립 문구도 "(참고, 중립)" 으로 끝날 수 있음
@@ -22,11 +27,21 @@ export function isReferenceRow(b: BreakdownItem | undefined, i: number): boolean
   return (i === 1 || i === 2) && isReference(b);
 }
 
-// dl 점수 방식(실제 모드) 내역서인지
-// 1. FFT(2번째)·ELA(3번째) 줄이 둘 다 참고 줄이면 dl 방식 → "기준 100 + 가감 = 최종 점수" 가 맞는 내역서
-// 2. Mock·meta 방식은 FFT·ELA 가 자기 점수를 가지므로 false → 예전 표시 그대로
+// 메타 분류기 보정 줄인지 (FFT·ELA 줄만, 점수에 들어감)
+export function isClassifierRow(b: BreakdownItem | undefined, i: number): boolean {
+  return (i === 1 || i === 2) && !!b && CLASSIFIER_TAIL.test(b.detail);
+}
+
+// 내역서에 메타 분류기 보정 줄이 있는지 (FFT·ELA 가 점수에 들어간 결과)
+export function hasClassifier(breakdown: BreakdownItem[]): boolean {
+  return isClassifierRow(breakdown[1], 1) && isClassifierRow(breakdown[2], 2);
+}
+
+// 실제 모드 내역서인지 (딥러닝 점수 + 가감 = 최종 점수)
+// 1. FFT(2번째)·ELA(3번째) 줄이 둘 다 참고 줄(dl 방식)이거나 둘 다 메타 분류기 보정 줄이면 true
+// 2. Mock·예전 meta 방식은 FFT·ELA 가 설명용 점수를 가지므로 false → 예전 표시 그대로
 export function isDlMode(breakdown: BreakdownItem[]): boolean {
-  return isReference(breakdown[1]) && isReference(breakdown[2]);
+  return (isReference(breakdown[1]) && isReference(breakdown[2])) || hasClassifier(breakdown);
 }
 
 // 참고 줄 문구 안에 의심 신호가 있는지 ("부분 편집 의심")

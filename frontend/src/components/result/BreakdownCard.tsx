@@ -2,6 +2,7 @@
 // 1. 실제 모드(dl 점수 방식, lib/breakdown.ts 의 isDlMode): 탐지 결과 표와 같은 식으로 보여줌
 //    → 딥러닝 점수(= 실사 확률 × 100) → 촬영 정보·AI 서명 가감 → FFT·ELA 는 "참고" → 맨 아래 "48 −15 = 33"
 //    → 예전처럼 "기준 100 −52" 로 보여주지 않음 (탐지 결과 표의 "48" 과 같은 숫자로 맞춤)
+//    → 메타 분류기가 점수를 냈으면 FFT·ELA 줄도 보정 점수로 → "48 +5 −3 −6 = 44"
 // 2. Mock·meta 방식(FFT·ELA 도 자기 점수가 있음): 기준 100 에서 항목별 가감 → 최종 점수
 // 3. 준비 안 된 단계(서버 /health 의 stages 가 false)는 회색 + "기능 구현 안됨" 배지 → 가짜 값이 실제 근거처럼 보이지 않음
 //    → 준비 여부는 결과 기준(resultStageReady) → 예전 Mock 기록을 실제 모드 서버에서 열면 딥러닝 줄은 "기능 구현 안됨"
@@ -9,7 +10,7 @@
 // 5. 참고 줄 문구에 "의심" 이 있으면 주의 색 점 + 화면 낭독기용 숨김 글자 "의심 신호"
 "use client";
 
-import { dlTierColor, fmtDelta, hasSignal, isDlMode, isReferenceRow } from "@/lib/breakdown";
+import { dlTierColor, fmtDelta, hasClassifier, hasSignal, isDlMode, isReferenceRow } from "@/lib/breakdown";
 import { BREAKDOWN_STAGES, isMock, notReadyLabel, resultStageReady } from "@/lib/stages";
 import type { AnalysisResult } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
@@ -28,7 +29,13 @@ export function BreakdownCard({ result, mock: mockProp }: { result: AnalysisResu
   return (
     <Panel
       title="점수 계산"
-      sub={dlMode ? "딥러닝 점수에 촬영 정보·AI 서명 가감을 더해요. FFT·ELA 는 점수에 넣지 않고 참고만 해요." : "기준 100점에서 항목별 가감점을 더해요."}
+      sub={
+        !dlMode
+          ? "기준 100점에서 항목별 가감점을 더해요."
+          : hasClassifier(result.breakdown)
+            ? "딥러닝 점수에 촬영 정보·AI 서명 가감과, FFT·ELA 를 함께 본 보정 점수를 더해요."
+            : "딥러닝 점수에 촬영 정보·AI 서명 가감을 더해요. FFT·ELA 는 점수에 넣지 않고 참고만 해요."
+      }
     >
       <ul className="flex flex-col divide-y divide-line">
         {!dlMode && <Row name="기준 점수" value="100" />}

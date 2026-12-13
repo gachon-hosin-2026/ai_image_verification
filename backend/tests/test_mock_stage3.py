@@ -119,6 +119,15 @@ def test_load_on_with_file(fake_model):
     assert "p_real" in [o.name for o in sess.get_outputs()]
 
 
+# 메타 분류기 파일이 없거나 깨졌으면 None + 경고 로그 → lifespan 이 dl 방식으로 시작 (분석 503 없음)
+def test_load_meta_missing_or_broken(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger=main_module.logger.name):
+        assert main_module._load_meta_or_none(tmp_path / "meta_xgb.joblib") is None
+        (tmp_path / "broken.joblib").write_bytes(b"not a joblib")
+        assert main_module._load_meta_or_none(tmp_path / "broken.joblib") is None
+    assert sum("dl 점수 방식으로 시작" in r.getMessage() for r in caplog.records) == 2
+
+
 # ── 단계 준비 여부 (stage_ready) ───────────────────────────
 
 # 5. 모델 세션이 있을 때만 dl True, 나머지는 항상 True
