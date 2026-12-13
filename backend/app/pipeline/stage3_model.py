@@ -76,6 +76,37 @@ def load_model(model_path: Path) -> Any:
     return session
 
 
+# 딥러닝 모델 지문 (메타 분류기가 학습 때와 같은 모델과 짝인지 확인용)
+# 1. 정해 둔 입력 3개(0, 줄무늬, 고정 난수)를 넣은 출력(p_real, patch_map 평균) 6개 값
+#    → 모델 가중치가 바뀌면(예: exp013 → exp023) 값이 달라짐. 같은 파일이면 CPU·GPU 차이 1e-4 안쪽
+# 2. 메타 분류기는 dl_human_prob 분포에 맞춰 학습돼서, 다른 딥러닝 모델과 쓰면 점수가 엉뚱해짐 (main.py 가 비교)
+FINGERPRINT_TOL = 1e-3
+
+
+def fingerprint(session: Any) -> list[float]:
+    h = w = INPUT_SIZE
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    stripes = np.sin(xx / 7.0) * np.cos(yy / 11.0)
+    inputs = [
+        np.zeros((1, 3, h, w), np.float32),
+        np.broadcast_to(stripes, (1, 3, h, w)).astype(np.float32),
+        np.random.default_rng(0).normal(0, 0.5, (1, 3, h, w)).astype(np.float32),
+    ]
+    names = [o.name for o in session.get_outputs()]
+    values: list[float] = []
+    for x in inputs:
+        out = dict(zip(names, session.run(None, {session.get_inputs()[0].name: x})))
+        values.append(round(float(np.asarray(out["p_real"]).reshape(-1)[0]), 6))
+        pm = out.get("patch_map")
+        values.append(round(float(np.asarray(pm).mean()), 6) if pm is not None else 0.0)
+    return values
+
+
+# 두 지문이 같은 모델인지
+def same_fingerprint(a: list[float], b: list[float]) -> bool:
+    return len(a) == len(b) and all(abs(float(x) - float(y)) <= FINGERPRINT_TOL for x, y in zip(a, b))
+
+
 # 추론 + 히트맵 저장
 # 1. 원본 → 학습과 같은 입력 텐서 → ONNX → p_real, patch_map
 # 2. p_real → 내역서 delta·설명 (DL_TIERS)

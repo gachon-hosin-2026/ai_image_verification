@@ -333,3 +333,13 @@ def test_calibration_applied_inside_gate(tmp_path):
 def test_calibration_invalid(tmp_path, calib):
     with pytest.raises(ValueError):
         s4.load_meta_classifier(_save_calib(tmp_path, calib))
+
+
+# detector(딥러닝 모델 지문) 형식이 이상하면 ValueError
+@pytest.mark.parametrize("detector", ["abc", [], [math.nan], [None]])
+def test_detector_invalid(tmp_path, detector):
+    path = tmp_path / "meta_xgb.joblib"
+    joblib.dump({"model": ConstModel(), "features": list(s4.FEATURE_ORDER), "info": {}, "gate": [0.3, 0.8],
+                 "detector": detector}, path)
+    with pytest.raises(ValueError):
+        s4.load_meta_classifier(path)

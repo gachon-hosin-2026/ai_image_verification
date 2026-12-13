@@ -228,3 +228,31 @@ def test_api_with_model(client, auth, session, app_models, tmp_path):
 # 10. 서버에 모델이 없는 상태(기본) → /health dl False
 def test_api_without_model(client):
     assert client.get("/health").json()["stages"]["dl"] is False
+
+
+# 딥러닝 모델 지문: 같은 모델이면 같은 값, 분류기 파일의 지문이 지금 모델과 다르거나 없으면 None → dl 방식
+def test_meta_detector_fingerprint(tmp_path, session, caplog):
+    import joblib
+
+    from tests.test_stage4_ensemble import ConstModel
+    from app.pipeline import stage4_ensemble as s4
+
+    fp = stage3_model.fingerprint(session)
+    assert len(fp) == 6 and fp == stage3_model.fingerprint(session)
+    assert stage3_model.same_fingerprint(fp, [v + 5e-4 for v in fp])
+    assert not stage3_model.same_fingerprint(fp, [fp[0] + 0.01, *fp[1:]])
+
+    def save(name, detector):
+        path = tmp_path / name
+        bundle = {"model": ConstModel(), "features": list(s4.FEATURE_ORDER), "info": {"name": name}, "gate": [0.3, 0.8]}
+        if detector is not None:
+            bundle["detector"] = detector
+        joblib.dump(bundle, path)
+        return path
+
+    assert main_module._load_meta_or_none(save("same", fp), session).detector == fp
+    with caplog.at_level(logging.WARNING, logger=main_module.logger.name):
+        assert main_module._load_meta_or_none(save("other", [fp[0] + 0.2, *fp[1:]]), session) is None
+        assert main_module._load_meta_or_none(save("none", None), session) is None
+    msgs = " ".join(r.getMessage() for r in caplog.records)
+    assert "학습 때와 다른 딥러닝 모델" in msgs and "지문이 없어" in msgs

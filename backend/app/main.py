@@ -54,7 +54,9 @@ rate_limiter = RateLimiter(settings.RATE_LIMIT_PER_MIN)
 #    → 분류기 파일은 Git 에 없어서(공개 저장소) 받지 못한 PC 에서도 서버가 503 없이 동작
 # 2. 구간 제한(gate)이 없는 예전 분류기(meta_exp013 등)도 None → dl 방식
 #    → 예전 .env 의 META_CLASSIFIER_FILE=meta_xgb.joblib 이 남아 있어도 검증 안 된 방식으로 모든 사진을 계산하지 않게
-def _load_meta_or_none(path: Path) -> Any:
+# 3. 분류기 파일의 딥러닝 모델 지문이 지금 detector.onnx 와 다르거나 지문이 없으면 None → dl 방식
+#    → 딥러닝 모델만 바꾸고(예: exp013 → exp023) 분류기를 다시 학습하지 않았을 때 엉뚱한 점수를 막음
+def _load_meta_or_none(path: Path, session: Any = None) -> Any:
     try:
         clf = stage4_ensemble.load_meta_classifier(path)
     except (FileNotFoundError, OSError, ValueError) as e:
@@ -64,6 +66,15 @@ def _load_meta_or_none(path: Path) -> Any:
         logger.warning("구간 제한 없는 예전 메타 분류기(%s)라 dl 점수 방식으로 시작합니다. "
                        ".env META_CLASSIFIER_FILE 을 meta_exp025.joblib 으로 바꾸세요", clf.info.get("name", path.name))
         return None
+    if session is not None:
+        name = clf.info.get("name", path.name)
+        if clf.detector is None:
+            logger.warning("메타 분류기(%s)에 딥러닝 모델 지문이 없어 dl 점수 방식으로 시작합니다", name)
+            return None
+        if not stage3_model.same_fingerprint(clf.detector, stage3_model.fingerprint(session)):
+            logger.warning("메타 분류기(%s)가 학습 때와 다른 딥러닝 모델(detector.onnx)이라 dl 점수 방식으로 시작합니다. "
+                           "지금 모델로 메타 분류기를 다시 학습하세요", name)
+            return None
     return clf
 
 
@@ -113,7 +124,7 @@ async def lifespan(app: FastAPI):
             # 모델이 없거나 형식이 달라도 서버는 켜짐. 대신 분석 요청에는 503
             logger.warning("모델 로드 실패: %s", e)
         if models.onnx_session is not None and settings.SCORE_MODE == stage4_ensemble.SCORE_MODE_META:
-            models.meta_classifier = _load_meta_or_none(MODELS_DIR / settings.META_CLASSIFIER_FILE)
+            models.meta_classifier = _load_meta_or_none(MODELS_DIR / settings.META_CLASSIFIER_FILE, models.onnx_session)
             if models.meta_classifier is None:
                 models.score_mode = stage4_ensemble.SCORE_MODE_DL
         if models.onnx_session is not None:

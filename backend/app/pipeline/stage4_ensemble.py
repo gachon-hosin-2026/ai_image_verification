@@ -72,6 +72,7 @@ class MetaClassifier:
     info: dict[str, Any]
     gate: tuple[float, float] | None = None  # dl_human_prob 가 이 구간 안일 때만 분류기 사용 (None = 항상)
     calibration: tuple[np.ndarray, np.ndarray] | None = None  # 분류기 확률 보정표 (x, y). None = 보정 안 함
+    detector: list[float] | None = None  # 학습 때 쓴 딥러닝 모델 지문 (stage3_model.fingerprint). None = 기록 없음
 
 
 # 점수 → 4등급 (80 / 55 / 30 경계)
@@ -95,6 +96,7 @@ def score_to_grade(score: int) -> Grade:
 # 5. 파일을 못 읽으면(손상·다른 OS 의 pickle·패키지 없음) ValueError → 서버는 켜지고 분석만 503
 # 6. "gate": [아래, 위] 가 있으면 0 ≤ 아래 < 위 ≤ 1 인지 확인 → 아니면 ValueError (없으면 예전처럼 항상 분류기)
 # 7. "calibration": {"x": [...], "y": [...]} 가 있으면 길이 같음(2 이상)·유한·x 증가·y 0~1 확인 → 아니면 ValueError
+# 8. "detector": 학습 때 딥러닝 모델 지문(숫자 목록) → main.py 가 지금 모델 지문과 비교
 def load_meta_classifier(path: Path) -> MetaClassifier:
     path = Path(path)
     if not path.is_file():
@@ -134,7 +136,8 @@ def load_meta_classifier(path: Path) -> MetaClassifier:
 
     return MetaClassifier(model=model, real_index=classes.index(LABEL_REAL), info=dict(bundle.get("info") or {}),
                           gate=_read_gate(bundle.get("gate")),
-                          calibration=_read_calibration(bundle.get("calibration")))
+                          calibration=_read_calibration(bundle.get("calibration")),
+                          detector=_read_detector(bundle.get("detector")))
 
 
 # 분류기 파일의 gate 값 확인 → (아래, 위) 또는 None
@@ -165,6 +168,19 @@ def _read_calibration(raw: Any) -> tuple[np.ndarray, np.ndarray] | None:
     if not ok:
         raise ValueError("메타 분류기 calibration 값이 이상합니다 (길이 같음·2 이상, 유한, x 증가, y 0~1)")
     return x, y
+
+
+# 분류기 파일의 detector(딥러닝 모델 지문) 확인 → 숫자 목록 또는 None
+def _read_detector(raw: Any) -> list[float] | None:
+    if raw is None:
+        return None
+    try:
+        values = [float(v) for v in raw]
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"메타 분류기 detector 형식이 다릅니다 (숫자 목록 필요): {raw!r}") from e
+    if not values or not all(math.isfinite(v) for v in values):
+        raise ValueError(f"메타 분류기 detector 값이 이상합니다: {raw!r}")
+    return values
 
 
 # dl_human_prob 가 gate 구간 밖인지 (gate 가 없으면 항상 False → 분류기 사용)

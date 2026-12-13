@@ -44,6 +44,7 @@ from common import LABEL_REAL, SPLIT_META, SPLIT_TEST, SPLIT_UNSEEN, load_config
 
 try:
     from app.pipeline.stage1_metadata import SCORE_DELTA  # noqa: E402
+    from app.pipeline import stage3_model  # noqa: E402
     from app.pipeline.stage4_ensemble import FEATURE_ORDER, XGB_UBJ  # noqa: E402
 except ImportError as e:
     sys.exit(f"backend 코드를 불러오지 못함: {e}\n→ pip install -r ../backend/requirements.txt")
@@ -169,7 +170,7 @@ def at_threshold(y: np.ndarray, p: np.ndarray, t: float) -> tuple[float, float]:
 # 3. gate 가 있으면 같이 넣음 → 서버가 dl_human_prob 가 구간 밖이면 dl 방식으로 계산
 #    calibration 이 있으면 {"x", "y"} 로 넣음 → 서버가 구간 안 점수를 np.interp 로 보정
 # 4. 이 파일은 backend/models/ 에 복사해서 씀, Git 에는 안 올림
-def save_bundle(path: Path, model, kind: str, cols: list[str], info: dict, gate, calib=None) -> None:
+def save_bundle(path: Path, model, kind: str, cols: list[str], info: dict, gate, calib=None, onnx: Path | None = None) -> None:
     if tuple(cols) != tuple(FEATURE_ORDER):
         sys.exit(f"--save 는 피처가 서버 FEATURE_ORDER 와 같을 때만 가능 (지금 {len(cols)}개: {cols})")
     import joblib
@@ -181,6 +182,10 @@ def save_bundle(path: Path, model, kind: str, cols: list[str], info: dict, gate,
         bundle["gate"] = [float(gate[0]), float(gate[1])]
     if calib is not None:
         bundle["calibration"] = {"x": [float(v) for v in calib[0]], "y": [float(v) for v in calib[1]]}
+    # 학습 피처(dl_human_prob)를 만든 딥러닝 모델의 지문 → 서버가 다른 detector.onnx 와 짝지으면 dl 방식으로 돎
+    session = stage3_model.load_model(onnx)
+    bundle["detector"] = stage3_model.fingerprint(session)
+    bundle["info"] = {**info, "detector_file": onnx.name, "detector_size": onnx.stat().st_size}
     joblib.dump(bundle, path)
     print(f"저장: {path} → backend/models/ 에 복사, .env SCORE_MODE=meta")
 
@@ -191,6 +196,8 @@ def main() -> None:
     ap.add_argument("--no-log", action="store_true", help="results.csv 에 기록하지 않음 (연습용)")
     ap.add_argument("--eval", action="append", default=[], metavar="이름=피처CSV,extraCSV",
                     help="시험 전용 세트 추가 평가 (OpenFake·실환경 테스트셋). 학습·기준값에는 안 씀, results.csv 에도 안 남김")
+    ap.add_argument("--onnx", default="../backend/models/detector.onnx",
+                    help="--save 때 지문을 남길 딥러닝 모델 (features.csv 의 dl_human_prob 를 만든 것과 같은 파일)")
     ap.add_argument("--save", action="store_true",
                     help="서버용 분류기 파일 저장 (artifacts/<name>/meta_xgb.joblib, 피처가 FEATURE_ORDER 와 같을 때만)")
     args = ap.parse_args()
@@ -293,7 +300,7 @@ def main() -> None:
                                               encoding="utf-8")
     print(f"저장: {out_dir / 'meta_report.json'}")
     if args.save:
-        save_bundle(out_dir / "meta_xgb.joblib", model, kind, cols, info, gate, calib)
+        save_bundle(out_dir / "meta_xgb.joblib", model, kind, cols, info, gate, calib, resolve(args.onnx))
 
     if not args.no_log and log_rows:
         new = not train_head.RESULTS_CSV.exists()
