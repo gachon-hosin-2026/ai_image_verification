@@ -14,7 +14,7 @@ python infra/loadtest/run_loadtest.py --label hosun-pc-exp013-prod --vus 1,2,4,8
 ```
 
 - 시험용 서버를 별도 포트(8765)로 띄움. 평소 `.env` 는 그대로 두고 아래만 덮어씀
-  - `--mode production` (기본): `USE_MOCK_PIPELINE=false` → 실제 서비스와 같은 Stage 0~5 (점수 방식 `SCORE_MODE`, 기본 meta)
+  - `--mode production` (기본): `USE_MOCK_PIPELINE=false` → 실제 서비스와 같은 Stage 0~5 (점수 방식 `SCORE_MODE`, 기본 dl)
   - `--mode mock`: `USE_MOCK_PIPELINE=true` + `MOCK_STAGE3=true` → 점수만 Mock (12-04 측정 방식)
   - `CACHE_MATCH=off` (같은 사진도 매번 분석), `RATE_LIMIT_PER_MIN=0`, 접근 키 없음, 임시 DB
   - 동시 분석 수 제한(`MAX_CONCURRENT_ANALYSES`, 기본 4)은 `.env` 값 그대로 → 결과 CSV 의 `max_concurrent` 칸
