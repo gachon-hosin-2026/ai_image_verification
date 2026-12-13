@@ -1,0 +1,12 @@
+# 실험 026 — 메타 exp025 와 같은 설정(로지스틱 + 구간 0.3~0.8 + 점수 보정)을 딥러닝 exp023 의 dl_human_prob 로 다시 학습 (이슈 #108)
+# 이유: 딥러닝 모델이 exp013 → exp023 으로 바뀌어(#105) dl_human_prob 분포가 달라짐 → exp025 는 그대로 못 씀
+# 피처: 07_meta_features.py --reuse 로 Stage 1·2 값은 그대로, dl_human_prob 만 exp023 으로 새로 계산
+# 주의: exp023 은 Synthbuster 를 학습에 써서 세트 C·D 의 AI 쪽 수치는 부풀 수 있음 → 판단은 OpenFake 학습 안 한 절반으로
+name: exp026_dl023_meta_gate_lr_calib
+seed: 42
+features: artifacts/native/features_dl023.csv
+extra: artifacts/native/extra.csv
+feature_groups: [dl, fft_ela, meta]
+model: logreg
+gate: [0.3, 0.8]
+calibrate: true
