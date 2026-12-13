@@ -1,0 +1,11 @@
+# 실험 025 — exp024 + 구간 안 점수 보정 (세트 B 구간 안 교차 검증 점수 분위수 → 지금 서비스 점수 분위수) (이슈 #102)
+# 이유: exp024 를 서버 코드로 계산해 보니 구간 안 사진이 실사 쪽으로 밀려 OpenFake AI "안전" 이 424→780장으로 늘어남
+#       → 순서(AUC)는 메타 분류기 것을 쓰고 점수 크기는 지금 서비스와 맞춰 등급 비율이 바뀌지 않게
+name: exp025_native_meta_gate_lr_calib
+seed: 42
+features: artifacts/native/features.csv
+extra: artifacts/native/extra.csv
+feature_groups: [dl, fft_ela, meta]
+model: logreg
+gate: [0.3, 0.8]
+calibrate: true

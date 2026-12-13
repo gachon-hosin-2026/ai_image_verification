@@ -206,3 +206,99 @@ def test_meta_mode_ignores_meta_delta(tmp_path):
     clf = s4.load_meta_classifier(_save(tmp_path, FakeModel()))
     r = s4.compute_score(FEATURES, clf, meta_delta=-15)
     assert r.authenticity_score == 90 and r.dl_score is None
+
+
+# ── gate (구간 제한 meta 방식, 이슈 #101) ─────────────────────
+
+# 가짜 분류기: 입력과 상관없이 실사 확률 0.2 → gate 안에서 분류기 점수가 쓰였는지 구분하기 쉬움
+class ConstModel:
+    classes_ = np.array([0, 1])
+
+    def predict_proba(self, x):
+        n = len(x)
+        return np.column_stack([np.full(n, 0.8), np.full(n, 0.2)])
+
+
+def _save_gate(tmp_path, gate, model=None):
+    path = tmp_path / "meta_xgb.joblib"
+    joblib.dump({"model": model or ConstModel(), "features": list(s4.FEATURE_ORDER), "info": {}, "gate": gate}, path)
+    return path
+
+
+# gate 를 읽어 둠, 없으면 None (예전 파일은 항상 분류기)
+def test_gate_loaded(tmp_path):
+    assert s4.load_meta_classifier(_save_gate(tmp_path, [0.3, 0.8])).gate == (0.3, 0.8)
+    assert s4.load_meta_classifier(_save(tmp_path, FakeModel())).gate is None
+
+
+# gate 안: 분류기 점수 (meta_delta 안 씀) / 밖: dl 방식과 똑같이 (딥러닝 점수 + meta_delta, 내역서용 dl_score 있음)
+@pytest.mark.parametrize("p,delta,score,dl_score", [
+    (0.5, 5, 20, None),     # 안 → 분류기 0.2
+    (0.3, -15, 20, None),   # 경계 포함
+    (0.8, 5, 20, None),
+    (0.9, 5, 95, 90),       # 위 → dl 방식
+    (0.1, -15, 0, 10),      # 아래 → dl 방식 (0 에서 잘림)
+])
+def test_gate_switches_between_meta_and_dl(tmp_path, p, delta, score, dl_score):
+    clf = s4.load_meta_classifier(_save_gate(tmp_path, [0.3, 0.8]))
+    r = s4.compute_score({**FEATURES, "dl_human_prob": p}, clf, meta_delta=delta)
+    assert r.authenticity_score == score
+    assert r.dl_score == dl_score
+    if dl_score is not None:
+        assert r.dl_score + r.meta_applied == r.authenticity_score
+    assert r.grade == s4.score_to_grade(score)
+
+
+# gate 형식·범위가 이상하면 ValueError → 서버는 켜고 분석만 503
+@pytest.mark.parametrize("gate", [[0.8, 0.3], [0.3], "abc", [-0.1, 0.5], [0.2, 1.5], [math.nan, 0.5]])
+def test_gate_invalid(tmp_path, gate):
+    with pytest.raises(ValueError):
+        s4.load_meta_classifier(_save_gate(tmp_path, gate))
+
+
+# 로지스틱 회귀 파이프라인(10_meta_experiment.py --save 형식)도 그대로 불러와 점수 계산
+def test_gate_with_sklearn_pipeline(tmp_path):
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(200, len(s4.FEATURE_ORDER)))
+    y = (x[:, 0] > 0).astype(int)
+    model = make_pipeline(StandardScaler(), LogisticRegression()).fit(x, y)
+    clf = s4.load_meta_classifier(_save_gate(tmp_path, [0.3, 0.8], model))
+    r = s4.compute_score({**FEATURES, "dl_human_prob": 0.5}, clf)
+    expected = s4.prob_to_score(model.predict_proba(np.array([[FEATURES[k] if k != "dl_human_prob" else 0.5
+                                                               for k in s4.FEATURE_ORDER]]))[0, 1])
+    assert r.authenticity_score == expected and r.dl_score is None
+
+
+def _save_calib(tmp_path, calib, gate=(0.3, 0.8)):
+    path = tmp_path / "meta_xgb.joblib"
+    joblib.dump({"model": ConstModel(), "features": list(s4.FEATURE_ORDER), "info": {},
+                 "gate": list(gate), "calibration": calib}, path)
+    return path
+
+
+# calibration 이 있으면 구간 안 분류기 확률(0.2)을 표로 바꿔 점수로 (0.2 → 0.1 과 0.5 사이 → 0.4), 구간 밖은 dl 방식 그대로
+def test_calibration_applied_inside_gate(tmp_path):
+    clf = s4.load_meta_classifier(_save_calib(tmp_path, {"x": [0.0, 0.1, 0.3, 1.0], "y": [0.0, 0.3, 0.5, 1.0]}))
+    assert s4.compute_score({**FEATURES, "dl_human_prob": 0.5}, clf).authenticity_score == 40
+    r = s4.compute_score({**FEATURES, "dl_human_prob": 0.9}, clf, meta_delta=5)
+    assert r.authenticity_score == 95 and r.dl_score == 90
+    assert s4.load_meta_classifier(_save_gate(tmp_path, [0.3, 0.8])).calibration is None
+
+
+# calibration 형식·값이 이상하면 ValueError
+@pytest.mark.parametrize("calib", [
+    {"x": [0.0, 1.0]},                          # y 없음
+    {"x": [0.0, 1.0], "y": [0.0]},              # 길이 다름
+    {"x": [0.5], "y": [0.5]},                   # 1개
+    {"x": [1.0, 0.0], "y": [0.0, 1.0]},         # x 감소
+    {"x": [0.0, 1.0], "y": [0.0, 1.5]},         # y 범위 밖
+    {"x": [0.0, math.nan], "y": [0.0, 1.0]},    # NaN
+    "abc",
+])
+def test_calibration_invalid(tmp_path, calib):
+    with pytest.raises(ValueError):
+        s4.load_meta_classifier(_save_calib(tmp_path, calib))

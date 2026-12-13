@@ -17,6 +17,7 @@
 #
 # 사용 예 (ml/ 폴더):
 #   python scripts/10_meta_experiment.py --config configs/exp014_meta_fftela.yaml
+#   서버용 파일까지: ... --config configs/exp024_native_meta_gate_lr.yaml --save
 from __future__ import annotations
 
 import argparse
@@ -43,7 +44,7 @@ from common import LABEL_REAL, SPLIT_META, SPLIT_TEST, SPLIT_UNSEEN, load_config
 
 try:
     from app.pipeline.stage1_metadata import SCORE_DELTA  # noqa: E402
-    from app.pipeline.stage4_ensemble import FEATURE_ORDER  # noqa: E402
+    from app.pipeline.stage4_ensemble import FEATURE_ORDER, XGB_UBJ  # noqa: E402
 except ImportError as e:
     sys.exit(f"backend 코드를 불러오지 못함: {e}\n→ pip install -r ../backend/requirements.txt")
 
@@ -130,11 +131,26 @@ def service_score(rows: list[dict[str, str]]) -> np.ndarray:
 
 
 # 구간 제한 (설정 gate): dl_human_prob 가 gate 안이면 메타 점수, 밖이면 지금 서비스 점수
-def gated(p: np.ndarray, rows: list[dict[str, str]], gate: list[float] | None) -> np.ndarray:
+# 2. calib (xs, ys) 가 있으면 구간 안 메타 점수를 np.interp(p, xs, ys) 로 바꿈 (아래 calibration 참고)
+def gated(p: np.ndarray, rows: list[dict[str, str]], gate: list[float] | None, calib=None) -> np.ndarray:
     if not gate:
         return p
+    if calib is not None:
+        p = np.interp(p, calib[0], calib[1])
     dl = np.array([float(r[DL]) for r in rows])
     return np.where((dl >= gate[0]) & (dl <= gate[1]), p, service_score(rows))
+
+
+# 구간 안 점수 보정표 (설정 calibrate: true, 세트 B 만 씀)
+# 1. 세트 B 구간 안에서 메타 점수(교차 검증 점수)의 분위수 → 같은 분위수의 지금 서비스 점수 로 옮기는 표 (101점)
+#    → 순서는 메타 분류기 것, 점수 크기는 지금 서비스와 같은 분포 → 등급(80/55/30) 비율이 크게 바뀌지 않음
+#    → 보정이 없으면 구간 안 사진이 실사 쪽으로 크게 밀려 AI "안전" 이 늘어남 (exp024 서버 점수 확인: OpenFake AI 안전 424→780장)
+# 2. 반환 (xs, ys): xs 는 단조 증가로 맞춤 (np.interp 조건)
+def calibration(p_band: np.ndarray, service_band: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    q = np.linspace(0, 1, 101)
+    xs = np.maximum.accumulate(np.quantile(p_band, q))
+    xs = xs + np.arange(len(xs)) * 1e-9  # 같은 값이 겹치면 아주 조금씩 벌림
+    return xs, np.quantile(service_band, q)
 
 
 def threshold_at_fpr(y: np.ndarray, p: np.ndarray) -> float:
@@ -147,12 +163,36 @@ def at_threshold(y: np.ndarray, p: np.ndarray, t: float) -> tuple[float, float]:
     return float((p[real] < t).mean()), float((p[~real] >= t).mean())
 
 
+# 서버용 분류기 파일 (backend stage4_ensemble.load_meta_classifier 형식)
+# 1. 피처가 FEATURE_ORDER 와 같아야 함 (서버는 이 7개만 계산) → 다르면 멈춤
+# 2. xgb 는 XGBoost 자체 형식 바이트(08_train_meta 와 같음), logreg 는 sklearn 파이프라인 그대로
+# 3. gate 가 있으면 같이 넣음 → 서버가 dl_human_prob 가 구간 밖이면 dl 방식으로 계산
+#    calibration 이 있으면 {"x", "y"} 로 넣음 → 서버가 구간 안 점수를 np.interp 로 보정
+# 4. 이 파일은 backend/models/ 에 복사해서 씀, Git 에는 안 올림
+def save_bundle(path: Path, model, kind: str, cols: list[str], info: dict, gate, calib=None) -> None:
+    if tuple(cols) != tuple(FEATURE_ORDER):
+        sys.exit(f"--save 는 피처가 서버 FEATURE_ORDER 와 같을 때만 가능 (지금 {len(cols)}개: {cols})")
+    import joblib
+
+    bundle = {"model": model, "features": list(FEATURE_ORDER), "info": info}
+    if kind == "xgb":
+        bundle.update(model=bytes(model.get_booster().save_raw("ubj")), model_format=XGB_UBJ)
+    if gate:
+        bundle["gate"] = [float(gate[0]), float(gate[1])]
+    if calib is not None:
+        bundle["calibration"] = {"x": [float(v) for v in calib[0]], "y": [float(v) for v in calib[1]]}
+    joblib.dump(bundle, path)
+    print(f"저장: {path} → backend/models/ 에 복사, .env SCORE_MODE=meta")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="메타 분류기 피처 실험")
     ap.add_argument("--config", required=True)
     ap.add_argument("--no-log", action="store_true", help="results.csv 에 기록하지 않음 (연습용)")
     ap.add_argument("--eval", action="append", default=[], metavar="이름=피처CSV,extraCSV",
                     help="시험 전용 세트 추가 평가 (OpenFake·실환경 테스트셋). 학습·기준값에는 안 씀, results.csv 에도 안 남김")
+    ap.add_argument("--save", action="store_true",
+                    help="서버용 분류기 파일 저장 (artifacts/<name>/meta_xgb.joblib, 피처가 FEATURE_ORDER 와 같을 때만)")
     args = ap.parse_args()
     cfg = load_config(args.config)
     seed = cfg.get("seed", 42)
@@ -172,7 +212,13 @@ def main() -> None:
     oof = cross_val_predict(build(kind, cols, seed, cfg.get("xgb", {})), x, y, method="predict_proba",
                             cv=StratifiedKFold(5, shuffle=True, random_state=seed), params=fit_params)
     gate = cfg.get("gate")  # [아래, 위]: 이 구간 밖은 지금 서비스 점수 그대로 (딥러닝이 확신하는 사진은 안 건드림)
-    t_meta = threshold_at_fpr(y, gated(oof[:, list(np.unique(y)).index(LABEL_REAL)], train, gate))
+    p_oof = oof[:, list(np.unique(y)).index(LABEL_REAL)]
+    calib = None
+    if gate and cfg.get("calibrate"):
+        dl_b = np.array([float(r[DL]) for r in train])
+        band_b = (dl_b >= gate[0]) & (dl_b <= gate[1])
+        calib = calibration(p_oof[band_b], service_score(train)[band_b])
+    t_meta = threshold_at_fpr(y, gated(p_oof, train, gate, calib))
     t_dl = threshold_at_fpr(y, service_score(train))
     print(f"{cfg['name']}: 피처 {len(cols)}개 ({'+'.join(cfg['feature_groups'])}), 모델 {kind}")
     print(f"학습: 세트 B {len(train)}장 (실사 {int((y == LABEL_REAL).sum())} / AI {int((y != LABEL_REAL).sum())})")
@@ -209,7 +255,7 @@ def main() -> None:
                 continue
             dl = np.array([float(r[DL]) for r in part])
             sv = service_score(part)
-            pm = gated(p_real_of(model, xe), part, gate)
+            pm = gated(p_real_of(model, xe), part, gate, calib)
             m_meta, m_dl = train_head.metrics(ye, pm), train_head.metrics(ye, sv)
             b_meta, b_dl = band_auc(ye, dl, pm), band_auc(ye, dl, sv)
             f_dl, k_dl = at_threshold(ye, sv, t_dl)
@@ -246,6 +292,8 @@ def main() -> None:
     (out_dir / "meta_report.json").write_text(json.dumps({"info": info, "eval": report}, ensure_ascii=False, indent=2),
                                               encoding="utf-8")
     print(f"저장: {out_dir / 'meta_report.json'}")
+    if args.save:
+        save_bundle(out_dir / "meta_xgb.joblib", model, kind, cols, info, gate, calib)
 
     if not args.no_log and log_rows:
         new = not train_head.RESULTS_CSV.exists()

@@ -4,9 +4,16 @@
 #      → 메타 분류기가 딥러닝만 쓴 것과 성능 차이 ±0.5%p 이내라서 (meta_exp013), 검증된 딥러닝 점수를 기본으로
 #      → Stage 2(FFT·ELA)는 점수 대신 Stage 5 조작 범위 판정과 근거 표시에 씀
 #    - meta: Stage 1~3 수치를 메타 분류기(XGBoost 등)에 넣어 실사 확률을 구하고 0~100 점으로 바꿈
+#      → 분류기 파일에 gate [아래, 위] 가 있으면 dl_human_prob 가 그 구간 안일 때만 분류기 점수,
+#        밖이면 dl 방식과 똑같이 계산 (딥러닝이 확신하는 사진은 그대로, 헷갈리는 사진만 FFT·ELA·메타데이터로 보정)
+#      → 근거: ml exp024 (원본 해상도 FODB+Synthbuster 로 학습한 로지스틱, gate 0.3~0.8) 가 실환경·OpenFake 에서
+#        지금 dl 방식보다 AUC 가 오르고(0.853→0.901, 0.767→0.783) 어느 시험 세트에서도 나빠지지 않음 (이슈 #101)
+#      → 분류기 파일에 calibration {"x", "y"} 가 있으면 구간 안 분류기 확률을 np.interp(p, x, y) 로 바꾼 뒤 점수로 만듦
+#        (세트 B 에서 분류기 확률 분위수 → dl 방식 점수 분위수 표. 등급 비율이 dl 방식과 크게 달라지지 않게, exp025 이슈 #102)
 # 2. 점수 → 등급 변환(score_to_grade)은 API 계약으로 고정
 # 3. 점수 방향 절대 반전 금지: 높을수록 실사, 낮을수록 AI
-# 4. 분류기 파일은 ml/scripts/08_train_meta.py 가 만든 meta_xgb.joblib (backend/models/, Git 에는 안 올림)
+# 4. 분류기 파일은 ml/scripts/08_train_meta.py 또는 10_meta_experiment.py --save 가 만든 meta_xgb.joblib
+#    (backend/models/, Git 에는 안 올림)
 from __future__ import annotations
 
 import math
@@ -57,6 +64,8 @@ class MetaClassifier:
     model: Any
     real_index: int
     info: dict[str, Any]
+    gate: tuple[float, float] | None = None  # dl_human_prob 가 이 구간 안일 때만 분류기 사용 (None = 항상)
+    calibration: tuple[np.ndarray, np.ndarray] | None = None  # 분류기 확률 보정표 (x, y). None = 보정 안 함
 
 
 # 점수 → 4등급 (80 / 55 / 30 경계)
@@ -78,6 +87,8 @@ def score_to_grade(score: int) -> Grade:
 #    → XGBoost 를 pickle 로 저장하면 OS 가 다를 때(Linux 학습 → Windows 서버) 못 읽음 (난수 상태 저장 형식 차이)
 #    → 예전 파일(model 에 분류기 객체를 그대로 넣은 것)도 같은 OS 면 그대로 읽힘
 # 5. 파일을 못 읽으면(손상·다른 OS 의 pickle·패키지 없음) ValueError → 서버는 켜지고 분석만 503
+# 6. "gate": [아래, 위] 가 있으면 0 ≤ 아래 < 위 ≤ 1 인지 확인 → 아니면 ValueError (없으면 예전처럼 항상 분류기)
+# 7. "calibration": {"x": [...], "y": [...]} 가 있으면 길이 같음(2 이상)·유한·x 증가·y 0~1 확인 → 아니면 ValueError
 def load_meta_classifier(path: Path) -> MetaClassifier:
     path = Path(path)
     if not path.is_file():
@@ -115,7 +126,44 @@ def load_meta_classifier(path: Path) -> MetaClassifier:
     if LABEL_REAL not in classes:
         raise ValueError(f"메타 분류기 클래스에 실사({LABEL_REAL})가 없습니다: {classes}")
 
-    return MetaClassifier(model=model, real_index=classes.index(LABEL_REAL), info=dict(bundle.get("info") or {}))
+    return MetaClassifier(model=model, real_index=classes.index(LABEL_REAL), info=dict(bundle.get("info") or {}),
+                          gate=_read_gate(bundle.get("gate")),
+                          calibration=_read_calibration(bundle.get("calibration")))
+
+
+# 분류기 파일의 gate 값 확인 → (아래, 위) 또는 None
+def _read_gate(raw: Any) -> tuple[float, float] | None:
+    if raw is None:
+        return None
+    try:
+        low, high = (float(v) for v in raw)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"메타 분류기 gate 형식이 다릅니다 ([아래, 위] 필요): {raw!r}") from e
+    if not (math.isfinite(low) and math.isfinite(high) and 0.0 <= low < high <= 1.0):
+        raise ValueError(f"메타 분류기 gate 범위가 이상합니다 (0 ≤ 아래 < 위 ≤ 1): {raw!r}")
+    return low, high
+
+
+# 분류기 파일의 calibration 값 확인 → (x, y) 또는 None
+def _read_calibration(raw: Any) -> tuple[np.ndarray, np.ndarray] | None:
+    if raw is None:
+        return None
+    try:
+        x = np.asarray(raw["x"], dtype=np.float64)
+        y = np.asarray(raw["y"], dtype=np.float64)
+    except (TypeError, KeyError, ValueError) as e:
+        raise ValueError(f"메타 분류기 calibration 형식이 다릅니다 ({{x, y}} 필요): {e}") from e
+    ok = (x.ndim == 1 and x.shape == y.shape and len(x) >= 2
+          and np.isfinite(x).all() and np.isfinite(y).all()
+          and bool(np.all(np.diff(x) >= 0)) and y.min() >= 0.0 and y.max() <= 1.0)
+    if not ok:
+        raise ValueError("메타 분류기 calibration 값이 이상합니다 (길이 같음·2 이상, 유한, x 증가, y 0~1)")
+    return x, y
+
+
+# dl_human_prob 가 gate 구간 밖인지 (gate 가 없으면 항상 False → 분류기 사용)
+def _outside_gate(gate: tuple[float, float] | None, dl_human_prob: float) -> bool:
+    return gate is not None and not (gate[0] <= float(dl_human_prob) <= gate[1])
 
 
 # 확률(0~1) → 점수(0~100). NaN 이면 0.5, 범위 밖이면 자름
@@ -131,13 +179,15 @@ def prob_to_score(p: float) -> int:
 # 2. Stage 1~3 은 실패해도 유한한 중립값을 넣으므로, 여기서 NaN·무한대가 오면 ValueError
 # 3. classifier 가 None 이면 dl 방식: 딥러닝 점수 + meta_delta(Stage 1 가감점) → 0~100 으로 자름
 # 4. classifier 가 있으면 meta 방식: predict_proba 의 실사 열 → 0~1 로 자름 → ×100 반올림 (meta_delta 안 씀, 피처에 이미 있음)
+# 5. classifier.gate 가 있고 dl_human_prob 가 그 구간 밖이면 3번(dl 방식)과 똑같이 계산 → 내역서도 dl 방식 그대로
+# 6. classifier.calibration 이 있으면 4번 확률을 np.interp 로 바꾼 뒤 점수로 만듦
 def compute_score(features: dict[str, float], classifier: MetaClassifier | None, meta_delta: int = 0) -> EnsembleResult:
     values = [float(features[k]) for k in FEATURE_ORDER]
     bad = [k for k, v in zip(FEATURE_ORDER, values) if not math.isfinite(v)]
     if bad:
         raise ValueError(f"Stage 4 입력 값이 숫자가 아닙니다: {bad}")
 
-    if classifier is None:
+    if classifier is None or _outside_gate(classifier.gate, features["dl_human_prob"]):
         dl = prob_to_score(features["dl_human_prob"])
         score = min(100, max(0, dl + int(meta_delta)))
         return EnsembleResult(authenticity_score=score, grade=score_to_grade(score), dl_score=dl, meta_applied=score - dl)
@@ -147,5 +197,7 @@ def compute_score(features: dict[str, float], classifier: MetaClassifier | None,
     if not math.isfinite(p_real):
         p_real = 0.5
     p_real = min(1.0, max(0.0, p_real))
+    if classifier.calibration is not None:
+        p_real = float(np.interp(p_real, *classifier.calibration))
     score = int(round(p_real * 100))
     return EnsembleResult(authenticity_score=score, grade=score_to_grade(score))
