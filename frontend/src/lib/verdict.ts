@@ -211,7 +211,7 @@ export function engineRows(r: AnalysisResult, dlReady: boolean, source?: SourceT
   if (r.manipulation_scope === "LOCAL_EDIT_SUSPECTED") {
     rows.push({ name: "ELA 편집 흔적", result: "일부 편집 의심", tone: "bad", detail: "[의심 영역 지도] 탭에서 위치 확인", score: elaScore, signal: true });
   } else if (/무손실/.test(ela)) {
-    rows.push({ name: "ELA 편집 흔적", result: "참고만", tone: "none", detail: "PNG·WEBP 원본이라 압축 흔적으로 보기 어려움", score: elaScore, signal: false });
+    rows.push({ name: "ELA 편집 흔적", result: classifier ? "편집 판정 어려움" : "참고만", tone: "none", detail: "PNG·WEBP 원본이라 압축 흔적으로 보기 어려움", score: elaScore, signal: false });
   } else {
     rows.push({ name: "ELA 편집 흔적", result: "이상 없음", tone: "good", detail: "일부만 고친 흔적 없음", score: elaScore, signal: false });
   }

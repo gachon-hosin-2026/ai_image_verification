@@ -116,3 +116,18 @@ def test_imwrite_korean_path(tmp_path):
     imwrite(out, img)
     back = cv2.imdecode(np.frombuffer(out.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
     assert back.shape == (8, 8, 3) and int(back[0, 0, 0]) == 200
+
+
+# 분류기 보정 줄은 "판정하지 않음"·"참고용" 문구를 쓰지 않음 (점수가 들어갔으므로)
+def test_classifier_detail_not_reference():
+    from app.pipeline.stage2_forensics import DETAIL_ELA_LOSSLESS, DETAIL_FFT_VALUES_ONLY
+
+    f = ForensicsResult(
+        fft_hf_ratio=0.14, fft_slope=-1.85, ela_mean=4.2, ela_std=18.4, ela_top5_concentration=0.1,
+        fft_delta=0, fft_detail=DETAIL_FFT_VALUES_ONLY, ela_delta=0, ela_detail=DETAIL_ELA_LOSSLESS, ela_image_path=Path("ela.png"),
+    )
+    ens = s4.EnsembleResult(authenticity_score=40, grade=s4.score_to_grade(40), dl_score=45, fft_adjust=-2, ela_adjust=-3,
+                            classifier_used=True)
+    rows = s5.build_breakdown(_model(0.45), f, MetadataResult(score_delta=0, detail="x"), ens)
+    assert rows[1].detail == s5.CLASSIFIER_FFT_DETAIL + s5.NOTE_CLASSIFIER
+    assert "참고" not in rows[2].detail and rows[2].detail.endswith(s5.NOTE_CLASSIFIER)

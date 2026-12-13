@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.pipeline.stage1_metadata import MetadataResult
-from app.pipeline.stage2_forensics import DETAIL_ELA_LOCAL, ForensicsResult
+from app.pipeline.stage2_forensics import DETAIL_ELA_LOCAL, DETAIL_FFT_VALUES_ONLY, ForensicsResult
 from app.pipeline.stage3_model import ModelResult
 from app.pipeline.stage4_ensemble import EnsembleResult
 from app.schemas.analysis import BreakdownItem, ManipulationScope
@@ -33,6 +33,8 @@ NOTE_FFT_REFERENCE = " (참고, 점수 미반영)"
 NOTE_ELA_REFERENCE = " (참고, 조작 범위 판정에 사용)"
 # 메타 분류기가 점수를 낸 내역서에서 FFT·ELA 줄 문구 뒤에 붙임 (그 줄의 delta = 분류기 보정 중 그 단계 몫)
 NOTE_CLASSIFIER = " (메타 분류기 보정)"
+# 분류기 보정 줄에서 "판정하지 않음"·"참고용" 처럼 점수에 안 쓴다는 문구를 바꿈 → 문구와 점수가 어긋나지 않게
+CLASSIFIER_FFT_DETAIL = "고주파 비율·스펙트럼 기울기를 딥러닝 결과와 함께 봄"
 
 
 # breakdown 만들기 (항목 순서·이름은 API 계약 예시와 동일하게 유지)
@@ -51,8 +53,8 @@ def build_breakdown(
     if ensemble is not None and ensemble.dl_score is not None and ensemble.classifier_used:
         return [
             BreakdownItem(factor="딥러닝 시각 패턴 분석", delta=ensemble.dl_score - 100, detail=model.dl_detail),
-            BreakdownItem(factor="FFT 고주파 스펙트럼", delta=ensemble.fft_adjust, detail=forensics.fft_detail + NOTE_CLASSIFIER),
-            BreakdownItem(factor="ELA 압축 잔차", delta=ensemble.ela_adjust, detail=forensics.ela_detail + NOTE_CLASSIFIER),
+            BreakdownItem(factor="FFT 고주파 스펙트럼", delta=ensemble.fft_adjust, detail=_classifier_fft_detail(forensics) + NOTE_CLASSIFIER),
+            BreakdownItem(factor="ELA 압축 잔차", delta=ensemble.ela_adjust, detail=_classifier_ela_detail(forensics) + NOTE_CLASSIFIER),
             BreakdownItem(factor="EXIF 메타데이터", delta=ensemble.meta_applied, detail=_meta_detail(meta, ensemble)),
         ]
     if ensemble is not None and ensemble.dl_score is not None:
@@ -68,6 +70,16 @@ def build_breakdown(
         BreakdownItem(factor="ELA 압축 잔차", delta=forensics.ela_delta, detail=forensics.ela_detail),
         BreakdownItem(factor="EXIF 메타데이터", delta=meta.score_delta, detail=meta.detail),
     ]
+
+
+# 분류기 보정 줄의 FFT 문구: "수치만 표시, 판정하지 않음" → 함께 봤다는 문구 (계산 불가 등 다른 문구는 그대로)
+def _classifier_fft_detail(forensics: ForensicsResult) -> str:
+    return CLASSIFIER_FFT_DETAIL if forensics.fft_detail == DETAIL_FFT_VALUES_ONLY else forensics.fft_detail
+
+
+# 분류기 보정 줄의 ELA 문구: "…압축 잔차는 참고용" → "…압축 잔차를 딥러닝 결과와 함께 봄"
+def _classifier_ela_detail(forensics: ForensicsResult) -> str:
+    return forensics.ela_detail.replace("압축 잔차는 참고용", "압축 잔차를 딥러닝 결과와 함께 봄")
 
 
 # EXIF 줄 문구: 점수가 0·100 에서 잘려 가감점이 덜 반영됐으면 그 사실을 붙임
