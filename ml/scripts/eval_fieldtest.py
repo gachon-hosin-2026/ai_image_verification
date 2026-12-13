@@ -148,8 +148,10 @@ def main() -> None:
     # 1) 원본마다 출처 추정, 경로 파일은 내용으로 원본과 짝짓기
     thumbs = {p: thumb(p) for p, _, _ in files}
     origin: dict[Path, tuple[str, str]] = {}  # 원본 → (출처, 짝 id)
+    origin_label: dict[Path, str] = {}  # 원본 → 라벨 (라벨 폴더 아래 기기별 하위 폴더가 있어도 됨)
     for p, route, label in files:
         if route == "orig":
+            origin_label[p] = label
             raw, _ = server_bytes(p)
             m = analyze_metadata(raw, Image.open(io.BytesIO(raw)).info.get("exif"), "image/jpeg")
             origin[p] = (guess_source(label, p, m.detail, exif_model(p), overrides), f"{label}{len(origin):03d}")
@@ -161,7 +163,7 @@ def main() -> None:
         t, ratio = thumbs[p]
         best, best_d = None, float("inf")
         for o in origin:
-            if o.parent.name.lower() != label:
+            if origin_label[o] != label:
                 continue
             ot, oratio = thumbs[o]
             if abs(np.log(ratio / oratio)) > 0.05:
