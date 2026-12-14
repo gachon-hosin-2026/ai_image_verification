@@ -28,10 +28,10 @@ export function Hero({ children }: { children: ReactNode }) {
 }
 
 const ENGINES = [
-  { n: "01", name: "딥러닝 판별", desc: "사진 전체의 질감과 경계를 봐요. 촬영 정보가 지워져도 픽셀만으로 판단해요.", role: "점수의 기준" },
-  { n: "02", name: "촬영 정보 · AI 서명", desc: "EXIF 카메라 기록과 C2PA AI 생성 서명을 확인해요. 남아 있으면 가장 확실한 근거예요.", role: "+5 / −15 가감" },
-  { n: "03", name: "편집 흔적 (ELA)", desc: "다시 압축했을 때의 오차로 사진 일부만 고친 위치를 지도로 보여 줘요.", role: "참고" },
-  { n: "04", name: "주파수 분석 (FFT)", desc: "사진을 주파수로 바꿔 고주파 분포를 수치로 보여 줘요.", role: "참고" },
+  { n: "01", name: "딥러닝 판별", desc: "사진 전체의 질감과 경계를 봐요. 촬영 정보가 지워져도 픽셀만으로 판단해요." },
+  { n: "02", name: "촬영 정보 · AI 서명", desc: "EXIF 카메라 기록과 C2PA AI 생성 서명을 확인해요. 남아 있으면 가장 확실한 근거예요." },
+  { n: "03", name: "편집 흔적 (ELA)", desc: "다시 압축했을 때의 오차로 사진 일부만 고친 위치를 지도로 보여 줘요." },
+  { n: "04", name: "주파수 분석 (FFT)", desc: "사진을 주파수로 바꿔 고주파 분포를 수치로 보여 줘요." },
 ];
 
 export function Engines() {
@@ -44,8 +44,7 @@ export function Engines() {
           <li key={e.n} className="flex flex-col rounded-[14px] border border-line bg-white p-6">
             <p className="font-mono text-[14px] tracking-wider text-brand">ENGINE {e.n}</p>
             <p className="mt-3 text-[19px] font-bold">{e.name}</p>
-            <p className="mt-3 flex-1 text-[15px] leading-relaxed text-muted">{e.desc}</p>
-            <p className={`mt-6 text-[14px] font-semibold ${e.role === "참고" ? "text-muted" : "text-text"}`}>{e.role}</p>
+            <p className="mt-3 text-[15px] leading-relaxed text-muted">{e.desc}</p>
           </li>
         ))}
       </ul>
