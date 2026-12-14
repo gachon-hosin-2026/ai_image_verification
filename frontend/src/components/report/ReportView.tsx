@@ -24,6 +24,7 @@ import type { AnalysisResult } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { SCOPE_TEXT, TONE_COLOR, VERDICT, engineRows, summary } from "@/lib/verdict";
 import { BreakdownCard } from "../result/BreakdownCard";
+import { TAB_FOCUS, onTabKeys } from "../ui";
 import { EvidenceCard } from "../result/EvidenceCard";
 import { FeedbackCard } from "../result/FeedbackCard";
 import { MetricsCard } from "../result/MetricsCard";
@@ -170,14 +171,15 @@ export function ReportView({
         <div className="flex min-w-0 flex-col gap-7">
           {/* 탭 */}
           <section className="overflow-hidden rounded-[20px] border border-line bg-white">
-            <div role="tablist" className="flex overflow-x-auto border-b border-line px-2 md:px-4">
+            <div role="tablist" onKeyDown={onTabKeys(TABS.map((t) => t.id), tab, setTab)} className="flex overflow-x-auto border-b border-line px-2 md:px-4">
               {TABS.map((t) => (
                 <button
                   key={t.id}
                   role="tab"
                   aria-selected={tab === t.id}
+                  tabIndex={tab === t.id ? 0 : -1}
                   onClick={() => setTab(t.id)}
-                  className={`relative h-14 shrink-0 px-4 text-[16px] outline-none transition-colors focus-visible:bg-brand-soft md:h-[72px] md:px-6 md:text-[19px] ${
+                  className={`relative h-14 shrink-0 px-4 text-[16px] outline-none transition-colors focus-visible:bg-brand-soft ${TAB_FOCUS} md:h-[72px] md:px-6 md:text-[19px] ${
                     tab === t.id ? "font-semibold text-brand" : "text-text/70 hover:text-text"
                   }`}
                 >
