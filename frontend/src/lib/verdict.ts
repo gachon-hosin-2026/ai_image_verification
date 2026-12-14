@@ -74,7 +74,7 @@ function metaSentence(r: AnalysisResult): { tone: Tone; text: string } {
   const m = metaInfo(r);
   if (meta < 0) return { tone: "worst", text: "파일 안에 AI로 만들었다는 표시가 남아 있어요." };
   if (meta > 0)
-    return { tone: "good", text: m.c2pa ? "파일 안에 카메라로 찍었다는 서명(C2PA)이 남아 있어요." : "파일 안에 카메라로 찍은 기록이 남아 있어요." };
+    return { tone: "good", text: m.c2pa ? "파일 안에 카메라로 찍었다는 서명이 남아 있어요." : "파일 안에 카메라로 찍은 기록이 남아 있어요." };
   if (m.editingCamera) return { tone: "none", text: "카메라 기록은 있지만 편집 프로그램을 거친 흔적이 있어서 점수에 더하지 않았어요." };
   if (m.samsung) return { tone: "none", text: "삼성 갤러리에서 편집한 흔적이 있어서 촬영 정보는 점수에 더하지 않았어요." };
   if (m.editing) return { tone: "none", text: "편집 프로그램을 거친 사진이라 촬영 정보는 점수에 쓰지 않았어요." };
@@ -106,7 +106,7 @@ export function summary(r: AnalysisResult, dlReady: boolean): { tone: Tone; text
     if (adj !== 0)
       out.push({
         tone: adj > 0 ? "good" : "bad",
-        text: `주파수(FFT)·압축 흔적(ELA)을 함께 보고 점수를 ${signed(adj)}점 보정했어요.`,
+        text: `세밀한 무늬와 부분 편집 흔적을 함께 보고 점수를 ${signed(adj)}점 보정했어요.`,
       });
   }
   if (r.manipulation_scope === "LOCAL_EDIT_SUSPECTED")
@@ -131,7 +131,36 @@ function signed(n: number): string {
   return n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : "±0";
 }
 
-// 탐지 결과 표 만들기 (딥러닝 → EXIF → C2PA → ELA → FFT)
+// 탐지 결과 표의 항목 이름 아래 작은 설명
+// 1. 기술 이름(CLIP·EXIF·C2PA·ELA·FFT)은 [세부 정보] 탭과 첫 화면 소개에서만 씀 → 여기서는 쉬운 말만
+const SUB: Record<string, string> = {
+  "사진 분석": "AI 모델이 질감과 경계를 봐요",
+  "촬영 기록": "카메라가 파일에 남긴 정보",
+  "출처 서명": "기기·프로그램이 남긴 서명",
+  "부분 편집 흔적": "압축 차이로 고친 곳 찾기",
+  "세밀한 무늬": "눈에 안 보이는 미세한 패턴",
+};
+
+// 백엔드 촬영 정보 문구(stage1_metadata.py 의 DETAIL_*)를 탐지 결과 표용 쉬운 말로
+// 1. 원래 문구는 [세부 정보] 탭에 그대로 나옴 → 여기서는 C2PA·IPTC·Credit·중립 처리 같은 말을 빼거나 바꿈
+// 2. 카메라 모델·AI 도구 이름 같은 고유 이름은 그대로 둠
+const PLAIN: [RegExp, string][] = [
+  [/^C2PA 서명 검증 실패.*/, "서명이 올바르지 않아 쓰지 않음"],
+  [/^C2PA 읽기 실패.*/, "서명을 읽지 못함"],
+  [/^C2PA 원격 정보.*/, "서명 정보가 바깥 주소에 있어 확인하지 않음"],
+  [/^C2PA 정보 있음.*/, "서명은 있지만 판단에 쓸 표시가 없음"],
+  [/^C2PA 서명:\s*/, ""],
+  [/^IPTC 표시:\s*/, "파일에 적힌 표시: "],
+  [/\s*\(인증서 신뢰 목록 미확인\)/, " (서명한 곳은 확인하지 못함)"],
+  [/^메타데이터를 읽지 못함/, "촬영 기록을 읽지 못함"],
+  [/AI 편집 표시\(Credit\) 있음, 표준 AI 표시는 없음/, "AI로 편집했다는 표시가 있지만 표준 표시는 아님"],
+  [/\s*\([^)]*중립[^)]*\)$/, ""],
+];
+function plain(text: string): string {
+  return PLAIN.reduce((t, [re, to]) => t.replace(re, to), text);
+}
+
+// 탐지 결과 표 만들기 (사진 분석 → 촬영 기록 → 출처 서명 → 부분 편집 흔적 → 세밀한 무늬)
 export function engineRows(r: AnalysisResult, dlReady: boolean, source?: SourceType): EngineRow[] {
   const p = r.metrics.dl_human_prob;
   const meta = r.metrics.meta_status_code;
@@ -142,41 +171,45 @@ export function engineRows(r: AnalysisResult, dlReady: boolean, source?: SourceT
   if (dlReady) {
     const t = dlTone(p);
     rows.push({
-      name: "딥러닝 판별",
-      sub: "CLIP ViT-L/14 기반",
+      name: "사진 분석",
       result: { good: "이상 없음", mid: "애매함", bad: "AI 의심", worst: "AI 유력", none: "" }[t],
       tone: t,
-      detail: `진짜일 확률 ${Math.round(p * 100)}%`,
+      // 반올림하면 100%·0% 가 되는 값은 "99% 이상"·"1% 미만" 으로 → 확정처럼 보이지 않게
+      detail: `진짜일 확률 ${p >= 0.995 ? "99% 이상" : p < 0.005 ? "1% 미만" : `${Math.round(p * 100)}%`}`,
       score: String(Math.round(p * 100)),
       signal: p < 0.55,
     });
   } else {
-    rows.push({ name: "딥러닝 판별", sub: "CLIP ViT-L/14 기반", result: "연결 전", tone: "none", detail: "AI 판별 모델을 연결하면 표시돼요", score: "—", signal: false });
+    rows.push({ name: "사진 분석", result: "연결 전", tone: "none", detail: "AI 판별 모델을 연결하면 표시돼요", score: "—", signal: false });
   }
 
   // 2·3. EXIF 촬영 정보 · C2PA 서명
   // 1. 백엔드는 둘 중 하나의 결과만 한 줄로 보냄 → 그 결과가 C2PA 면 C2PA 줄에, 아니면 EXIF 줄에 점수를 붙이고 다른 줄은 ±0
-  // 점수가 0~100 을 벗어나서 가감점을 일부만 반영했을 때 덧붙이는 말 ("원래 +5점" → 100 위 / "원래 -15점" → 0 아래)
-  const capNote = !m.capped ? "" : m.original > 0 ? ` · 100점을 넘지 않게 일부만 반영 (원래 +${m.original})` : ` · 0점 아래로 내려가지 않게 일부만 반영 (원래 −${-m.original})`;
-  const c2paText = m.detail.replace(/^C2PA 서명:\s*/, "");
+  // 점수가 0~100 을 벗어나서 가감점을 일부만 반영했을 때 덧붙이는 말 (원래 점수 대신 실제로 더하거나 뺀 만큼만 말함)
+  const capNote = !m.capped
+    ? ""
+    : m.original > 0
+      ? m.delta === 0 ? " · 이미 100점이라 더하지 않았어요" : ` · 100점을 넘지 않게 ${signed(m.delta)}점만 더했어요`
+      : m.delta === 0 ? " · 이미 0점이라 빼지 않았어요" : ` · 0점 아래로 내려가지 않게 ${signed(m.delta)}점만 뺐어요`;
+  const c2paText = plain(m.detail);
   let exifRow: EngineRow;
-  let c2paRow: EngineRow = { name: "C2PA AI 서명", result: "서명 없음", tone: "none", score: "±0", signal: false };
+  let c2paRow: EngineRow = { name: "출처 서명", result: "서명 없음", tone: "none", score: "±0", signal: false };
   if (m.c2pa) {
-    exifRow = { name: "EXIF 촬영 정보", result: "C2PA 결과로 판단", tone: "none", detail: "서명이 있으면 서명을 먼저 봐요", score: "±0", signal: false };
+    exifRow = { name: "촬영 기록", result: "출처 서명으로 판단", tone: "none", detail: "서명이 있으면 서명을 먼저 봐요", score: "±0", signal: false };
     c2paRow =
       meta < 0
-        ? { name: "C2PA AI 서명", result: "AI 생성 서명 있음", tone: "worst", detail: c2paText + capNote, score: signed(m.delta), signal: true }
+        ? { name: "출처 서명", result: "AI 생성 서명 있음", tone: "worst", detail: c2paText + capNote, score: signed(m.delta), signal: true }
         : meta > 0
-          ? { name: "C2PA AI 서명", result: "카메라 촬영 서명 있음", tone: "good", detail: c2paText + capNote, score: signed(m.delta), signal: false }
-          : { name: "C2PA AI 서명", result: "확인 안 됨", tone: "none", detail: c2paText, score: "±0", signal: false };
+          ? { name: "출처 서명", result: "카메라 촬영 서명 있음", tone: "good", detail: c2paText + capNote, score: signed(m.delta), signal: false }
+          : { name: "출처 서명", result: "확인 안 됨", tone: "none", detail: c2paText, score: "±0", signal: false };
   } else if (meta > 0) {
     const cam = m.detail.match(/\(([^)]+)\)/)?.[1];
-    exifRow = { name: "EXIF 촬영 정보", result: "카메라 기록 있음", tone: "good", detail: (cam ?? m.detail) + capNote, score: signed(m.delta), signal: false };
+    exifRow = { name: "촬영 기록", result: "카메라 기록 있음", tone: "good", detail: (cam ?? m.detail) + capNote, score: signed(m.delta), signal: false };
   } else if (meta < 0) {
-    exifRow = { name: "EXIF 촬영 정보", result: "AI 생성 표시", tone: "worst", detail: m.detail + capNote, score: signed(m.delta), signal: true };
+    exifRow = { name: "촬영 기록", result: "AI 생성 표시", tone: "worst", detail: plain(m.detail) + capNote, score: signed(m.delta), signal: true };
   } else if (m.editing) {
     exifRow = {
-      name: "EXIF 촬영 정보",
+      name: "촬영 기록",
       result: m.samsung ? "갤러리 편집 흔적" : "편집 프로그램 흔적",
       tone: "none",
       detail: m.samsung
@@ -189,7 +222,7 @@ export function engineRows(r: AnalysisResult, dlReady: boolean, source?: SourceT
     };
   } else if (m.empty) {
     exifRow = {
-      name: "EXIF 촬영 정보",
+      name: "촬영 기록",
       result: "정보 없음",
       tone: "none",
       detail: source === "kakaotalk" ? "카카오톡 수신 사진은 원래 지워짐" : "메신저·SNS를 거치면 흔히 지워져요",
@@ -198,7 +231,7 @@ export function engineRows(r: AnalysisResult, dlReady: boolean, source?: SourceT
     };
   } else {
     // 읽기 실패, 설명에 AI 도구 이름 언급 등 → 점수에 쓰지 않은 참고 정보
-    exifRow = { name: "EXIF 촬영 정보", result: "참고만", tone: "none", detail: m.detail.replace(/\s*\((참고, )?중립( 처리)?\)$/, ""), score: "±0", signal: false };
+    exifRow = { name: "촬영 기록", result: "참고만", tone: "none", detail: plain(m.detail), score: "±0", signal: false };
   }
   rows.push(exifRow, c2paRow);
 
@@ -209,14 +242,21 @@ export function engineRows(r: AnalysisResult, dlReady: boolean, source?: SourceT
   const fftScore = classifier ? signed(r.breakdown[1].delta) : "참고";
   const ela = r.breakdown.find((b) => b.factor.includes("ELA"))?.detail ?? "";
   if (r.manipulation_scope === "LOCAL_EDIT_SUSPECTED") {
-    rows.push({ name: "ELA 편집 흔적", result: "일부 편집 의심", tone: "bad", detail: "[의심 영역 지도] 탭에서 위치 확인", score: elaScore, signal: true });
+    rows.push({ name: "부분 편집 흔적", result: "일부 편집 의심", tone: "bad", detail: "[의심 영역 지도] 탭에서 위치 확인", score: elaScore, signal: true });
   } else if (/무손실/.test(ela)) {
-    rows.push({ name: "ELA 편집 흔적", result: classifier ? "편집 판정 어려움" : "참고만", tone: "none", detail: "PNG·WEBP 원본이라 압축 흔적으로 보기 어려움", score: elaScore, signal: false });
+    rows.push({ name: "부분 편집 흔적", result: classifier ? "편집 판정 어려움" : "참고만", tone: "none", detail: "압축하지 않은 형식이라 확인하기 어려움", score: elaScore, signal: false });
   } else {
-    rows.push({ name: "ELA 편집 흔적", result: "이상 없음", tone: "good", detail: "일부만 고친 흔적 없음", score: elaScore, signal: false });
+    rows.push({ name: "부분 편집 흔적", result: "이상 없음", tone: "good", detail: "일부만 고친 흔적 없음", score: elaScore, signal: false });
   }
 
-  // 5. FFT 주파수 (판정하지 않고 수치만, 메타 분류기가 점수를 냈으면 보정 점수)
-  rows.push({ name: "FFT 주파수", result: `고주파 비율 ${r.metrics.fft_hf_ratio.toFixed(4)}`, tone: "none", score: fftScore, signal: false });
-  return rows;
+  // 5. 세밀한 무늬 = FFT (판정하지 않음, 메타 분류기가 점수를 냈으면 보정 점수) → 수치는 [세부 정보] 탭에 있음
+  rows.push({
+    name: "세밀한 무늬",
+    result: classifier ? "점수 보정에 씀" : "따로 판정 안 함",
+    tone: "none",
+    detail: "다른 항목과 함께 볼 때만 의미가 있어요",
+    score: fftScore,
+    signal: false,
+  });
+  return rows.map((row) => ({ ...row, sub: SUB[row.name] }));
 }
