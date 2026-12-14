@@ -221,7 +221,7 @@ export function Home() {
     <MotionConfig reducedMotion="user">
       {result ? (
         <>
-          <Header onNav={nav} />
+          <Header cta={false} onNav={nav} />
           <ReportView
             key={`${result.analysis_id}-${shownSeq}`}
             result={result}
@@ -232,7 +232,6 @@ export function Home() {
             photo={blob?.url}
             fromUrl={method === "url"}
             onNew={goHome}
-            onHistory={() => nav("history")}
           />
         </>
       ) : (
@@ -241,7 +240,7 @@ export function Home() {
           {view === "history" ? (
             <main className="mx-auto max-w-6xl px-5 py-12">
               <h1 className="text-[30px] font-bold tracking-[-0.01em]">검사 기록</h1>
-              <p className="mt-2 text-[16px] text-muted">이 브라우저에서 검사한 사진 목록이에요.</p>
+              <p className="mt-2 text-[16px] text-muted">이 브라우저에서 검사한 사진 목록이에요. 브라우저 기록을 지우거나 다른 기기에서 열면 보이지 않아요.</p>
               <HistoryView items={items} onOpen={openHistory} onClear={history.clear} onLookup={lookup} />
             </main>
           ) : (

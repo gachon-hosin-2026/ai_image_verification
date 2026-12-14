@@ -2,7 +2,7 @@
 // 1. 파일: 끌어다 놓기·[파일 선택]·Ctrl+V 붙여넣기 → 형식·용량을 먼저 확인(checkImage)하고 onFile
 // 2. 사진 주소: 기사·게시글 주소나 이미지 주소 → http(s) 가 없으면 https:// 를 붙여 onUrl
 // 3. 검사번호로 찾기: 예전 리포트의 검사번호 → onLookup (서버에 저장된 결과를 다시 불러옴)
-// 4. 동의 체크 없이 바로 검사함 → 사진을 넣자마자 막히는 일이 없게. 대신 "외부로 보내지 않음" 안내를 아래에 한 줄로 보여줌
+// 4. 동의 체크 없이 바로 검사함 → 사진을 넣자마자 막히는 일이 없게. 대신 "외부 서비스로 보내지 않음 · 서버에 저장됨" 안내를 아래에 한 줄로 보여줌
 //    → 학습 데이터 동의는 여기서 받지 않음 (결과 화면 피드백 카드에서 따로 받음)
 // 5. 입수 경로(어디서 받은 사진인지)는 파일 탭에서만 선택. 사진을 넣으면 바로 검사가 시작되니 사진 넣는 곳 위에 크게 둠
 //    → 사진 주소 탭은 묻지 않고 주소로 정함 (SNS 도메인 → SNS, 그 밖 → 웹사이트, lib/sources.ts 의 sourceFromUrl)
@@ -235,10 +235,10 @@ export function UploadPanel({
           />
         )}
 
-        {/* 외부로 보내지 않음 안내 (파일·주소 탭) */}
+        {/* 사진을 어디에 보내고 저장하는지 안내 (파일·주소 탭) → 검사번호로 다시 열 수 있게 서버에 저장됨 (backend app.db · static/results) */}
         {tab !== "id" && (
-          <p className="mt-4 flex items-center justify-center gap-1.5 text-[14px] text-muted">
-            <Lock size={14} aria-hidden="true" /> 사진은 외부로 보내지 않고 이 서비스의 서버에서만 분석해요
+          <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[14px] text-muted">
+            <Lock size={14} aria-hidden="true" className="mt-[3px] shrink-0" /> 사진은 외부 서비스로 보내지 않아요. 검사한 사진과 결과는 검사번호로 다시 볼 수 있게 서버에 저장돼요
           </p>
         )}
 

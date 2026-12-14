@@ -1,6 +1,6 @@
 // 검사 리포트 화면 (분석 결과 · 기록 다시 열기 · 검사번호로 찾기 모두 이 화면)
 // 1. 위 카드: 검사한 사진 썸네일(누르면 크게) + 점수 원형 게이지 + 등급 알약 + 의심 신호 개수·조작 범위 + 결론 한 문장 + 파일(링크)·입수 경로·검사번호(옆에 복사)
-//    → 그 아래 버튼 한 줄: [결과 이미지 저장] [다른 사진 검사] 검사 기록 보기
+//    → 그 아래 버튼 한 줄: [결과 이미지 저장] [다른 사진 검사] (검사 기록은 머리 줄 메뉴에 있어 여기 두지 않음)
 // 2. 왼쪽 탭: 탐지 결과(5개 항목 표) / 세부 정보(점수 계산·재압축 확인·수치) / 의심 영역 지도(사진 비교)
 //    → 부분 편집 의심이고 지도가 있으면 [의심 영역 지도] 탭으로 처음 열림
 //    → 링크로 검사했으면 "링크에서 가져온 사진" 이라고 적음 → 페이지의 대표 사진 1장만 가져오니 엉뚱한 사진(로고 등)을 검사했는지 바로 알 수 있게
@@ -11,11 +11,10 @@
 //    → 파일로 올린 사진이면 썸네일을 작게 넣음. 검사번호는 키가 있는 사람이 다시 찾을 때 쓰도록 복사만 남김
 "use client";
 
-import { Check, Copy, Download, History, LoaderCircle, RotateCcw } from "lucide-react";
+import { Check, Copy, Download, LoaderCircle, RotateCcw } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { assetUrl } from "@/lib/api";
-import { hasClassifier } from "@/lib/breakdown";
 import { saveCard } from "@/lib/shareCard";
 import { GRADE_INFO } from "@/lib/grade";
 import { findSource, type SourceType } from "@/lib/sources";
@@ -23,6 +22,7 @@ import { resultStageReady } from "@/lib/stages";
 import type { AnalysisResult } from "@/lib/types";
 import { useHealth } from "@/lib/useHealth";
 import { SCOPE_TEXT, TONE_COLOR, VERDICT, engineRows, summary } from "@/lib/verdict";
+import { Disclaimer } from "../site/Disclaimer";
 import { BreakdownCard } from "../result/BreakdownCard";
 import { TAB_FOCUS, onTabKeys } from "../ui";
 import { EvidenceCard } from "../result/EvidenceCard";
@@ -46,7 +46,6 @@ export function ReportView({
   photo,
   fromUrl,
   onNew,
-  onHistory,
 }: {
   result: AnalysisResult;
   mock: boolean;
@@ -56,7 +55,6 @@ export function ReportView({
   photo?: string; // 방금 올린 사진의 미리보기 주소 (없으면 서버에 저장된 원본을 씀)
   fromUrl?: boolean; // 링크로 검사했는지
   onNew: () => void;
-  onHistory: () => void;
 }) {
   const { health } = useHealth();
   const dlReady = resultStageReady(health, "dl", mock);
@@ -124,8 +122,9 @@ export function ReportView({
                 </>
               ) : (
                 `${rows.length}개 항목에서 뚜렷한 의심 신호 없음`
-              )}{" "}
-              · 조작 범위: {SCOPE_TEXT[result.manipulation_scope]}
+              )}
+              {/* 의심 신호도 없고 조작 흔적도 없으면 같은 말이라 조작 범위는 생략 */}
+              {(signals > 0 || result.manipulation_scope !== "LIKELY_AUTHENTIC") && <> · 조작 범위: {SCOPE_TEXT[result.manipulation_scope]}</>}
             </span>
           </p>
           <h1 className="mt-3 text-[28px] font-extrabold leading-snug tracking-[-0.02em] md:text-[40px]">
@@ -158,9 +157,6 @@ export function ReportView({
             </button>
             <button onClick={onNew} className="flex h-12 items-center justify-center gap-2 rounded-[12px] border border-line bg-white px-6 text-[16px] outline-none md:h-[52px] md:text-[17px] hover:bg-inset focus-visible:ring-4 focus-visible:ring-brand/20">
               <RotateCcw size={18} /> 다른 사진 검사
-            </button>
-            <button onClick={onHistory} className="flex h-10 items-center justify-center gap-1.5 rounded-card px-2 text-[15px] text-muted outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-brand/30">
-              <History size={16} /> 검사 기록 보기
             </button>
           </div>
           {saving === "fail" && <p className="mt-2 text-[14px] text-danger">이미지를 만들지 못했어요. 화면을 캡처해 주세요.</p>}
@@ -231,12 +227,10 @@ export function ReportView({
               ))}
             </ul>
           </section>
-          <p className="px-1 text-[14px] leading-relaxed text-muted">
-            검사 결과는 판단을 돕는 참고 정보이며 진위를 확정하지 않습니다.{" "}
-            {hasClassifier(result.breakdown)
-              ? "점수는 딥러닝 판별에 촬영 정보·AI 서명 가감과 FFT·ELA 보정을 더한 값이에요."
-              : "점수는 딥러닝 판별에 촬영 정보·AI 서명 가감을 더한 값이에요."}
-          </p>
+          {/* 누르면 첫 화면 바닥글과 같은 한계·이용 책임 안내 창 (Disclaimer 안에 dialog 가 있어 p 대신 div) */}
+          <div className="px-1 text-[14px] leading-relaxed text-muted">
+            <Disclaimer>검사 결과는 판단을 돕는 참고 정보이며 진위를 확정하지 않습니다.</Disclaimer>
+          </div>
         </aside>
       </div>
     </div>
@@ -283,7 +277,7 @@ function Ring({ score, color }: { score: number; color: string }) {
   );
 }
 
-// 탐지 결과 (검사 엔진 · 결과 · 점수 반영)
+// 탐지 결과 (검사 항목 · 결과 · 점수 반영)
 // 1. 넓은 화면(md 이상)은 표, 좁은 화면은 항목별 카드 → 휴대폰에서 이름·설명이 중간에 끊기지 않게
 function EngineTable({ rows }: { rows: ReturnType<typeof engineRows> }) {
   return (
@@ -306,9 +300,9 @@ function EngineTable({ rows }: { rows: ReturnType<typeof engineRows> }) {
     <table className="hidden w-full text-left md:table">
       <thead>
         <tr className="border-b border-line bg-inset text-[14px] text-muted md:text-[16px]">
-          <th className="px-4 py-4 font-semibold md:px-7">검사 엔진</th>
+          <th className="px-4 py-4 font-semibold md:px-7">검사 항목</th>
           <th className="px-2 py-4 font-semibold">결과</th>
-          <th className="px-4 py-4 text-right font-semibold md:px-7">점수 반영</th>
+          <th className="whitespace-nowrap px-4 py-4 text-right font-semibold md:px-7">점수 반영</th>
         </tr>
       </thead>
       <tbody>
