@@ -153,7 +153,7 @@ function LookupBox({ onLookup }: { onLookup: (id: string) => void }) {
             }}
             placeholder="예: 4640f9df-0beb-4e6b-81dc-4b4e4e6d80c6"
             aria-invalid={bad}
-            className="h-12 w-full rounded-[10px] border border-line bg-white pl-11 pr-4 font-mono text-[14px] outline-none placeholder:font-sans placeholder:text-faint focus:border-brand"
+            className="h-12 w-full rounded-[10px] border border-line bg-white pl-11 pr-4 font-mono text-[14px] outline-none placeholder:font-sans placeholder:text-muted focus:border-brand"
           />
         </div>
         <button type="submit" className="flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-brand px-6 text-[16px] font-semibold text-white outline-none focus-visible:ring-4 focus-visible:ring-brand/30">

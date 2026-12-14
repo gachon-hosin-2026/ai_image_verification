@@ -1,16 +1,18 @@
 // 첫 화면 (남색 윗부분 제목 → 검사 패널 → 4개 검사 엔진 → 정확도 → 바닥글)
 // 1. 검사 패널(UploadPanel)은 남색 윗부분에 반쯤 걸쳐 보이게 위로 끌어올림
 // 2. 작동 방식(id="how")·정확도(id="accuracy") 구역은 머리 줄 메뉴로 바로 스크롤
-// 3. 정확도 숫자는 실험 보고서 그대로 (ml/experiments/reports/eval_openfake.md, fieldtest_v1.md)
-//    → 모델을 바꾸면 이 숫자도 새 보고서 기준으로 같이 바꿀 것
+// 3. 정확도 숫자는 서비스 모델(exp023) 측정 그대로
+//    → 97.9%: ml/experiments/reports/exp014-023_dl.md (OpenFake core, 학습에 안 쓴 사진)
+//    → 3%·5%: ml/experiments/eval/newtest_exp023.csv (팀원 새 폰 사진, 학습에 안 씀, dl 방식)
+//    → 75%: SAGI-D 부분 편집 시험 (태연, exp023 dl 방식)
+//    → 모델을 바꾸면 이 숫자도 새 측정 기준으로 같이 바꿀 것
 import type { ReactNode } from "react";
 
 export function Hero({ children }: { children: ReactNode }) {
   return (
     <section>
       <div className="bg-navy px-5 pb-28 pt-14 text-center text-white md:pb-32 md:pt-20">
-        <p className="font-mono text-[13px] tracking-[0.25em] text-sky md:text-[15px]">AI IMAGE DETECTION</p>
-        <h1 className="mt-5 text-[34px] font-extrabold leading-[1.25] tracking-[-0.02em] md:text-[58px]">
+        <h1 className="text-[34px] font-extrabold leading-[1.25] tracking-[-0.02em] md:text-[58px]">
           이거 진짜예요?
           <br />
           사진 속 AI 흔적을 탐지합니다
@@ -51,9 +53,9 @@ export function Engines() {
 }
 
 const STATS = [
-  { value: "0.80", label: "외부 데이터셋 AUC", sub: "OpenFake · 최신 생성기 20종과 처음 보는 진짜 사진", warn: false },
-  { value: "2%", label: "진짜 사진 오판 (원본)", sub: "팀원이 직접 찍은 42장 중 1장 · 카톡본은 10%", warn: false },
-  { value: "50%대", label: "최신 생성기 탐지 (한계)", sub: "GPT Image 2 · Seedream 5 · Nano Banana Pro", warn: true },
+  { value: "97.9%", label: "최신 생성기 사진 정확도", sub: "OpenFake 2,934장 · GPT\u00a0Image · Nano\u00a0Banana 등 생성기 20종", warn: false },
+  { value: "3%", label: "진짜 사진 오판 (원본)", sub: "팀원 폰 사진 199장 중 6장 · 카톡본은 5%", warn: false },
+  { value: "75%", label: "일부만 고친 사진 통과 (한계)", sub: "AI로 일부만 편집한 사진 257장 중 80점 이상", warn: true },
 ];
 
 export function Accuracy() {

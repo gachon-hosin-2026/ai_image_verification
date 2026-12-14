@@ -14,6 +14,7 @@ import { ArrowRight, Lock, Upload } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { lastPick } from "@/lib/lastPick";
 import { SOURCES, sourceFromUrl, type SourceType } from "@/lib/sources";
+import { TAB_FOCUS, onTabKeys } from "../ui";
 import { Analyzing, checkImage } from "./checkImage";
 
 type Tab = "file" | "url" | "id";
@@ -100,14 +101,15 @@ export function UploadPanel({
   return (
     <div className="overflow-hidden rounded-[18px] border border-line bg-white shadow-[0_10px_40px_rgba(15,23,42,0.10)]">
       {/* 탭 */}
-      <div role="tablist" className="grid grid-cols-3 border-b border-line">
+      <div role="tablist" onKeyDown={onTabKeys(TABS.map((t) => t.id), tab, setTab)} className="grid grid-cols-3 border-b border-line">
         {TABS.map((t) => (
           <button
             key={t.id}
             role="tab"
             aria-selected={tab === t.id}
+            tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
-            className={`relative h-14 text-[15px] outline-none transition-colors focus-visible:bg-brand-soft md:h-[78px] md:text-[17px] ${
+            className={`relative h-14 text-[15px] outline-none transition-colors focus-visible:bg-brand-soft ${TAB_FOCUS} md:h-[78px] md:text-[17px] ${
               tab === t.id ? "font-semibold text-brand" : "text-text/80 hover:text-text"
             }`}
           >
@@ -287,7 +289,7 @@ function Line({
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           disabled={disabled}
-          className={`h-12 min-w-0 flex-1 rounded-[10px] border border-line bg-white px-4 text-[16px] outline-none placeholder:text-faint focus:border-brand ${mono ? "font-mono text-[14px]" : ""}`}
+          className={`h-12 min-w-0 flex-1 rounded-[10px] border border-line bg-white px-4 text-[16px] outline-none placeholder:text-muted focus:border-brand ${mono ? "font-mono text-[14px]" : ""}`}
         />
         <button type="submit" disabled={disabled} className="flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-brand px-6 text-[16px] font-semibold text-white disabled:opacity-60">
           {button} <ArrowRight size={17} />

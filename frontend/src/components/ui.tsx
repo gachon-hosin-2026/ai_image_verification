@@ -4,7 +4,28 @@
 "use client";
 
 import { motion } from "motion/react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
+
+// 탭 줄 키보드 조작 (WAI-ARIA 탭 방식)
+// 1. ←/→ 로 옆 탭, Home/End 로 처음·끝 탭을 고르고 그 탭으로 포커스를 옮김 (끝에서는 반대쪽으로 돌아감)
+//    → 마우스로 탭을 누를 때는 그대로라서 입력칸 autoFocus 가 동작함
+// 2. 탭 버튼은 고른 탭만 tabIndex=0 → Tab 키로는 탭 줄에 한 번만 들어오고, 그 안에서는 방향키로 움직임
+export function onTabKeys<T extends string>(ids: readonly T[], current: T, select: (id: T) => void) {
+  return (e: KeyboardEvent<HTMLElement>) => {
+    const i = ids.indexOf(current);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ids.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    const j = (next + ids.length) % ids.length;
+    select(ids[j]);
+    // 화면이 다시 그려진 뒤 포커스 → 새 탭 안의 autoFocus 입력칸이 포커스를 가져가도 탭에 남음 (방향키를 계속 쓸 수 있게)
+    const tab = e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[j];
+    requestAnimationFrame(() => tab?.focus());
+  };
+}
+
+// 탭 버튼 포커스 표시 (키보드로 왔을 때만 안쪽 테두리)
+export const TAB_FOCUS = "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/60";
 
 // 카드 전체 틀
 export function Card({ children, className = "", wide = false }: { children: ReactNode; className?: string; wide?: boolean }) {
