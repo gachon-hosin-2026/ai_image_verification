@@ -1,4 +1,4 @@
-// 첫 화면 (남색 윗부분 제목 → 검사 패널 → 4개 검사 엔진 → 정확도 → 바닥글)
+// 첫 화면 (남색 윗부분 제목 → 검사 패널 → 사진 맞혀 보기(Showcase.tsx) → 4개 검사 엔진 → 정확도 → 바닥글)
 // 1. 검사 패널(UploadPanel)은 남색 윗부분에 반쯤 걸쳐 보이게 위로 끌어올림
 // 2. 작동 방식(id="how")·정확도(id="accuracy") 구역은 머리 줄 메뉴로 바로 스크롤
 // 3. 정확도 숫자는 서비스 모델(exp023) 측정 그대로
@@ -7,6 +7,7 @@
 //    → 75%: SAGI-D 부분 편집 시험 (태연, exp023 dl 방식)
 //    → 모델을 바꾸면 이 숫자도 새 측정 기준으로 같이 바꿀 것
 import type { ReactNode } from "react";
+import { Disclaimer } from "./Disclaimer";
 
 export function Hero({ children }: { children: ReactNode }) {
   return (
@@ -27,10 +28,10 @@ export function Hero({ children }: { children: ReactNode }) {
 }
 
 const ENGINES = [
-  { n: "01", name: "딥러닝 판별", desc: "사진 전체의 질감과 경계를 봐요. 촬영 정보가 지워져도 픽셀만으로 판단해요.", role: "점수의 기준" },
-  { n: "02", name: "촬영 정보 · AI 서명", desc: "EXIF 카메라 기록과 C2PA AI 생성 서명을 확인해요. 남아 있으면 가장 확실한 근거예요.", role: "+5 / −15 가감" },
-  { n: "03", name: "편집 흔적 (ELA)", desc: "다시 압축했을 때의 오차로 사진 일부만 고친 위치를 지도로 보여 줘요.", role: "참고" },
-  { n: "04", name: "주파수 분석 (FFT)", desc: "사진을 주파수로 바꿔 고주파 분포를 수치로 보여 줘요.", role: "참고" },
+  { n: "01", name: "딥러닝 판별", desc: "사진 전체의 질감과 경계를 봐요. 촬영 정보가 지워져도 픽셀만으로 판단해요." },
+  { n: "02", name: "촬영 정보 · AI 서명", desc: "EXIF 카메라 기록과 C2PA AI 생성 서명을 확인해요. 남아 있으면 가장 확실한 근거예요." },
+  { n: "03", name: "편집 흔적 (ELA)", desc: "다시 압축했을 때의 오차로 사진 일부만 고친 위치를 지도로 보여 줘요." },
+  { n: "04", name: "주파수 분석 (FFT)", desc: "사진을 주파수로 바꿔 고주파 분포를 수치로 보여 줘요." },
 ];
 
 export function Engines() {
@@ -43,8 +44,7 @@ export function Engines() {
           <li key={e.n} className="flex flex-col rounded-[14px] border border-line bg-white p-6">
             <p className="font-mono text-[14px] tracking-wider text-brand">ENGINE {e.n}</p>
             <p className="mt-3 text-[19px] font-bold">{e.name}</p>
-            <p className="mt-3 flex-1 text-[15px] leading-relaxed text-muted">{e.desc}</p>
-            <p className={`mt-6 text-[14px] font-semibold ${e.role === "참고" ? "text-muted" : "text-text"}`}>{e.role}</p>
+            <p className="mt-3 text-[15px] leading-relaxed text-muted">{e.desc}</p>
           </li>
         ))}
       </ul>
@@ -80,7 +80,9 @@ export function Footer() {
   return (
     <footer className="mx-auto mt-20 max-w-6xl px-5 pb-12">
       <div className="flex flex-col gap-2 border-t border-line pt-8 text-[14px] text-muted md:flex-row md:justify-between">
-        <p>검사 결과는 판단을 돕는 참고 정보이며 사진의 진위를 확정하지 않습니다.</p>
+        <div>
+          <Disclaimer>검사 결과는 판단을 돕는 참고 정보이며 사진의 진위를 확정하지 않습니다.</Disclaimer>
+        </div>
         <p>호신팀 · 가천대학교 실무프로젝트</p>
       </div>
     </footer>

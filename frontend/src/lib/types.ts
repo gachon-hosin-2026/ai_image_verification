@@ -80,3 +80,13 @@ export interface Health {
 
 // 분석 단계 이름 (Health.stages 의 키)
 export type StageKey = keyof NonNullable<Health["stages"]>;
+
+// 첫 화면 "이 사진은 안전할까요?" 예시 (GET /api/v1/showcase)
+// 1. 팀이 고른 예전 분석 결과
+export interface ShowcaseItem {
+  analysis_id: string;
+  authenticity_score: number;
+  grade: Grade;
+  manipulation_scope: Scope;
+  image_url: string; // 서버가 만든 작은 미리보기 (원본 아님)
+}
