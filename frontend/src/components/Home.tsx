@@ -287,8 +287,8 @@ export function Home() {
                   )}
                 </UploadPanel>
               </Hero>
-              <Engines />
               <Showcase />
+              <Engines />
               <Accuracy />
             </main>
           )}
