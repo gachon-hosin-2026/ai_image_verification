@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.analyze import router as analyze_router
+from app.api.v1.showcase import router as showcase_router
 from app.core.concurrency import AnalysisSlots
 from app.core.config import MODELS_DIR, RESULTS_DIR, Settings, get_settings
 from app.core.errors import (
@@ -269,6 +270,8 @@ app.mount("/static/results", StaticFiles(directory=RESULTS_DIR), name="results")
 # responses: Swagger 문서에 오류 응답 형식(ErrorResponse)을 보여주기 위한 것 → 실제 응답 내용에는 영향 없음
 _ERROR_DOCS = {code: {"model": ErrorResponse} for code in (400, 401, 404, 410, 413, 422, 429, 500, 501, 503)}
 app.include_router(analyze_router, dependencies=[Depends(require_access_key)], responses=_ERROR_DOCS)
+# 첫 화면 예시는 키를 넣기 전 첫 화면에서도 보여야 해서 키 없이 엶 (api/v1/showcase.py)
+app.include_router(showcase_router)
 
 
 # 서버 상태 확인 (/, /health)

@@ -28,6 +28,7 @@ import { AccessKeyBox } from "./AccessKeyBox";
 import { HistoryView } from "./HistoryView";
 import { ReportView } from "./report/ReportView";
 import { Header, type NavTarget } from "./site/Header";
+import { Showcase } from "./site/Showcase";
 import { Accuracy, Engines, Footer, Hero } from "./site/Landing";
 import { UploadPanel } from "./site/UploadPanel";
 
@@ -287,6 +288,7 @@ export function Home() {
                 </UploadPanel>
               </Hero>
               <Engines />
+              <Showcase />
               <Accuracy />
             </main>
           )}

@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     # 3. 비어 있으면 폴더로 복사하지 않음. 그래도 동의 여부와 설문 답은 DB 에 저장됨
     TRAIN_EXPORT_DIR: str = ""
 
+    # 첫 화면 "이 사진은 안전할까요?" 예시 목록 파일 (api/v1/showcase.py)
+    # 1. backend/ 기준 경로 또는 절대 경로. ["검사번호", ...] JSON
+    # 2. 사진은 서버의 분석 결과 폴더에만 있어서 Git 에 올리지 않음 (.gitignore). 파일이 없으면 예시 구역이 안 보임
+    SHOWCASE_FILE: str = "showcase.json"
+
     ONNX_MODEL_FILE: str = "detector.onnx"
     META_CLASSIFIER_FILE: str = "meta_xgb.joblib"  # SCORE_MODE=meta 일 때만 씀 (10_meta_experiment.py --save). Git 에 없음
 

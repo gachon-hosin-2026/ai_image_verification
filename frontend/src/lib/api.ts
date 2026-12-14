@@ -10,7 +10,7 @@
 // 4. 저장된 접근 키를 모든 요청에 X-Access-Key 헤더로 붙임. 401 이면 AuthError 로 구분해서 던짐
 import { accessKey } from "./accessKey";
 import type { SourceType } from "./sources";
-import type { AnalysisResult, FeedbackResult, Generator, Health, RecompressResult, ResultCheck, UserLabel } from "./types";
+import type { AnalysisResult, FeedbackResult, Generator, Health, RecompressResult, ResultCheck, ShowcaseItem, UserLabel } from "./types";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "").replace(/\/$/, "");
 
@@ -93,6 +93,11 @@ const json = (data: unknown): RequestInit => ({
 // 서버 상태 확인 (/health)
 export function getHealth() {
   return request<Health>("/health");
+}
+
+// 첫 화면 예시 목록 (접근 키 없이 열림, 서버에 목록이 없으면 빈 배열)
+export function getShowcase() {
+  return request<{ items: ShowcaseItem[] }>("/api/v1/showcase").then((r) => r.items);
 }
 
 // 이미지 파일 분석 요청

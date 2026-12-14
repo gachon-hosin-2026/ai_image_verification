@@ -1,4 +1,4 @@
-// 첫 화면 (남색 윗부분 제목 → 검사 패널 → 4개 검사 엔진 → 정확도 → 바닥글)
+// 첫 화면 (남색 윗부분 제목 → 검사 패널 → 4개 검사 엔진 → 사진 맞혀 보기(Showcase.tsx) → 정확도 → 바닥글)
 // 1. 검사 패널(UploadPanel)은 남색 윗부분에 반쯤 걸쳐 보이게 위로 끌어올림
 // 2. 작동 방식(id="how")·정확도(id="accuracy") 구역은 머리 줄 메뉴로 바로 스크롤
 // 3. 정확도 숫자는 서비스 모델(exp023) 측정 그대로
@@ -7,6 +7,7 @@
 //    → 75%: SAGI-D 부분 편집 시험 (태연, exp023 dl 방식)
 //    → 모델을 바꾸면 이 숫자도 새 측정 기준으로 같이 바꿀 것
 import type { ReactNode } from "react";
+import { Disclaimer } from "./Disclaimer";
 
 export function Hero({ children }: { children: ReactNode }) {
   return (
@@ -80,7 +81,9 @@ export function Footer() {
   return (
     <footer className="mx-auto mt-20 max-w-6xl px-5 pb-12">
       <div className="flex flex-col gap-2 border-t border-line pt-8 text-[14px] text-muted md:flex-row md:justify-between">
-        <p>검사 결과는 판단을 돕는 참고 정보이며 사진의 진위를 확정하지 않습니다.</p>
+        <div>
+          <Disclaimer>검사 결과는 판단을 돕는 참고 정보이며 사진의 진위를 확정하지 않습니다.</Disclaimer>
+        </div>
         <p>호신팀 · 가천대학교 실무프로젝트</p>
       </div>
     </footer>
