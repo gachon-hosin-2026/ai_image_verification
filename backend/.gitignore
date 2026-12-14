@@ -8,3 +8,5 @@ app/static/results/*
 !app/static/results/.gitkeep
 models/*
 !models/.gitkeep
+# 첫 화면 예시 목록 (검사번호). 사진이 서버에만 있어서 서버마다 따로 만듦
+showcase.json

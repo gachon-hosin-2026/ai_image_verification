@@ -13,18 +13,19 @@
   --color-chip-on: #ffffff;                    /* 선택된 칩 */
   --color-line: #e3e8f0;                       /* 테두리·구분선 */
   --color-text: #0f172a;
-  --color-muted: #64748b;
+  --color-muted: #5b6b80;                      /* 보조 글자: 바탕(#f3f5f9)에서도 대비 4.5 이상 */
   --color-faint: #94a3b8;
   --color-brand: #1d4ed8;                      /* 주 버튼·선택된 탭 */
   --color-brand-soft: #eef4ff;
   --color-sky: #38bdf8;                        /* 로고·머리 줄 강조 */
 
   /* 등급 색 (점수 높을수록 초록 = 실사)
-     1. 4등급 색 → 안전·주의·경고·위험 (lib/grade.ts 가 이 변수를 씀). 흰 바탕에서 읽히게 진한 쪽으로 */
-  --color-safe: #15803d;
-  --color-caution: #b45309;
-  --color-warning: #c2410c;
-  --color-danger: #dc2626;
+     1. 4등급 색 → 안전·주의·경고·위험 (lib/grade.ts 가 이 변수를 씀)
+     2. 등급 알약(같은 색 14% 바탕) 위 글자 대비 4.5 이상 + 서로 구분되게 주의=황갈·경고=주황·위험=진홍 (색 차 ΔE 31 이상) */
+  --color-safe: #15703a;
+  --color-caution: #866000;
+  --color-warning: #b83c0a;
+  --color-danger: #b9123a;
 
   --radius-panel: 16px;
   --radius-stage: 12px;
@@ -84,6 +85,18 @@ body {
 }
 .scan-line {
   animation: scan 1.6s cubic-bezier(0.6, 0, 0.4, 1) infinite;
+}
+
+/* 동작 줄이기 설정이면 스캔 라인이 움직이지 않고 가운데에서 밝기만 천천히 바뀜 → "분석 중" 표시는 그대로 */
+@keyframes scan-fade {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scan-line {
+    top: 33%;
+    animation: scan-fade 1.2s ease-in-out infinite alternate;
+  }
 }
 
 /* 점선 격자 배경 (업로드 영역) */

@@ -132,7 +132,7 @@ export function FeedbackCard({
                 maxLength={2000}
                 aria-label="출처나 근거 (선택)"
                 placeholder="예: 원본 기사 주소, 직접 찍은 사진 등"
-                className="h-20 w-full resize-none rounded-[10px] bg-inset p-3 text-[15px] outline-none ring-1 ring-line placeholder:text-faint focus:bg-white focus:ring-2 focus:ring-brand/40"
+                className="h-20 w-full resize-none rounded-[10px] bg-inset p-3 text-[15px] outline-none ring-1 ring-line placeholder:text-muted focus:bg-white focus:ring-2 focus:ring-brand/40"
               />
             </Question>
             {upload && <ConsentCheck checked={consent} onChange={setConsent} className="" />}

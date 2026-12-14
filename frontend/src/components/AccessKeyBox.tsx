@@ -46,7 +46,7 @@ export function AccessKeyBox({ onSaved, highlight = false }: { onSaved?: () => v
       <p className="flex items-center gap-1.5 text-[12px] font-medium">
         <KeyRound size={13} /> 접근 키
       </p>
-      <p className="mt-1 text-[11px] text-faint">팀에서 받은 키를 입력하세요</p>
+      <p className="mt-1 text-[11px] text-muted">팀에서 받은 키를 입력하세요</p>
       <div className="mt-2.5 flex gap-1.5">
         <input
           type="password"
@@ -54,7 +54,7 @@ export function AccessKeyBox({ onSaved, highlight = false }: { onSaved?: () => v
           onChange={(e) => setValue(e.target.value)}
           placeholder="접근 키"
           autoComplete="off"
-          className="h-8 min-w-0 flex-1 rounded-card bg-white px-2.5 font-mono text-[12px] outline-none ring-1 ring-line placeholder:font-sans placeholder:text-faint focus:ring-brand/40"
+          className="h-8 min-w-0 flex-1 rounded-card bg-white px-2.5 font-mono text-[12px] outline-none ring-1 ring-line placeholder:font-sans placeholder:text-muted focus:ring-brand/40"
         />
         <button
           type="submit"
