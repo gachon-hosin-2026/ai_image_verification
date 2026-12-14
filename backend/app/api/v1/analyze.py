@@ -3,6 +3,7 @@
 # 2. 결과를 DB 에 저장하고 표준 JSON 으로 돌려줌
 from __future__ import annotations
 
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, Form, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core.config import BASE_DIR, RESULTS_DIR, Settings, get_settings
 from app.core.errors import AppError, ErrorCode
@@ -17,8 +19,8 @@ from app.core.security import read_upload_limited
 from app.core.train_export import export_for_training
 from app.db.database import SessionLocal
 from app.db.models import Analysis, Feedback
-from app.pipeline.orchestrator import LoadedModels, PipelineUnavailableError, pipeline_signature, run_pipeline
-from app.pipeline.stage0_preprocess import fetch_image_from_url, preprocess_bytes, simulate_sns_recompression
+from app.pipeline.orchestrator import ArtifactPaths, LoadedModels, PipelineUnavailableError, pipeline_signature, run_pipeline
+from app.pipeline.stage0_preprocess import PreprocessResult, fetch_image_from_url, preprocess_bytes, simulate_sns_recompression
 from app.schemas.analysis import (
     AnalysisResponse,
     AnalyzeUrlRequest,
@@ -34,7 +36,9 @@ router = APIRouter(prefix="/api/v1", tags=["analysis"])
 
 # 공통 분석 로직 (스레드풀에서 실행)
 # 1. 전처리 → 캐시 확인 → (없으면) 파이프라인 실행 → DB 저장
-# 2. 캐시에 있으면 예전 결과를 cached=true 로 바로 돌려줌. 그래서 같은 이미지는 빠르게 응답
+# 2. 캐시에 있으면 예전 결과의 점수를 cached=true 로 바로 돌려줌. 그래서 같은 이미지는 빠르게 응답
+#    → 단, 검사번호·원본 사진은 이번 요청 몫으로 새로 만듦 (_from_cache). 예전 기록(다른 사람이 올린 것일 수 있음)의
+#      검사번호·원본 주소를 돌려주지 않고, 예전 기록의 학습 동의도 바꾸지 않음 (보안 감사, 이슈 #116)
 # 3. 저장할 때 result_json 에 "_pipeline"(분석 버전 + 단계 준비 여부)을 같이 넣음
 #    → 캐시에서 꺼낸 결과의 _pipeline 이 지금 서버와 다르면 캐시를 쓰지 않고 다시 분석 (새 결과가 최신 캐시가 됨)
 #    → 응답 형식·DB 구조는 그대로 (AnalysisResponse.model_validate 는 모르는 키 _pipeline 을 무시함)
@@ -65,15 +69,12 @@ def _analyze_sync(
                 .limit(1)
             ).first()
             if hit is not None and hit.result_json.get("_pipeline") == signature:
-                # 이번에 동의했으면 예전 기록에도 동의 표시 (동의 철회는 여기서 하지 않음)
-                if train_consent and not hit.train_consent:
-                    hit.train_consent = True
-                    db.commit()
-                cached = AnalysisResponse.model_validate(hit.result_json)
-                return cached.model_copy(update={
-                    "cached": True,
-                    "latency_ms": int((time.perf_counter() - started) * 1000),
-                })
+                analysis_id = str(uuid.uuid4())
+                result = _from_cache(hit, pre.raw_bytes, analysis_id, pre.ext)
+                result = result.model_copy(update={"latency_ms": int((time.perf_counter() - started) * 1000)})
+                _save(db, analysis_id, result, pre, signature, settings=settings, source_type=source_type,
+                      source_url=source_url, parent_id=parent_id, train_consent=train_consent)
+                return result
 
         # 2) 파이프라인 실행
         analysis_id = str(uuid.uuid4())
@@ -81,27 +82,62 @@ def _analyze_sync(
         result = result.model_copy(update={"latency_ms": int((time.perf_counter() - started) * 1000)})
 
         # 3) DB 저장
-        db.add(Analysis(
-            id=analysis_id,
-            mode=settings.mode,
-            source_type=source_type,
-            source_url=source_url,
-            parent_id=parent_id,
-            mime=pre.mime,
-            width=pre.width,
-            height=pre.height,
-            sha256=pre.sha256,
-            phash=pre.phash,
-            train_consent=train_consent,
-            original_path=(RESULTS_DIR / f"{analysis_id}_orig{pre.ext}").relative_to(BASE_DIR).as_posix(),
-            authenticity_score=result.authenticity_score,
-            grade=result.grade.value,
-            manipulation_scope=result.manipulation_scope.value,
-            latency_ms=result.latency_ms,
-            result_json={**result.model_dump(mode="json"), "_pipeline": signature},
-        ))
-        db.commit()
+        _save(db, analysis_id, result, pre, signature, settings=settings, source_type=source_type,
+              source_url=source_url, parent_id=parent_id, train_consent=train_consent)
         return result
+
+
+# 캐시에 맞은 예전 기록으로 이번 요청의 결과 만들기
+# 1. 점수·등급·수치·내역서는 예전 결과 그대로, 검사번호는 새 것(analysis_id), cached=true
+# 2. 원본은 이번 요청이 올린 파일을 새 검사번호로 저장 → 예전 기록의 원본(EXIF 포함)은 주소가 나가지 않음
+# 3. Grad-CAM·ELA·의심 영역 지도는 분석 결과 그림이라 새 검사번호 이름으로 복사 (파일이 없으면 건너뜀)
+def _from_cache(hit: Analysis, raw_bytes: bytes, analysis_id: str, ext: str) -> AnalysisResponse:
+    old = AnalysisResponse.model_validate(hit.result_json)
+    paths = ArtifactPaths.for_id(analysis_id, ext)
+    paths.original.write_bytes(raw_bytes)
+    old_urls = old.visual_artifacts
+    for url, dst in ((old_urls.gradcam_url, paths.gradcam), (old_urls.ela_url, paths.ela), (old_urls.ghost_url, paths.ghost)):
+        src = RESULTS_DIR / Path(url).name if url else None
+        if src is not None and dst is not None and src.is_file():
+            shutil.copyfile(src, dst)
+    ghost_saved = paths.ghost is not None and paths.ghost.is_file()
+    return old.model_copy(update={"analysis_id": analysis_id, "cached": True, "visual_artifacts": paths.urls(ghost_saved)})
+
+
+# 분석 1건을 DB 에 저장 (새 분석·캐시 재사용 공통)
+def _save(
+    db: Session,
+    analysis_id: str,
+    result: AnalysisResponse,
+    pre: PreprocessResult,
+    signature: dict,
+    *,
+    settings: Settings,
+    source_type: str,
+    source_url: str | None,
+    parent_id: str | None,
+    train_consent: bool,
+) -> None:
+    db.add(Analysis(
+        id=analysis_id,
+        mode=settings.mode,
+        source_type=source_type,
+        source_url=source_url,
+        parent_id=parent_id,
+        mime=pre.mime,
+        width=pre.width,
+        height=pre.height,
+        sha256=pre.sha256,
+        phash=pre.phash,
+        train_consent=train_consent,
+        original_path=(RESULTS_DIR / f"{analysis_id}_orig{pre.ext}").relative_to(BASE_DIR).as_posix(),
+        authenticity_score=result.authenticity_score,
+        grade=result.grade.value,
+        manipulation_scope=result.manipulation_scope.value,
+        latency_ms=result.latency_ms,
+        result_json={**result.model_dump(mode="json"), "_pipeline": signature},
+    ))
+    db.commit()
 
 
 # 스레드풀 실행 + 파이프라인 오류를 AppError 로 바꿈

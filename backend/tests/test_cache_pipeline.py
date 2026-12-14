@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from app.api.v1.analyze import _analyze_sync
-from app.core.config import Settings
+from app.core.config import BASE_DIR, RESULTS_DIR, Settings
 from app.db.database import SessionLocal
 from app.db.models import Analysis
 from app.pipeline import orchestrator
@@ -42,13 +42,14 @@ def _db_ready(client):
     yield
 
 
-# 1. 같은 조건으로 다시 분석 → 캐시 사용 + 저장된 결과에 지금 서버의 _pipeline 이 들어 있음
+# 1. 같은 조건으로 다시 분석 → 캐시 사용(점수 그대로, 검사번호는 새 것) + 저장된 결과에 지금 서버의 _pipeline 이 들어 있음
 def test_same_signature_uses_cache():
     raw = _jpeg(101)
     first = _analyze(raw)
     second = _analyze(raw)
     assert (first.cached, second.cached) == (False, True)
-    assert second.analysis_id == first.analysis_id
+    assert second.analysis_id != first.analysis_id
+    assert (second.authenticity_score, second.grade) == (first.authenticity_score, first.grade)
     with SessionLocal() as db:
         row = db.get(Analysis, first.analysis_id)
         assert row.result_json["_pipeline"] == pipeline_signature(LoadedModels())
@@ -63,7 +64,7 @@ def test_version_change_reanalyzes(monkeypatch):
     third = _analyze(raw)
     assert (second.cached, third.cached) == (False, True)
     assert second.analysis_id != first.analysis_id
-    assert third.analysis_id == second.analysis_id
+    assert third.authenticity_score == second.authenticity_score
 
 
 # 3. _pipeline 이 없는 예전 결과 → 다시 분석
@@ -105,8 +106,34 @@ def test_detector_change_reanalyzes():
     raw = _jpeg(41)
     old, new = LoadedModels(detector_fp=[0.1, 0.2]), LoadedModels(detector_fp=[0.3, 0.2])
     first = _analyze(raw, old)
-    assert _analyze(raw, old).analysis_id == first.analysis_id
+    assert _analyze(raw, old).cached is True
     second = _analyze(raw, new)
-    assert second.analysis_id != first.analysis_id
+    assert second.cached is False
     assert pipeline_signature(new)["detector"] == [0.3, 0.2]
     assert "detector" not in pipeline_signature(LoadedModels())
+
+
+# 6. 캐시에 맞아도 예전 기록의 검사번호·원본 주소를 돌려주지 않음 (다른 사람이 올린 사진일 수 있음, 이슈 #116)
+#    → 새 검사번호로 DB 기록과 원본 파일을 따로 만들고, 결과 그림 주소도 새 검사번호 이름
+def test_cache_hit_gets_own_record():
+    raw = _jpeg(106)
+    first = _analyze(raw)
+    second = _analyze(raw)
+    assert second.cached is True
+    for url in (second.visual_artifacts.original_url, second.visual_artifacts.gradcam_url, second.visual_artifacts.ela_url):
+        assert second.analysis_id in url and first.analysis_id not in url
+        assert (RESULTS_DIR / url.rsplit("/", 1)[-1]).is_file()
+    with SessionLocal() as db:
+        row = db.get(Analysis, second.analysis_id)
+        assert row is not None and row.result_json["analysis_id"] == second.analysis_id
+        assert (BASE_DIR / row.original_path).read_bytes() == raw
+
+
+# 7. 캐시에 맞은 요청이 학습에 동의해도 예전 기록의 동의는 그대로 (자기 기록에만 동의 표시, 이슈 #116)
+def test_cache_hit_consent_stays_on_own_record():
+    raw = _jpeg(107)
+    first = _analyze(raw)
+    second = _analyze_sync(raw, settings=_settings(), models=LoadedModels(), source_type="upload", train_consent=True)
+    with SessionLocal() as db:
+        assert db.get(Analysis, first.analysis_id).train_consent is False
+        assert db.get(Analysis, second.analysis_id).train_consent is True

@@ -31,7 +31,7 @@ if ($UsePublicServer) {
 }
 
 Initialize-Frontend
-Start-Window 'DEV-frontend' $Frontend "set `"BACKEND_URL=$backendUrl`" & npm run dev -- -p $DevFrontendPort"
+Start-Window 'DEV-frontend' $Frontend "set `"BACKEND_URL=$backendUrl`" & npm run dev -- -H 127.0.0.1 -p $DevFrontendPort"
 
 Say ''
 Say "개발 서버를 켰습니다. 잠시 후 브라우저가 열립니다: http://localhost:$DevFrontendPort" 'Green'
