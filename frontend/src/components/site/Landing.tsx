@@ -53,7 +53,7 @@ export function Engines() {
 }
 
 const STATS = [
-  { value: "97.9%", label: "최신 생성기 사진 정확도", sub: "학습한 생성기 20종의 새 사진 2,934장 · 처음 보는 생성기는 이보다 낮음", warn: false },
+  { value: "97.9%", label: "최신 생성기 사진 정확도", sub: "학습한 생성기 20종 AI 사진·진짜 사진 2,934장 · 처음 보는 생성기는 이보다 낮음", warn: false },
   { value: "3%", label: "진짜 사진 오판 (원본)", sub: "팀원 폰 사진 199장 중 6장 · 카톡본은 5%", warn: false },
   { value: "75%", label: "일부만 고친 사진 통과 (한계)", sub: "AI로 일부만 편집한 사진 257장 중 80점 이상", warn: true },
 ];
