@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urljoin
@@ -32,6 +33,7 @@ IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 MAX_PIXELS = 60_000_000  # 약 60MP 초과 이미지 거부 (압축 폭탄 방지)
 MAX_HTML_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 5
+URL_TOTAL_TIMEOUT_FACTOR = 3  # URL 가져오기 전체 시간 한도 = 한 번 읽기 timeout × 3
 # 요청 이름표 (User-Agent)
 # 1. "프로그램이름/버전 (+연락처 주소)" 형식 → 위키미디어처럼 연락처 없는 봇 요청을 403 으로 막는 사이트도 받아 줌
 USER_AGENT = "AuthenticityChecker/1.0 (+https://github.com/gachon-hosin-2026/ai_image_verification)"
@@ -81,6 +83,9 @@ def preprocess_bytes(raw: bytes, source_url: str | None = None) -> PreprocessRes
 
     try:
         img = Image.open(io.BytesIO(raw))
+        # Pillow 는 MAX_IMAGE_PIXELS 의 2배를 넘어야 오류, 그 사이는 경고만 → 픽셀 수를 직접 확인해 한도를 그대로 지킴 (보안 감사, 이슈 #116)
+        if img.width * img.height > Image.MAX_IMAGE_PIXELS:
+            raise Image.DecompressionBombError("pixel limit")
         img.load()
     except Image.DecompressionBombError as e:
         raise SecurityError("이미지 해상도가 너무 큽니다.", code=ErrorCode.INVALID_FILE_TYPE) from e
@@ -173,8 +178,11 @@ class _ImageMetaParser(HTMLParser):
 # 안전하게 URL 내용 받아오기
 # 1. 리다이렉트를 자동으로 따라가지 않고 직접 따라감. 그래서 매번 SSRF 검사를 다시 할 수 있음
 # 2. 받는 도중 max_bytes 를 넘으면 413
-def _safe_get(client: httpx.Client, url: str, max_bytes: int) -> tuple[bytes, str, str]:
+# 3. deadline(time.monotonic 기준)을 넘으면 중단 → httpx timeout 은 한 번 읽을 때마다라서, 아주 천천히 보내는 서버가
+#    분석 자리를 몇 시간씩 잡고 있지 못하게 전체 시간을 따로 셈 (보안 감사, 이슈 #116)
+def _safe_get(client: httpx.Client, url: str, max_bytes: int, deadline: float) -> tuple[bytes, str, str]:
     for _ in range(MAX_REDIRECTS + 1):
+        _check_deadline(deadline)
         validate_public_url(url)
         with client.stream("GET", url) as resp:
             if resp.is_redirect:
@@ -186,6 +194,7 @@ def _safe_get(client: httpx.Client, url: str, max_bytes: int) -> tuple[bytes, st
                 raise SecurityError(f"URL에서 콘텐츠를 가져오지 못했습니다. (HTTP {resp.status_code})", code=ErrorCode.IMAGE_EXTRACT_FAILED)
             buf = bytearray()
             for chunk in resp.iter_bytes():
+                _check_deadline(deadline)
                 buf.extend(chunk)
                 if len(buf) > max_bytes:
                     raise SecurityError(too_large_message(max_bytes), code=ErrorCode.FILE_TOO_LARGE)
@@ -193,22 +202,30 @@ def _safe_get(client: httpx.Client, url: str, max_bytes: int) -> tuple[bytes, st
     raise SecurityError("리다이렉트 횟수가 너무 많습니다.", code=ErrorCode.IMAGE_EXTRACT_FAILED)
 
 
+# URL 가져오기 전체 시간 초과 확인 (문구는 httpx 시간 초과와 같음)
+def _check_deadline(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise SecurityError("URL 응답 시간이 초과되었습니다.", code=ErrorCode.IMAGE_EXTRACT_FAILED)
+
+
 # 뉴스/커뮤니티 URL 또는 이미지 직링크에서 이미지 가져오기
 # 1. HTML 이면 대표 이미지 주소를 찾아서 한 번 더 요청
 # 2. 이미지면 바로 사용
 # 3. 반환: (이미지 바이트, 실제 이미지 URL)
+# 4. 전체 시간 한도는 timeout × URL_TOTAL_TIMEOUT_FACTOR (기본 10초 × 3 = 30초, 페이지 + 이미지 + 리다이렉트 모두 포함)
 def fetch_image_from_url(url: str, max_bytes: int, timeout: float) -> tuple[bytes, str]:
+    deadline = time.monotonic() + timeout * URL_TOTAL_TIMEOUT_FACTOR
     headers = {"User-Agent": USER_AGENT, "Accept": ACCEPT}
     try:
         with httpx.Client(follow_redirects=False, timeout=timeout, headers=headers) as client:
-            body, ctype, final_url = _safe_get(client, url, max(max_bytes, MAX_HTML_BYTES))
+            body, ctype, final_url = _safe_get(client, url, max(max_bytes, MAX_HTML_BYTES), deadline)
             if "html" in ctype:
                 parser = _ImageMetaParser()
                 parser.feed(body.decode("utf-8", errors="ignore"))
                 if not parser.best:
                     raise SecurityError("페이지에서 분석할 이미지를 찾지 못했습니다.", code=ErrorCode.IMAGE_EXTRACT_FAILED)
                 img_url = urljoin(final_url, parser.best)
-                body, _, final_url = _safe_get(client, img_url, max_bytes)
+                body, _, final_url = _safe_get(client, img_url, max_bytes, deadline)
             elif len(body) > max_bytes:
                 raise SecurityError(too_large_message(max_bytes), code=ErrorCode.FILE_TOO_LARGE)
     except httpx.TimeoutException as e:

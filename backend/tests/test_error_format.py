@@ -166,6 +166,16 @@ def test_too_many_pixels(client, auth, monkeypatch):
     assert body["message"] == "이미지 해상도가 너무 큽니다."
 
 
+# 해상도가 한도의 1~2배 → Pillow 는 경고만 내지만 서버가 직접 막음 (이슈 #116)
+def test_pixels_between_limit_and_double(client, auth, monkeypatch):
+    limit = 2000
+    size = (64, 48)
+    assert limit < size[0] * size[1] <= 2 * limit
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", limit)
+    body = assert_error(_upload(client, auth, _jpeg(size)), 400, ErrorCode.INVALID_FILE_TYPE)
+    assert body["message"] == "이미지 해상도가 너무 큽니다."
+
+
 # URL 내용이 이미지가 아님 → 400 INVALID_FILE_TYPE
 def test_url_content_not_image(client, auth, fake_web):
     fake_web(lambda req: httpx.Response(200, headers={"content-type": "text/plain"}, content=b"hello"))
@@ -223,6 +233,16 @@ def test_image_extract_failed(client, auth, fake_web, handler, message):
     fake_web(handler)
     body = assert_error(_post_url(client, auth), 400, ErrorCode.IMAGE_EXTRACT_FAILED)
     assert body["message"] == message
+
+
+# 아주 천천히 보내는 서버 → 전체 시간 한도(timeout × URL_TOTAL_TIMEOUT_FACTOR)를 넘으면 받는 도중에 중단 (이슈 #116)
+# 1. 시계를 가짜로 바꿈: 시작 0초 → 리다이렉트 확인 1초 → 첫 조각을 받은 뒤 1000초
+def test_url_total_deadline(client, auth, fake_web, monkeypatch):
+    fake_web(lambda req: httpx.Response(200, headers={"content-type": "image/jpeg"}, content=b"x" * 10))
+    clock = iter([0.0, 1.0, 1000.0])
+    monkeypatch.setattr(stage0, "time", types.SimpleNamespace(monotonic=lambda: next(clock, 1000.0)))
+    body = assert_error(_post_url(client, auth), 400, ErrorCode.IMAGE_EXTRACT_FAILED)
+    assert body["message"] == "URL 응답 시간이 초과되었습니다."
 
 
 # 없는 도메인 → 400 IMAGE_EXTRACT_FAILED
