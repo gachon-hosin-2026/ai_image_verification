@@ -11,8 +11,8 @@
 | 백엔드 | `app/api`, `app/core`, `app/db`, `app/main.py` | — |
 | 프론트엔드 | (코드 수정 없음) `/docs` 의 계약대로 호출 | — |
 
-각 stage 파일의 `NotImplementedError` 부분만 채우면 `USE_MOCK_PIPELINE=false` 에서 바로 연결됩니다.
-`stage0_preprocess.py` 와 `stage4_ensemble.score_to_grade()` 는 이미 동작하는 구현입니다.
+Stage 0~5 는 모두 구현되어 있습니다. `USE_MOCK_PIPELINE=false` 로 바꾸고 `models/detector.onnx` 를 넣으면 실제 판별로 동작합니다.
+처음부터 따라 하는 방법은 [docs/local-guide.md](../docs/local-guide.md) 에 있습니다.
 
 ---
 

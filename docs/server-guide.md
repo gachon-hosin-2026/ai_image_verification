@@ -73,7 +73,7 @@ Tailscale 이 설치·로그인돼 있어야 합니다. (`winget install --id Ta
 ## 4. 학습 데이터
 
 공용 서버에서 분석한 기록은 `backend\app.db`, 이미지는 `backend\app\static\results\` 에 쌓입니다.
-- 업로드 시 **"학습 데이터 활용 동의"** 를 체크한 기록만 `train_consent = 1` 로 저장됩니다.
+- 결과 화면 피드백에서 **"학습 데이터 활용 동의"** 를 체크한 기록만 `train_consent = 1` 로 저장됩니다.
 - URL 분석은 원본 주소(`source_url`)가 함께 저장되어, 공인된 출처의 이미지만 골라낼 수 있습니다.
 - 이 파일들은 Git 에 올라가지 않습니다. **지우지 마세요.**
 
