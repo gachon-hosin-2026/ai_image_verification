@@ -5,8 +5,12 @@
 
 ## 시작하기
 
-### 써보기 (교수님·팀원)
-공용 서버 주소로 접속한 뒤 왼쪽 아래에 접근 키(팀에서 따로 받음)를 넣고 사진을 올리면 됩니다.
+### 내 PC 에서 실행하기 (교수님)
+**[docs/local-guide.md](docs/local-guide.md)** 를 순서대로 따라 하면 공용 서버 없이 내 PC 에서 실제 판별까지 해 볼 수 있습니다.
+판별 모델 파일(`detector.onnx`, 약 1.2GB)은 GitHub 에 없어서 팀에서 따로 전달합니다.
+
+### 공용 서버에서 써보기
+공용 서버 주소로 접속해 사진을 올리면 됩니다. 처음 한 번은 접근 키 입력칸이 나오니, 팀에서 따로 받은 키를 저장하면 같은 사진을 자동으로 다시 검사합니다.
 
 https://xodus217.taile57f46.ts.net (공용 서버가 켜져 있을 때만 열림)
 
@@ -17,6 +21,7 @@ git clone https://github.com/gachon-hosin-2026/ai_image_verification.git
 ```
 그다음부터는 `scripts\start-dev.bat` 을 더블클릭하면 브라우저에서 http://localhost:3001 이 열립니다.
 - 필요한 것: [Git](https://git-scm.com), [Python 3.11+](https://www.python.org), [Node.js 22](https://nodejs.org) (없으면 스크립트가 설치 명령을 알려줌)
+- 기본은 시험용(Mock) 모드라 점수가 항상 38점입니다. 실제 판별은 [docs/local-guide.md](docs/local-guide.md) 의 3·4번(모델 파일, `.env`)을 먼저 하면 됩니다.
 - 처음 실행할 때 패키지를 자동으로 설치합니다 (몇 분 걸림). 내 PC 에서만 도는 서버라 공용 서버 데이터에는 영향이 없습니다.
 - 프론트만 고치면서 공용 서버에 붙이려면 cmd 에서 `scripts\start-dev.bat -UsePublicServer`
 - 코드 올리는 방법은 아래 [작업 흐름](#작업-흐름-팀-규칙) 참고
@@ -66,7 +71,7 @@ ai_image_verification/
 ├── ml/                 # 모델 학습·평가 (ml/README.md)
 ├── infra/              # 서빙 성능 측정·배포·부하 테스트   ← 인프라 담당
 ├── scripts/            # 더블클릭 실행 스크립트 (개발·공용 서버)
-├── docs/               # 공용 서버 운영 안내
+├── docs/               # 내 PC 실행 · 공용 서버 운영 · 시험 사진 수집 안내
 └── .github/            # 이슈·PR 템플릿, 자동 검사
 ```
 
@@ -131,5 +136,3 @@ git branch -d feat/backend-access-key
 - 큰 파일: 모델 가중치(`.onnx`, `.joblib`), 학습 이미지, DB 파일은 올리지 않습니다 (`.gitignore` 로 막혀 있음).
 - API 형식 변경: `backend/app/schemas/analysis.py` 를 바꾸면 `frontend/src/lib/types.ts` 도 같은 PR 에서 고칩니다.
 - 주석 스타일: 파일·함수 위에 `무엇을 하는 코드` 한 줄 + `1. 어떻게 진행 → 어디에 영향` 번호 목록.
-
-<!-- 자동 병합 테스트 -->

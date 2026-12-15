@@ -1,6 +1,6 @@
-# 진위판별 — 프론트엔드 (Next.js)
+# 이거 진짜예요? — 프론트엔드 (Next.js)
 
-AI 이미지 진위 판별 서비스의 웹 화면입니다. 디자인은 [designbookmark.com/motion](https://designbookmark.com/motion) 의 다크 톤을 참고했습니다.
+AI 이미지 진위 판별 서비스의 웹 화면입니다. 밝은 화면에 남색 머리 줄을 씁니다.
 
 ## 실행 방법
 
