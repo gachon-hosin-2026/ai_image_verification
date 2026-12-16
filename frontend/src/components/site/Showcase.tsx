@@ -5,6 +5,7 @@
 //    → 목록이 비었거나 서버가 꺼져 있으면 구역 자체를 숨김
 // 2. "눌러서 결과 보기" 는 가운데 사진에 마우스를 올리거나 키보드 초점이 갈 때만 보임 (터치 화면은 마우스가 없어서 항상 보임)
 //    가운데 사진을 누르면 결과 카드(점수 · 등급 · 판정 문장)가 사진 위에 올라옴 → 결과를 보는 동안은 넘기지 않음
+//    카드 아래 [자세히 알아보기] 를 누르면 그 사진의 리포트 화면으로 감 (onDetail → 검사번호로 찾기와 같은 길, 접근 키 필요)
 //    양옆 사진을 누르면 그 사진이 가운데로 옴
 // 3. 좌우 버튼은 가운데 사진 양옆 테두리에 걸쳐 둠
 //    → 사진 위에 마우스가 있거나 안쪽에 키보드 초점이 있으면 넘기지 않음 (사진 사이 빈 곳·좌우 버튼 위는 계속 넘김)
@@ -12,7 +13,7 @@
 // 4. 사진 파일이 지워져 못 불러오면 그 예시는 빼고 계속 돌림
 "use client";
 
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { assetUrl, getShowcase } from "@/lib/api";
@@ -31,7 +32,7 @@ function slot(i: number, at: number, n: number): number {
   return d;
 }
 
-export function Showcase() {
+export function Showcase({ onDetail }: { onDetail: (analysisId: string) => void }) {
   const reduce = useReducedMotion();
   const [all, setAll] = useState<ShowcaseItem[]>([]);
   const [broken, setBroken] = useState<Set<string>>(new Set());
@@ -170,6 +171,13 @@ export function Showcase() {
                           </span>
                         </p>
                         <p className="mt-3 text-[17px] font-semibold leading-snug">{VERDICT[it.grade].title}</p>
+                        <button
+                          type="button"
+                          onClick={() => onDetail(it.analysis_id)}
+                          className="mt-4 flex h-11 w-full items-center justify-center gap-1.5 rounded-[10px] bg-brand text-[15px] font-semibold text-white outline-none hover:opacity-90 focus-visible:ring-4 focus-visible:ring-brand/30"
+                        >
+                          자세히 알아보기 <ArrowRight size={16} aria-hidden="true" />
+                        </button>
                       </motion.div>
                     )}
                   </AnimatePresence>
