@@ -3,7 +3,7 @@
 //    그래서 공용 서버든 개인 개발 서버든 프론트 코드는 그대로 두면 됨
 // 2. 특별히 다른 주소의 백엔드를 브라우저가 직접 부르게 하려면 .env.local 에 NEXT_PUBLIC_API_BASE=주소 (보통은 쓰지 않음)
 // 3. 서버가 보낸 한국어 오류 메시지(message → 없으면 detail)를 그대로 Error 로 던짐. 화면은 그 메시지를 보여주기만 하면 됨
-//    → 백엔드 오류 형식이 {error_code, message} 로 바뀌어도, 지금 {detail} 이어도 그대로 동작
+//    → 지금 백엔드는 {error_code, message} 로 보냄. detail 은 예전 형식({detail}) 서버를 위해 남겨 둠
 //    → 429(요청 너무 많음)는 Retry-After 헤더로 "N초 후 다시" 안내 (헤더가 없으면 "잠시 후")
 //    → 503 SERVER_BUSY(동시 분석 대기 줄이 꽉 참)도 같은 방식으로 "N초 후 다시" 안내 → 화면의 [다시 시도] 가 그대로 붙음
 //    → 503 MODEL_NOT_READY 등 나머지는 서버 문구 그대로
@@ -48,7 +48,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 // 서버 오류 본문에서 보여줄 문구 꺼내기
-// 1. message → detail 순서로 첫 번째 글자 값을 씀 → 새 형식({error_code, message})과 지금 형식({detail}) 둘 다 지원
+// 1. message → detail 순서로 첫 번째 글자 값을 씀 → 지금 형식({error_code, message})과 예전 형식({detail}) 둘 다 지원
 // 2. 둘 다 없거나 글자가 아니면 null → 호출한 쪽이 "요청 실패 (HTTP n)" 으로 대신함
 function errorMessage(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;
