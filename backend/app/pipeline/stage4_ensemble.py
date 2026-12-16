@@ -89,12 +89,12 @@ def score_to_grade(score: int) -> Grade:
 
 # 메타 분류기 불러오기 (서버 시작 때 한 번)
 # 1. 파일 형식: {"model": 분류기, "features": 피처 이름 목록, "info": 학습 정보} (08_train_meta.py 가 저장)
-# 2. 파일이 없으면 FileNotFoundError, 형식·피처 순서가 다르면 ValueError → main.py 가 잡아서 서버는 켜고 분석만 503
+# 2. 파일이 없으면 FileNotFoundError, 형식·피처 순서가 다르면 ValueError → main.py 가 잡아서 경고 로그를 남기고 dl 방식으로 시작
 # 3. predict_proba 의 어느 열이 "실사(1)" 인지 classes_ 로 찾아 둠 → 라벨 순서가 바뀌어도 점수 방향이 뒤집히지 않음
 # 4. XGBoost 는 "model_format": "xgboost-ubj" 로 XGBoost 자체 형식(바이트)을 저장 → 여기서 XGBClassifier 로 되살림
 #    → XGBoost 를 pickle 로 저장하면 OS 가 다를 때(Linux 학습 → Windows 서버) 못 읽음 (난수 상태 저장 형식 차이)
 #    → 예전 파일(model 에 분류기 객체를 그대로 넣은 것)도 같은 OS 면 그대로 읽힘
-# 5. 파일을 못 읽으면(손상·다른 OS 의 pickle·패키지 없음) ValueError → 서버는 켜지고 분석만 503
+# 5. 파일을 못 읽으면(손상·다른 OS 의 pickle, 패키지 없음) ValueError → main.py 가 잡아서 경고 로그를 남기고 dl 방식으로 시작
 # 6. "gate": [아래, 위] 가 있으면 0 ≤ 아래 < 위 ≤ 1 인지 확인 → 아니면 ValueError (없으면 예전처럼 항상 분류기)
 # 7. "calibration": {"x": [...], "y": [...]} 가 있으면 길이 같음(2 이상)·유한·x 증가·y 0~1 확인 → 아니면 ValueError
 # 8. "detector": 학습 때 딥러닝 모델 지문(숫자 목록) → main.py 가 지금 모델 지문과 비교

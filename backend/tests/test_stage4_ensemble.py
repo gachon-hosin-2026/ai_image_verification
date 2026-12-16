@@ -255,7 +255,7 @@ def test_gate_switches_between_meta_and_dl(tmp_path, p, delta, score, used):
     assert r.grade == s4.score_to_grade(score)
 
 
-# gate 형식·범위가 이상하면 ValueError → 서버는 켜고 분석만 503
+# gate 형식·범위가 이상하면 ValueError → main.py 가 잡아서 dl 방식으로 시작
 @pytest.mark.parametrize("gate", [[0.8, 0.3], [0.3], "abc", [-0.1, 0.5], [0.2, 1.5], [math.nan, 0.5]])
 def test_gate_invalid(tmp_path, gate):
     with pytest.raises(ValueError):

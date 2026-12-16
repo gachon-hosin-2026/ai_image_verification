@@ -122,7 +122,8 @@ async def lifespan(app: FastAPI):
         try:
             models.onnx_session = stage3_model.load_model(MODELS_DIR / settings.ONNX_MODEL_FILE)
         except (NotImplementedError, FileNotFoundError, OSError, ValueError) as e:
-            # 모델이 없거나 형식이 달라도 서버는 켜짐. 대신 분석 요청에는 503
+            # 파일이 없거나(FileNotFoundError) 입력이나 출력 형식이 다르면(ValueError) 서버는 켜지고 분석 요청에는 503
+            # → 파일이 깨진 경우(onnxruntime InvalidProtobuf)는 여기서 안 잡혀 서버가 켜지지 않음
             logger.warning("모델 로드 실패: %s", e)
         if models.onnx_session is not None and settings.SCORE_MODE == stage4_ensemble.SCORE_MODE_META:
             models.meta_classifier = _load_meta_or_none(MODELS_DIR / settings.META_CLASSIFIER_FILE, models.onnx_session)

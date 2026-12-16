@@ -178,6 +178,6 @@ class RateLimiter:
 
 # 요청 보낸 IP (횟수 제한에 씀)
 def client_ip(request: Request) -> str:
-    # Tailscale Funnel·로컬 실행에서는 실제 접속 IP 가 그대로 들어옴
-    # (X-Forwarded-For 는 누구나 위조할 수 있어서 믿지 않음)
+    # 접속 IP = uvicorn 이 X-Forwarded-For 헤더를 보고 정해 둔 값 (127.0.0.1 에서 온 요청만 헤더를 믿음, uvicorn 기본 설정)
+    # → 공용 서버에서 사람마다 다른 IP 가 들어오는지는 Tailscale Funnel 이 이 헤더를 붙이는지에 달림 (로그로 확인 필요)
     return request.client.host if request.client else "unknown"

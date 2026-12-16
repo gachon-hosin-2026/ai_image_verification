@@ -15,7 +15,7 @@ export function checkImage(file: File): string | null {
 }
 
 // "검사 중… 12초" 알약
-// 1. 그려진 순간부터 1초마다 숫자가 올라감 → 백엔드 제한 시간이 120초라 오래 걸려도 멈춘 게 아님을 알려줌
+// 1. 그려진 순간부터 1초마다 숫자가 올라감 → 분석이 오래 걸려도 멈춘 게 아님을 알려줌 (프록시 대기 한도 120초, next.config.ts)
 export function Analyzing() {
   const [sec, setSec] = useState(0);
   useEffect(() => {

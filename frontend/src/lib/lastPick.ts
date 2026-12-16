@@ -1,6 +1,7 @@
-// 분석하기 1·2단계에서 마지막으로 고른 값을 브라우저(localStorage)에 기억하는 코드
-// 1. 고를 때마다 저장 → 다음 방문 때 그 버튼이 미리 선택된 상태로 보임 (단계를 자동으로 건너뛰지는 않음)
+// 첫 화면 검사 패널에서 마지막으로 고른 입수 경로를 브라우저(localStorage)에 기억하는 코드
+// 1. 고를 때마다 저장 → 다음 방문 때 그 버튼이 미리 선택된 상태로 보임
 // 2. accessKey.ts 와 같은 구조(subscribe/get/getServerSnapshot) → useSyncExternalStore 로 읽어서 서버 렌더와 어긋나지 않음
+// 3. method(파일/링크) 칸은 남아 있지만 지금은 저장하는 곳이 없음 (setMethod 를 부르는 곳 없음) → 항상 null
 import type { SourceType } from "./sources";
 
 export type Method = "file" | "url";

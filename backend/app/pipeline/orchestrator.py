@@ -63,7 +63,7 @@ DL_NEUTRAL_PROB = 0.5
 #     (feat/stage3-exp023, 입력·출력 형식 그대로, dl_human_prob·점수·판정·히트맵이 바뀜)
 # 17. 16 = Stage 1: Credit 칸에 애플·구글 AI 편집 문구만 있고 IPTC AI 표시가 없으면 카메라 +1 대신 중립 + Credit 문구
 #     (fix/stage1-credit-ai-edit, 이슈 #94, 그런 사진의 점수·meta_status_code·내역서 EXIF 줄이 바뀜)
-# models/detector.onnx 를 다른 모델로 바꿀 때도 결과가 바뀌므로 1 올리기
+# models/detector.onnx 만 바꿀 때는 올리지 않아도 됨 → 캐시 서명에 모델 지문이 들어가서 예전 모델 결과를 다시 쓰지 않음 (pipeline_signature, #110)
 PIPELINE_VERSION = 16
 
 # 경고 로그 (Mock 딥러닝 추론 실패 등)
@@ -175,7 +175,7 @@ def run_pipeline(
 
 
 # Production 경로
-# 1. Stage 1·2 는 원본, Stage 3 은 리사이즈 텐서 사용 (Dual-Path)
+# 1. Stage 1, 2 는 원본 그대로, Stage 3 은 원본을 학습 때와 같은 방식으로 줄여서 씀 (Dual-Path, stage3_model.prepare_input)
 # 2. 수치를 모아 Stage 4 로 점수, Stage 5 로 범위·설명 생성
 # 3. 점수 방식: dl = 딥러닝 점수 + Stage 1 가감점 / meta = 메타 분류기 (stage4_ensemble 설명)
 def _run_production(pre: PreprocessResult, analysis_id: str, models: LoadedModels, paths: ArtifactPaths) -> AnalysisResponse:
@@ -222,7 +222,7 @@ _SAMPLE_METRICS = Metrics(
 )
 
 # Mock 등급 → 조작 범위
-# 1. Stage 5 구현 전이라 등급으로 범위를 정함 → 점수와 범위가 서로 어긋나지 않음
+# 1. Mock 경로는 Stage 5 를 부르지 않고 등급으로 범위를 정함 → 가짜 점수와 범위가 서로 어긋나지 않음
 _GRADE_TO_SCOPE = {
     Grade.SAFE_LIKELY_REAL: ManipulationScope.LIKELY_AUTHENTIC,
     Grade.CAUTION_EDITED_OR_RECOMPRESSED: ManipulationScope.LOCAL_EDIT_SUSPECTED,

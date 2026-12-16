@@ -2,7 +2,7 @@
 # 1. 파일 헤더 검사 → 이미지 디코딩 → pHash/SHA-256 계산
 # 2. 이미지를 두 갈래로 나눔(Dual-Path)
 #    - original_rgb : 크기·화질을 그대로 둔 원본 → Stage 1·2(메타데이터·포렌식)에서 사용
-#    - model_tensor : 224x224 로 줄인 텐서 → Stage 3(딥러닝)에서 사용
+#    - model_tensor : 224x224 로 줄인 텐서 → Stage 3 예비용으로 사용 (원본을 못 쓸 때만)
 #    그래서 리사이즈 때문에 FFT·ELA 흔적이 사라지는 문제를 막음
 # 3. URL 입력은 안전한 스크래퍼로 이미지를 받아온 뒤 같은 과정을 거침
 from __future__ import annotations
@@ -61,7 +61,7 @@ class PreprocessResult:
     mime: str
     ext: str
     original_rgb: np.ndarray    # (H, W, 3) uint8 — 리사이즈 금지
-    model_tensor: np.ndarray    # (1, 3, 224, 224) float32 — 딥러닝용
+    model_tensor: np.ndarray    # (1, 3, 224, 224) float32 — Stage 3 예비용 (원본을 못 쓸 때만)
     width: int
     height: int
     sha256: str
@@ -140,7 +140,7 @@ def _orientation(img: Image.Image) -> int:
         return 1
 
 
-# 딥러닝용 텐서 만들기
+# 딥러닝 예비용 텐서 만들기 (Stage 3 는 원본을 못 쓸 때만 씀, stage3_model.run_model)
 # 1. 224x224 리사이즈 → 0~1 정규화 → ImageNet 평균/표준편차 정규화 → (1, 3, H, W)
 # 2. 원본 배열과 메모리를 공유하지 않는 별도 사본. 그래서 원본이 절대 바뀌지 않음
 def _to_model_tensor(rgb_img: Image.Image) -> np.ndarray:
