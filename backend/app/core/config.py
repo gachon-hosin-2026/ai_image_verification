@@ -69,7 +69,7 @@ class Settings(BaseSettings):
 
     # 첫 화면 "이 사진은 안전할까요?" 예시 목록 파일 (api/v1/showcase.py)
     # 1. backend/ 기준 경로 또는 절대 경로. ["검사번호", ...] JSON
-    # 2. 사진은 서버의 분석 결과 폴더에만 있어서 Git 에 올리지 않음 (.gitignore). 파일이 없으면 예시 구역이 안 보임
+    # 2. 파일이 없으면 저장소에 든 기본 예시 8장을 보여줌 (core/showcase_examples.py). 예시를 바꾸고 싶은 서버만 만들면 됨
     SHOWCASE_FILE: str = "showcase.json"
 
     ONNX_MODEL_FILE: str = "detector.onnx"

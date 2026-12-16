@@ -1,5 +1,6 @@
 # 첫 화면 예시 API 테스트 (GET /api/v1/showcase)
 # 1. 실행: backend 폴더에서 python -m pytest tests/test_showcase.py -q
+import hashlib
 import io
 import json
 
@@ -8,6 +9,7 @@ from PIL import Image
 
 from app.api.v1 import showcase
 from app.core.config import BASE_DIR, RESULTS_DIR, get_settings
+from app.core.showcase_examples import EXAMPLES_DIR, example_ids, make_ela_images, register_examples
 from app.db.database import SessionLocal
 from app.db.models import Analysis
 
@@ -26,11 +28,50 @@ def _analyze(client, auth, png_bytes) -> dict:
     return r.json()
 
 
-# 1. 목록 파일이 없으면 빈 목록 (접근 키 없이도 200)
-def test_showcase_without_file_is_empty(client, showcase_file):
+# 1. 목록 파일이 없으면 저장소에 든 기본 예시 8장 (접근 키 없이도 200). 리포트에 쓰는 사진·히트맵도 열림
+def test_showcase_without_file_uses_bundled_examples(client, auth, showcase_file):
     r = client.get("/api/v1/showcase")
     assert r.status_code == 200
-    assert r.json() == {"items": []}
+    items = r.json()["items"]
+    assert [it["analysis_id"] for it in items] == example_ids()
+    assert len(items) == 8
+    for it in items:
+        assert client.get(it["image_url"]).status_code == 200
+        full = client.get(f"/api/v1/analysis/{it['analysis_id']}", headers=auth).json()
+        assert full["authenticity_score"] == it["authenticity_score"]
+        for key in ("original_url", "gradcam_url"):
+            assert client.get(full["visual_artifacts"][key]).status_code == 200
+
+
+# 1-1. 다시 등록해도 늘어나지 않고, 지워진 사진과 편집 흔적 그림은 다시 만듦
+def test_register_examples_again_restores_files(client):
+    first = example_ids()[0]
+    with SessionLocal() as db:
+        before = db.query(Analysis).count()
+        original = BASE_DIR / db.get(Analysis, first).original_path
+    ela = RESULTS_DIR / f"{first}_ela.png"
+    make_ela_images()
+    original.unlink()
+    ela.unlink()
+    register_examples()
+    make_ela_images()
+    with SessionLocal() as db:
+        assert db.query(Analysis).count() == before
+    assert original.is_file() and ela.is_file()
+
+
+# 1-2. 저장소에 올라간 예시 사진에는 위치 정보(GPS)가 없고, 적힌 sha256 과 같은 파일
+def test_bundled_examples_have_no_gps():
+    for it in json.loads((EXAMPLES_DIR / "examples.json").read_text(encoding="utf-8")):
+        raw = (EXAMPLES_DIR / it["photo"]).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == it["sha256"]
+        assert not dict(Image.open(io.BytesIO(raw)).getexif().get_ifd(0x8825))
+
+
+# 1-3. 빈 목록 파일이면 예시 구역을 숨길 수 있음
+def test_showcase_empty_list_hides_examples(client, showcase_file):
+    showcase_file.write_text("[]", encoding="utf-8")
+    assert client.get("/api/v1/showcase").json() == {"items": []}
 
 
 # 2. 목록에 적은 검사번호는 점수·등급·이미지 주소를 키 없이 돌려줌. 세부 수치는 안 나감

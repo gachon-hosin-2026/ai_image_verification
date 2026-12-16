@@ -28,7 +28,11 @@ os.environ.update(
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.main import app  # noqa: E402
+import app.main as main_module  # noqa: E402
+
+app = main_module.app
+# 예시의 편집 흔적 그림을 뒤에서 만드는 작업은 끔 → Stage 2 함수를 바꿔 끼우는 테스트와 겹치지 않게 (직접 부르는 테스트는 test_showcase)
+main_module.make_ela_images = lambda: None
 
 
 # 테스트용 API 클라이언트 (서버 시작·종료 과정까지 실행)
