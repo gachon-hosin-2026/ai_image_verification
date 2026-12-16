@@ -134,6 +134,8 @@ export function Home() {
       setResult(null);
       setView("home");
       setAddress("/", true);
+      // 오류·키 입력칸은 맨 위 검사 패널에 뜸 → 아래쪽 예시에서 눌렀어도 보이게 올림
+      if (job.kind === "id") window.scrollTo({ top: 0 });
     } finally {
       if (id === runId.current) setLoading(false);
     }
@@ -185,6 +187,13 @@ export function Home() {
   };
 
   const lookup = (id: string) => start({ kind: "id", id });
+
+  // 첫 화면 예시의 [자세히 알아보기] → 이 브라우저 기록에 있으면 그대로, 없으면 검사번호로 불러옴
+  const openExample = (id: string) => {
+    const saved = items.find((h) => h.result.analysis_id === id);
+    if (saved) openHistory(saved);
+    else lookup(id);
+  };
 
   // 지금 주소대로 화면 맞추기 (처음 열 때 · 뒤로/앞으로 가기)
   // 1. ?id= → 지금 보고 있는 리포트면 그대로, 이 브라우저 기록에 있으면 서버에 묻지 않고 열고, 없으면 서버에서 불러옴
@@ -286,7 +295,7 @@ export function Home() {
                   )}
                 </UploadPanel>
               </Hero>
-              <Showcase />
+              <Showcase onDetail={openExample} />
               <Engines />
               <Accuracy />
             </main>
