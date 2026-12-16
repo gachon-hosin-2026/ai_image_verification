@@ -1,10 +1,10 @@
 # 첫 화면 "이 사진은 안전할까요?" 예시 API (GET /api/v1/showcase)
 # 1. 팀이 고른 예전 분석 결과 몇 개를 첫 화면 슬라이드용으로 돌려줌 → 다시 분석하지 않고 DB 에 저장된 결과를 그대로 씀
-# 2. 목록은 SHOWCASE_FILE(JSON, Git 에 없음)에 검사번호만 적음 → 사진은 서버의 결과 폴더에만 있어서 공개 저장소에 안 올라감
-#    형식: ["검사번호", "검사번호", ...]
+# 2. 기본은 저장소에 든 예시 8장 (서버 시작 때 등록, core/showcase_examples.py)
+#    → SHOWCASE_FILE(JSON, Git 에 없음)이 있으면 그 목록을 대신 씀. 형식: ["검사번호", "검사번호", ...] ([] 면 예시 구역을 숨김)
 # 3. 첫 화면은 접근 키를 넣기 전에도 보이므로 이 API 는 키 없이 열림 (main.py 에서 키 검사 라우터와 따로 붙임)
 #    → 목록에 적은 결과만 나가고, 나가는 값도 점수·등급·조작 범위·미리보기 주소뿐 (세부 수치·출처 주소는 안 나감)
-# 4. 파일이 없거나 형식이 틀리면 빈 목록 → 화면은 예시 구역을 숨김. 틀린 줄·없는 검사번호는 그 줄만 건너뜀
+# 4. 목록 파일의 형식이 틀리면 빈 목록 → 화면은 예시 구역을 숨김. 틀린 줄·없는 검사번호는 그 줄만 건너뜀
 # 5. 사진은 원본 대신 작은 미리보기(긴 변 960px JPEG)를 처음 요청 때 한 번 만들어 결과 폴더에 두고 씀
 #    → 원본(장당 최대 수 MB)을 첫 화면에서 12장씩 받으면 느리고, 큰 PNG 를 그리는 동안 넘김 애니메이션이 끊김
 #    → 원본을 못 읽으면 그 예시만 건너뜀
@@ -21,6 +21,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel
 
 from app.core.config import BASE_DIR, RESULTS_DIR, get_settings
+from app.core.showcase_examples import example_ids
 from app.db.database import SessionLocal
 from app.db.models import Analysis
 from app.schemas.analysis import AnalysisResponse, Grade, ManipulationScope
@@ -44,10 +45,10 @@ class ShowcaseResponse(BaseModel):
     items: list[ShowcaseItem]
 
 
-# 목록 파일 읽기 → [검사번호] (없거나 형식이 틀리면 빈 목록)
+# 목록 파일 읽기 → [검사번호] (없으면 기본 예시, 형식이 틀리면 빈 목록)
 def _read_ids(path: Path) -> list[str]:
     if not path.is_file():
-        return []
+        return example_ids()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:

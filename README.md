@@ -133,6 +133,6 @@ git branch -d feat/backend-access-key
 ## 지킬 것
 
 - 비밀 정보: 이 저장소는 Public 입니다. 접근 키·비밀번호는 `.env` 에만 넣고 커밋하지 않습니다.
-- 큰 파일: 모델 가중치(`.onnx`, `.joblib`), 학습 이미지, DB 파일은 올리지 않습니다 (`.gitignore` 로 막혀 있음).
+- 큰 파일: 모델 가중치(`.onnx`, `.joblib`), 학습 이미지, DB 파일은 올리지 않습니다 (`.gitignore` 로 막혀 있음). 사진은 공개에 동의받은 첫 화면 예시 8장(`backend/app/showcase_examples/`)만 예외입니다.
 - API 형식 변경: `backend/app/schemas/analysis.py` 를 바꾸면 `frontend/src/lib/types.ts` 도 같은 PR 에서 고칩니다.
 - 주석 스타일: 파일·함수 위에 `무엇을 하는 코드` 한 줄 + `1. 어떻게 진행 → 어디에 영향` 번호 목록.

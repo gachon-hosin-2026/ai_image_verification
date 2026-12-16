@@ -5,6 +5,7 @@
 # 4. 보안: 분석 API 는 접근 키 필요, IP 별 요청 횟수 제한, 보안 헤더, 키가 있을 때만 /docs 공개
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -40,6 +41,7 @@ from app.core.security import (
     require_access_key,
     too_large_message,
 )
+from app.core.showcase_examples import make_ela_images, register_examples
 from app.db.database import init_db
 from app.pipeline import stage3_model, stage4_ensemble
 from app.pipeline.orchestrator import LoadedModels, ensure_sample_artifacts, stage_ready
@@ -105,6 +107,7 @@ async def lifespan(app: FastAPI):
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     init_db()
     ensure_sample_artifacts()
+    register_examples()  # 첫 화면 기본 예시 (core/showcase_examples.py)
 
     if settings.auth_enabled:
         logger.info("접근 키 사용 중 — 분석 API 와 /docs 는 키가 있어야 열립니다.")
@@ -142,8 +145,11 @@ async def lifespan(app: FastAPI):
     app.state.models = models
     # 동시 분석 수 제한 (core/concurrency.py)
     app.state.analysis_slots = AnalysisSlots(settings.MAX_CONCURRENT_ANALYSES, settings.MAX_QUEUED_ANALYSES)
+    # 예시의 편집 흔적 그림은 몇 초 걸려서 서버를 먼저 열고 뒤에서 만듦 (처음 한 번만)
+    ela_task = asyncio.create_task(asyncio.to_thread(make_ela_images))
     yield
     # 서버 종료 시 정리
+    await ela_task
     app.state.models = None
 
 
