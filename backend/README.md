@@ -1,13 +1,14 @@
 # AI 이미지 진위 판별 — 백엔드 서버
 
 점수 방향: **높을수록 실사, 낮을수록 AI 생성** (0–100).
-`USE_MOCK_PIPELINE=true` 면 AI 파이프라인 없이 고정 JSON 계약과 플레이스홀더 이미지를 반환합니다.
+`USE_MOCK_PIPELINE=true` 면 점수와 등급만 시험용 값(기본 38점)이고, EXIF, C2PA, FFT, ELA 는 실제로 계산합니다.
+딥러닝(Stage 3)은 `MOCK_STAGE3=true` 이고 모델 파일이 있을 때만 실제로 돌며, 이때도 점수는 시험용 값입니다.
 
 ## 팀 역할별 작업 위치
 
 | 담당 | 수정할 곳 | 건드리지 말 것 |
 |---|---|---|
-| AI / 포렌식 | `app/pipeline/stage1~5_*.py`, `models/` | `app/api`, `app/main.py`, `app/schemas` |
+| AI / 포렌식 | `app/pipeline/` (stage0~5, `ela_ghost.py`, `ela_dq.py`, `orchestrator.py`), `models/` | `app/api`, `app/main.py`, `app/schemas` |
 | 백엔드 | `app/api`, `app/core`, `app/db`, `app/main.py` | — |
 | 프론트엔드 | (코드 수정 없음) `/docs` 의 계약대로 호출 | — |
 
@@ -97,7 +98,7 @@ PR 을 올리면 GitHub Actions 가 자동으로 실행하지만, 올리기 전�
 pip install -r requirements-dev.txt
 pytest
 ```
-API 계약(JSON 형식·등급 구간·EXIF 중립), 접근 키, 파일 형식 검사, SSRF 차단, 요청 횟수 제한을 확인합니다. (`tests/test_api.py`)
+API 계약(JSON 형식·등급 구간·EXIF 중립), 접근 키, 파일 형식 검사, SSRF 차단, 요청 횟수 제한 등을 확인합니다. (`tests/test_*.py` 20개)
 
 ---
 
@@ -105,13 +106,22 @@ API 계약(JSON 형식·등급 구간·EXIF 중립), 접근 키, 파일 형식 �
 
 | 항목 | 내용 |
 |---|---|
-| 접근 키 | `ACCESS_KEY` 가 있으면 `/api/...` 요청에 `X-Access-Key` 헤더 필요 (없거나 틀리면 401) |
+| 접근 키 | `ACCESS_KEY` 가 있으면 `/api/...` 요청에 `X-Access-Key` 헤더 필요 (없거나 틀리면 401). 첫 화면 예시(`GET /api/v1/showcase`)만 키 없이 열림 |
 | `/docs` 보호 | 키가 있을 때만 API 문서·목록(`/openapi.json`) 공개. `/redoc` 은 꺼짐 |
-| 요청 횟수 제한 | 같은 IP 의 분석 요청은 1분에 `RATE_LIMIT_PER_MIN` 번까지 (초과 시 429) |
+| 요청 횟수 제한 | 같은 IP 의 `POST /api/...` 요청(분석, 피드백, 재압축 테스트)을 합쳐 1분에 `RATE_LIMIT_PER_MIN` 번까지 (초과 시 429 + `Retry-After`). GET 은 제한 없음 |
+| 동시 분석 수 | 동시에 4개 분석, 16개 대기까지 (`MAX_CONCURRENT_ANALYSES`, `MAX_QUEUED_ANALYSES`). 넘으면 503 `SERVER_BUSY` + `Retry-After` |
 | 보안 헤더 | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` |
 | 업로드 검사 | 20MB 제한, 실제 파일 헤더 검사, 초고해상도(압축 폭탄) 차단 |
 | URL 분석 | 내부망·사설 IP 차단(SSRF), 리다이렉트마다 재검사 |
-| 열려 있는 것 | `/`, `/health`, 결과 이미지(`/static/results/추측 불가능한 UUID 파일명`) |
+| 열려 있는 것 | `/`, `/health`, `/api/v1/showcase`, 결과 이미지(`/static/results/추측 불가능한 UUID 파일명`) |
+
+---
+
+## 첫 화면 예시 사진
+
+- 예시 8장은 `app/showcase_examples/` (사진, 히트맵, `examples.json`)에 들어 있고, 서버가 켜질 때 DB 와 `app/static/results/` 에 자동으로 등록됩니다 (`app/core/showcase_examples.py`). 다시 분석하지 않으므로 모델 파일이 없어도 보입니다.
+- 편집 흔적(ELA) 그림은 서버가 켜진 뒤 뒤에서 만듭니다.
+- 다른 사진을 보여 주려면 `backend/showcase.json` 에 검사번호 목록(`["검사번호", ...]`)을 넣습니다 (`SHOWCASE_FILE`). 파일이 없으면 기본 8장을 씁니다.
 
 ---
 
@@ -123,22 +133,39 @@ API 계약(JSON 형식·등급 구간·EXIF 중립), 접근 키, 파일 형식 �
 | `USE_MOCK_PIPELINE` | true | false 면 실제 stage1~5 + 모델 사용 |
 | `MOCK_SCORE_MODE` | fixed | `fixed`=명세 예시 38점 / `hash`=이미지마다 다른 점수(4등급 UI 테스트용) |
 | `DATABASE_URL` | (비움 → `backend/app.db`) | PostgreSQL: `postgresql+psycopg://user:pw@host:5432/db` |
-| `ALLOW_ORIGINS` | `*` | 운영: `https://your-app.vercel.app` (쉼표로 여러 개) |
+| `ALLOW_ORIGINS` | `*` | (쉼표로 여러 개) |
 | `CACHE_MATCH` | phash | `phash` / `sha256` / `off` |
 | `ACCESS_KEY` | (비움 → 검사 안 함) | 외부 공개 전 필수. 팀원에게만 공유 |
-| `RATE_LIMIT_PER_MIN` | 20 | 같은 IP 분석 요청 분당 최대 (0 = 제한 없음) |
+| `RATE_LIMIT_PER_MIN` | 20 | 같은 IP 의 POST /api 요청 분당 최대 (0 = 제한 없음) |
+| `MOCK_STAGE3` | false | Mock 모드에서도 딥러닝만 실제로 돌림 (모델 파일 필요, 점수는 계속 Mock) |
+| `SCORE_MODE` | dl | `dl` = 딥러닝 + EXIF 가감점 / `meta` = 애매한 구간만 메타 분류기 (분류기 파일이 없거나 맞지 않으면 dl 로 시작) |
+| `ONNX_MODEL_FILE` | detector.onnx | `models/` 에서 불러올 딥러닝 모델 파일 |
+| `META_CLASSIFIER_FILE` | meta_xgb.joblib | `models/` 에서 불러올 메타 분류기 파일 (`SCORE_MODE=meta` 일 때만) |
+| `TRAIN_EXPORT_DIR` | (비움 → 복사 안 함) | 학습에 동의한 업로드 사진, 결과, 피드백을 복사할 폴더 ([server-guide](../docs/server-guide.md) 4절) |
+| `SHOWCASE_FILE` | showcase.json | 첫 화면 예시 목록 파일 (없으면 기본 8장) |
+| `MAX_CONCURRENT_ANALYSES` | 4 | 동시에 돌리는 분석 수 |
+| `MAX_QUEUED_ANALYSES` | 16 | 기다리는 분석 수. 넘으면 503 (0 = 제한 없음) |
+| `MAX_UPLOAD_MB` | 20 | 업로드와 URL 이미지의 최대 크기 |
+| `URL_FETCH_TIMEOUT_SEC` | 10.0 | URL 분석 때 사진을 받아 오는 제한 시간(초) |
 
 ## API 요약
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/`, `/health` | 상태 확인 |
-| POST | `/api/v1/analyze/image` | multipart, 필드명 `file` (JPEG/PNG/WEBP, 20MB 이하) |
+| GET | `/`, `/health` | 상태 확인 (`mode`, 단계별 준비 여부 `stages`) |
+| POST | `/api/v1/analyze/image` | multipart, 필드명 `file` (JPEG/PNG/WEBP, 20MB 이하). 선택 필드 `train_consent` (분석 기록에 동의 표시만 함. 지금 화면은 피드백에서 받음) |
 | POST | `/api/v1/analyze/url` | `{"url": "..."}` — og:image → twitter:image → 첫 `<img>` 순으로 추출 |
 | POST | `/api/v1/analyze/recompress-test` | `{"analysis_id": "..."}` — 50% 축소 + JPEG 75 재압축 후 비교 |
-| POST | `/api/v1/feedback` | `{"analysis_id","user_label":"REAL"\|"AI"\|"CORRECT","comment"}` → 201 |
+| POST | `/api/v1/feedback` | 아래 "피드백 본문" 참고 → 201 |
+| GET | `/api/v1/analysis/{analysis_id}` | 검사번호로 저장된 결과 다시 보기 (UUID 형식이 아니면 422, 없으면 404) |
+| GET | `/api/v1/showcase` | 첫 화면 예시 목록 (접근 키 없이 열림) |
 
-오류 응답은 모두 `{"error_code": "...", "message": "한국어 설명"}` 형식 (422 만 필드별 상세 `errors` 추가, 429 는 `Retry-After` 헤더). 코드 목록은 [app/core/errors.py](app/core/errors.py).
+피드백 본문
+- 필수: `analysis_id`, `user_label` = `REAL` / `AI` / `EDITED` / `UNKNOWN` (`CORRECT` 는 예전 값이라 받기만 함)
+- 선택: `generator`(`CHATGPT`, `GEMINI`, `OTHER`, `UNKNOWN`), `route`(`camera`, `kakaotalk`, `sns`, `web`, `capture`, `unknown`), `result_check`(`RIGHT`, `WRONG`, `UNSURE`), `train_consent`(true/false), `comment`(2000자 이하)
+- 응답: `{"feedback_id", "analysis_id", "status", "saved_for_training"}`. `saved_for_training` 은 사진까지 학습 폴더에 복사됐는지 알려 줌
+
+오류 응답은 모두 `{"error_code": "...", "message": "한국어 설명"}` 형식 (422 만 필드별 상세 `errors` 추가, 429 와 503 `SERVER_BUSY` 는 `Retry-After` 헤더). 코드 목록은 [app/core/errors.py](app/core/errors.py).
 
 | 상태 | error_code |
 |---|---|
@@ -152,36 +179,12 @@ API 계약(JSON 형식·등급 구간·EXIF 중립), 접근 키, 파일 형식 �
 | 429 | `RATE_LIMITED` 요청 너무 많음 |
 | 500 | `INTERNAL_ERROR` 서버 내부 오류 (상세 내용은 서버 로그에만) |
 | 501 | `NOT_IMPLEMENTED` stage 미구현 |
-| 503 | `MODEL_NOT_READY` Production 모드인데 모델 미로드 |
+| 503 | `MODEL_NOT_READY` 실제 모드인데 모델 미로드 / `SERVER_BUSY` 동시 분석 4개 + 대기 16개가 꽉 참 |
 
-예외: 허용 안 된 Origin 의 CORS preflight 거부(400 평문)와 `/docs` 로그인 화면(401 HTML)은 이 형식이 아님 (브라우저가 처리하는 응답).
+예외: 허용 안 된 Origin 의 CORS preflight 거부(400 평문)와 `/docs` 로그인 화면(HTML, 처음엔 200 이고 키가 틀리면 401)은 이 형식이 아님 (브라우저가 처리하는 응답).
 
 ---
 
-## Step 5. Hugging Face Spaces 배포 (Week 3~4) (재검토 필요)
+## 배포
 
-> 2026년 현재 HF Spaces 는 Docker Space 실행에 유료 플랜이 필요하고, 무료 디스크는 재시작 시 초기화됩니다.
-> 학습 데이터를 쌓는 공용 서버는 태연 PC 에서 운영하고, 이 섹션은 회의 후 결정합니다.
-
-1. https://huggingface.co/new-space → **SDK: Docker** → Blank → Hardware: CPU basic(무료)
-2. Space 저장소 루트에 이 `backend/` 내용물을 그대로 올리고, Space 의 `README.md` 맨 위에 아래 헤더를 둡니다:
-   ```yaml
-   ---
-   title: AI Image Authenticity
-   sdk: docker
-   app_port: 7860
-   ---
-   ```
-3. Space **Settings → Variables** 에 `USE_MOCK_PIPELINE`, `ALLOW_ORIGINS`(Vercel 도메인), 필요 시 `DATABASE_URL` 설정
-   `ACCESS_KEY` 는 **Secrets** 에 넣으세요 (Variables 는 공개됨)
-4. 모델 가중치(`.onnx`, `.joblib`)는 용량이 크므로 **Git LFS** 로 올리세요. (`.gitignore` 에서 `models/*` 제외 규칙을 Space 저장소에서는 지워야 합니다)
-
-주의: 무료 Space 의 디스크는 **재시작 시 초기화**됩니다. SQLite 기록과 `static/results` 이미지가 사라지므로,
-분석 기록을 유지하려면 외부 PostgreSQL 을 `DATABASE_URL` 로 연결하세요.
-
-로컬 Docker 테스트:
-```bash
-docker build -t authenticity-backend .
-docker run -p 7860:7860 authenticity-backend
-# → http://localhost:7860/health
-```
+HF Spaces 에 올릴 수 있게 `Dockerfile` 을 만들어 두었지만 배포는 하지 않았습니다.

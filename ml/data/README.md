@@ -20,23 +20,26 @@ data/
 └── manifests/                    # 세트별 목록 CSV (Git O)
 ```
 
-## 데이터 출처 (후보)
+## 데이터 출처
 
 | 용도 | 데이터셋 | 비고 |
 |---|---|---|
-| 학습 (세트 A·B·C) | GenImage 일부 생성기 | 비상업·학술용 라이선스. 전체가 매우 크므로 생성기 2~3개에서 수천 장만 샘플링 |
-| 학습 (대안) | DRAGON | 확산 모델 25종, Hugging Face 에서 일부만 받기 |
-| 일반화 (세트 D) | Synthbuster + RAISE-1k 실사 | 12.4GB, 압축 손상이 없는 원본이라 변형 실험에 적합 |
-| 실환경 경로 | 팀 자체 촬영·생성 + 실제 카톡·인스타·캡처본 | 인물 없는 사진 위주 |
-| 최신 생성기 시험 (세트 X) | OpenFake (ComplexDataLab, CC BY-NC 4.0) core/test · reddit/test | **시험 전용**. GPT Image 1.5·2, Nano Banana Pro, Midjourney 7, Flux 2 등. `00_download_openfake.py` 로 일부만 받음 |
+| 학습 | Tiny-GenImage (실사는 ImageNet) | CC BY-NC-SA. `00_download_tiny_genimage.py` |
+| 학습 | Synthbuster 생성기 원본 + RAISE 실사 | Synthbuster CC BY-NC-SA. DALL·E 3, Firefly 는 세트 D 로 빼 둠 |
+| 일반화 (세트 D) | Synthbuster 의 DALL·E 3, Firefly | 학습에 안 쓴 생성기 |
+| 최신 생성기 학습, 시험 | OpenFake (ComplexDataLab) core, reddit | CC BY-NC 4.0. GPT Image 1.5, 2, Nano Banana Pro, Midjourney 7, Flux 2 등. train 묶음은 학습, 시험 목록(core test, reddit)은 exp021 부터 절반만 학습하고 나머지 절반으로 시험. `00_download_openfake.py` 로 일부만 받음 |
+| 최신 상용 생성기 학습 | T2I-CoReBench-Images, Qwen-Image-Bench | Apache-2.0. gpt-image-2 포함 |
+| 메타 분류기 실험 | FODB 폰 원본 | `11_build_native.py` |
+| 실환경 경로 | 팀 폰 사진(실제 카톡, 인스타, 캡처본 포함), 팀이 앱으로 만든 AI 사진, 팀 시험 폴더 | 인물 없는 사진 위주 |
 
 - 실사와 AI 이미지의 **주제와 개수를 비슷하게** 맞추기 (내용 차이로 구분하는 것 방지)
 - 각 데이터셋의 **라이선스를 확인**하고 보고서에 출처 명시
-- 서비스 사용자가 올린 이미지는 학습 데이터로 쓰지 않음 (팀 합의 사항에 따름)
+- 서비스 사용자가 올린 사진은 학습 데이터 활용에 동의한 업로드 사진만 공용 서버의 `TRAIN_EXPORT_DIR` 로 따로 모음
 
 ## 실제 유통 경로 테스트셋 만들기 (팀 전원)
 
 `03_augment.py` 의 변형은 흉내일 뿐이라, 실제 경로를 거친 이미지로 따로 확인합니다.
 촬영 규칙·생성기 배정·카톡/캡처 방법·파일 이름은 **[docs/test-set-guide.md](../../docs/test-set-guide.md)** 를 따릅니다.
 - 원본은 `raw/own/`, 경로별 버전은 `raw/own_routes/kakao/`, `raw/own_routes/capture/` 에 같은 파일 이름으로
-- 이 세트는 **학습·메타 분류기·기준값 조정에 쓰지 않음** (평가 전용)
+- 팀 시험 폴더(realtest, 186장)는 **exp023 학습에 씀** → exp023 의 이 폴더 정확도는 보고 수치로 쓰지 않음
+- 새로 찍은 팀원 사진 199장은 **학습에 쓰지 않고 시험에만 씀** (사이트의 "진짜 사진 오판 3%" 수치)

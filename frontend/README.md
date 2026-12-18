@@ -46,6 +46,8 @@ BACKEND_URL=https://xodus217.taile57f46.ts.net    # 공용 서버에 붙이기 (
 | `src/components/site/Header.tsx` | 남색 머리 줄 (로고, 메뉴, 서버 상태 점, 좁은 화면은 ☰ 메뉴) |
 | `src/components/site/UploadPanel.tsx` | 첫 화면 검사 패널 (파일 · 사진 주소 · 검사번호로 찾기, 파일 탭의 입수 경로) |
 | `src/components/site/Landing.tsx` | 첫 화면 제목, 4개 검사 엔진, 정확도 숫자, 바닥글 |
+| `src/components/site/Showcase.tsx` | 첫 화면 예시 사진 슬라이드 ("이 사진은 안전할까요?"). [자세히 알아보기] 를 누르면 그 사진의 리포트 (#128) |
+| `src/components/site/Disclaimer.tsx` | 바닥글 "검사 결과는 참고 정보…" 를 누르면 뜨는 한계와 이용 책임 안내 창 |
 | `src/components/report/ReportView.tsx` | 검사 리포트 (점수 게이지, 결론, 탐지 결과 표, 결과 요약, 피드백) |
 | `src/components/result/*.tsx` | 리포트 탭 안의 카드 (의심 영역 지도, 점수 계산, 재압축 확인, 세부 수치, 피드백) |
 | `src/components/HistoryView.tsx` | 검사 기록 화면 (검사번호로 찾기, 등급별 걸러보기, 기록 카드) |
@@ -62,4 +64,3 @@ BACKEND_URL=https://xodus217.taile57f46.ts.net    # 공용 서버에 붙이기 (
 ## 운영 배포
 
 지금은 공용 서버(태연 PC)에서 `scripts\start-server.bat` 로 운영 빌드를 실행합니다. 자세한 내용은 [docs/server-guide.md](../docs/server-guide.md).
-> Vercel 은 조직 저장소를 무료 플랜으로 바로 연결할 수 없어 보류 중입니다 (회의 안건).

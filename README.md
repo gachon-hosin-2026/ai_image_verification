@@ -28,11 +28,11 @@ git clone https://github.com/gachon-hosin-2026/ai_image_verification.git
 
 ### AI·포렌식 분석 개발
 위와 같이 실행한 뒤 `backend/app/pipeline/` 에서 작업합니다.
-- Stage 0~5 구현 완료. 실제 모드 점수는 기본 `SCORE_MODE=dl` (딥러닝 실사 확률 × 100 + EXIF 가감점). Stage 2(FFT·ELA)는 조작 범위 판정과 근거 표시에 씀
+- Stage 0~5 구현 완료. 실제 모드 점수는 기본 `SCORE_MODE=dl` (딥러닝 실사 확률 × 100 + EXIF 가감점). Stage 2 중 ELA 는 조작 범위(부분 편집 의심) 판정과 근거 표시에 쓰고, FFT 는 수치만 근거로 보여 줌 (판정은 꺼 둠, #71)
   - `SCORE_MODE=meta` + `models/meta_xgb.joblib` 이면 딥러닝 확률이 애매한 사진만 메타 분류기가 FFT·ELA·메타데이터를 함께 보고 점수를 냄. 딥러닝 exp023 에서는 효과가 없어 기본은 dl (ml exp026, 이슈 #108)
 - Mock 모드에서도 Stage 1·2 는 실제로 계산함. 딥러닝(Stage 3)까지 실제로 보려면 `backend\.env` 에 `MOCK_STAGE3=true` 를 넣고 `backend\models\detector.onnx` 를 둠
 - 실제 모드(`USE_MOCK_PIPELINE=false`)는 `models/detector.onnx` 만 있으면 동작 (`SCORE_MODE=meta` 면 지금 detector.onnx 로 학습한 `models/meta_xgb.joblib` 도 필요, 없으면 dl 로 시작)
-- 테스트: `backend` 폴더에서 `.venv\Scripts\python -m pytest`
+- 테스트: `backend` 폴더에서 `.venv\Scripts\python -m pip install -r requirements-dev.txt` (처음 한 번) → `.venv\Scripts\python -m pytest`
 
 ### 공용 서버 관리 (태연)
 [docs/server-guide.md](docs/server-guide.md) 참고 (시작, 업데이트, 끄기, 접근 키 관리)
@@ -43,7 +43,7 @@ git clone https://github.com/gachon-hosin-2026/ai_image_verification.git
 공용 서버 (태연 PC, main 코드만, 학습 데이터가 쌓이는 곳)
   https://xodus217.taile57f46.ts.net
    ├─ /           웹사이트 (Next.js 운영 빌드, 포트 3000)
-   └─ /api, /docs  → 같은 PC 의 백엔드로 전달 (FastAPI, 포트 8000)
+   └─ /api, /static, /docs, /openapi.json, /health → 같은 PC 의 백엔드로 전달 (FastAPI, 포트 8000)
 
 개인 개발 서버 (각자 PC, feat 브랜치)
   http://localhost:3001 (프론트) → localhost:8001 (백엔드, Mock 모드)
@@ -69,9 +69,9 @@ ai_image_verification/
 ├── frontend/           # Next.js 웹 화면 (TypeScript)   ← 프론트 담당
 │   └── README.md       #   실행 방법·파일 구조
 ├── ml/                 # 모델 학습·평가 (ml/README.md)
-├── infra/              # 서빙 성능 측정·배포·부하 테스트   ← 인프라 담당
+├── infra/              # 서빙 성능 측정·부하 테스트   ← 인프라 담당
 ├── scripts/            # 더블클릭 실행 스크립트 (개발·공용 서버)
-├── docs/               # 내 PC 실행 · 공용 서버 운영 · 시험 사진 수집 안내
+├── docs/               # 내 PC 실행 · 공용 서버 운영 · 시험 사진 수집 안내 + Stage 2 포렌식 측정 결과
 └── .github/            # 이슈·PR 템플릿, 자동 검사
 ```
 
