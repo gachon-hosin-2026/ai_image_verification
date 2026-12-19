@@ -11,7 +11,7 @@
 | 메모리 8GB 이상 권장 | 판별 모델이 메모리를 1.4GB 정도 씁니다. 그래픽카드는 없어도 됩니다 |
 | 디스크 빈 공간 4GB 정도 | 모델 1.2GB + 설치 패키지 1.2GB + 여유 공간 |
 | 인터넷 | 처음 설치할 때 필요합니다 |
-| **모델 파일 `detector.onnx`** (약 1.2GB) | 용량이 커서 GitHub 에는 없습니다. **팀에서 따로 전달합니다** |
+| **모델 파일 `detector.onnx`** (약 1.2GB) | 용량이 커서 GitHub 에는 없습니다. **[구글 드라이브](https://drive.google.com/file/d/1oCJy5dJjVQbWbILNblo4prZcjJSakXGS/view?usp=sharing)** 에서 받습니다 |
 
 ## 처음 한 번만
 
@@ -35,7 +35,7 @@ cd ai_image_verification
 
 ### 3. 모델 파일 넣기
 
-전달받은 `detector.onnx` 를 `ai_image_verification\backend\models\` 폴더에 넣습니다. 파일 이름은 바꾸지 않습니다.
+[구글 드라이브](https://drive.google.com/file/d/1oCJy5dJjVQbWbILNblo4prZcjJSakXGS/view?usp=sharing) 에서 받은 `detector.onnx` 를 `ai_image_verification\backend\models\` 폴더에 넣습니다. 파일 이름은 바꾸지 않습니다.
 아래 명령으로 폴더를 열 수 있습니다.
 ```cmd
 explorer backend\models
