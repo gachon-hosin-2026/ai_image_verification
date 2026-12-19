@@ -18,6 +18,7 @@ ml/
 ├── configs/                # 실험 설정 (실험 1개 = 파일 1개)
 │   └── exp000_baseline.yaml
 ├── scripts/                # 번호 순서대로 실행
+│   ├── 00_*.py                 # 데이터 받기, 편향 제거, 추가 데이터 넣기
 │   ├── 01_build_manifest.py    # 이미지 목록 + 세트 분리 (A/B/C/D)
 │   ├── 02_normalize.py         # 형식·크기 통일, 메타데이터 제거
 │   ├── 03_augment.py           # 카톡·캡처·재압축·업스케일 변형 생성
@@ -27,13 +28,22 @@ ml/
 │   ├── 06b_export_fusion.py    # 여러 판단층(MLP 포함) 평균 + 기준값 보정 → detector.onnx (exp015~)
 │   ├── check_onnx.py           # detector.onnx 를 서버와 같은 전처리로 폴더별 점검 (backend 설치 없이)
 │   ├── 07_meta_features.py     # backend Stage 0~3 코드로 Stage 4 입력 7개 계산 (세트 B·C·D)
-│   └── 08_train_meta.py        # Stage 4 메타 분류기 학습·평가 → meta_xgb.joblib
+│   ├── 07b_spectrum_features.py # 메타 실험용 추가 피처 (자세한 스펙트럼, 사진 상태)
+│   ├── 08_train_meta.py        # 메타 분류기 학습, 평가 (서버용 파일은 10 으로 만듦)
+│   ├── 09_meta_diagnose.py     # 메타 분류기가 딥러닝만 쓸 때보다 나아지지 않는 이유 진단
+│   ├── 10_meta_experiment.py   # 설정 파일로 메타 실험, --save 로 서버용 meta_xgb.joblib
+│   ├── 11_build_native.py      # 원본 해상도 메타 데이터 (FODB 폰 원본 + Synthbuster)
+│   ├── eval_service.py         # 서버와 같은 경로로 딥러닝 확률 평가
+│   ├── eval_fieldtest.py       # 실환경 테스트셋을 서버 Stage 0~5 그대로 최종 점수로 평가
+│   └── inspect_images.py       # 사진 형식, 크기, JPEG 품질, EXIF 확인
 ├── data/                   # 이미지는 Git 에 올리지 않음
 │   ├── README.md           #   데이터 받는 곳·폴더 배치
 │   └── manifests/          #   세트별 파일 목록 CSV (이것만 커밋)
 └── experiments/
     ├── results.csv         # 모든 실험 결과 누적 (커밋)
-    └── reports/            # 실험별 짧은 메모 (커밋)
+    ├── reports/            # 실험별 짧은 메모 (커밋)
+    ├── eval/               # eval_service 결과 CSV (커밋)
+    └── runners/            # 실험 실행 기록
 ```
 
 ## 처음 한 번만
@@ -72,13 +82,16 @@ python scripts/05_train_head.py --config configs/exp000_baseline.yaml
 python scripts/06_export_onnx.py --config configs/exp000_baseline.yaml
 #   → artifacts/exp000_baseline/detector.onnx 를 backend/models/ 에 복사
 
-# 7~8. Stage 4 메타 분류기 (backend 패키지 필요: pip install -r ../backend/requirements.txt)
+# 7. Stage 4 메타 분류기용 수치 (backend 패키지 필요: pip install -r ../backend/requirements.txt)
 #   6 에서 만든 detector.onnx 로 세트 B·C·D 의 Stage 1~3 수치 계산 → B 로 학습, C·D 로 평가
 python scripts/07_meta_features.py --manifest data/manifests/augmented.csv \
   --onnx artifacts/exp000_baseline/detector.onnx --out artifacts/meta/exp000/features.csv
-python scripts/08_train_meta.py --features artifacts/meta/exp000/features.csv --name meta_exp000
-#   → artifacts/meta_exp000/meta_xgb.joblib 를 backend/models/ 에 복사
-#   → 출력의 "딥러닝만" 줄보다 "메타" 줄이 나아야 쓸 의미가 있음
+
+# 10. 메타 분류기 학습, 평가. 피처 CSV 와 설정은 설정 파일에 적음 (예: exp026 = 서비스 모델 exp023 용)
+python scripts/10_meta_experiment.py --config configs/exp026_dl023_meta_gate_lr_calib.yaml --save
+#   → artifacts/exp026_dl023_meta_gate_lr_calib/meta_xgb.joblib 를 backend/models/ 에 복사하고 .env 에 SCORE_MODE=meta
+#   → exp023 에서는 효과가 없어 서비스 기본은 dl (이슈 #108)
+#   → 08_train_meta.py 로 만든 파일은 구간(gate)과 모델 지문이 없어 서버가 받지 않음
 ```
 
 ## 압축 편향 맞추기 (`--jpeg-match`)
@@ -114,7 +127,7 @@ python scripts/03_augment.py --manifest data/manifests/normalized_jpeg96.csv \
 - 실험: `configs/exp003_jpeg96.yaml` (맞춘 데이터로 학습·평가), `configs/exp003b_bias_check.yaml` (기존 데이터로 학습 → 맞춘 데이터로 평가)
 
 **결과 요약 ([reports/exp003.md](experiments/reports/exp003.md))**: 압축을 맞추면 깨끗한 사진 성능이 크게 오르지만(처음 보는 생성기 AUC 0.887 → 0.971), 증강 없이는 강하게 압축된 실사의 70% 이상을 AI 로 판정합니다. **압축 맞춤 + 증강(exp003) 을 추천**합니다.
-이후 크기·압축을 모두 무작위로 섞는 방식(exp004·005, `00_prepare_debias.py`)이 나와서, 서비스 모델 후보는 **exp005** 입니다 (reports/exp005.md).
+이후 크기·압축을 모두 무작위로 섞는 방식(exp004·005, `00_prepare_debias.py`)이 나왔고, 지금 서비스 모델은 **exp023** 입니다 (아래 "최신 생성기 학습").
 
 설정 파일에 `eval_manifest` 를 넣으면 **학습은 `manifest`, 평가는 `eval_manifest`** 로 합니다.
 세트(A/B/C/D)는 같은 `base.csv` 에서 나온 manifest 끼리는 똑같이 나뉘므로 누수가 생기지 않습니다.
@@ -122,12 +135,12 @@ python scripts/03_augment.py --manifest data/manifests/normalized_jpeg96.csv \
 ## 서비스 경로 그대로 시험하기 (`eval_service.py`)
 
 학습 코드가 아니라 **backend Stage 0·3 + `detector.onnx`** 로 실사 확률을 계산합니다. 서버가 실제로 내는 값과 같습니다.
-외부 시험 세트(세트 X)와 실환경 테스트셋([docs/test-set-guide.md](../docs/test-set-guide.md))에 씁니다. 둘 다 **학습·기준값 조정에 쓰지 않습니다.**
+외부 시험 세트(세트 X)와 실환경 테스트셋([docs/test-set-guide.md](../docs/test-set-guide.md))에 씁니다. 처음에는 시험 전용이었지만 **exp021 부터 OpenFake 절반을, exp023 은 팀 시험 폴더(realtest)도 학습**했습니다 → 아래 "최신 생성기 학습"의 주의 참고.
 
 ```bash
 pip install -r ../backend/requirements.txt   # backend 코드를 import 함
 
-# OpenFake 최신 생성기 (시험 전용, 필요한 묶음만 받음)
+# OpenFake 최신 생성기 (필요한 묶음만 받음)
 python scripts/00_download_openfake.py --config core --index-only            # 생성기별 장수만 보기
 python scripts/00_download_openfake.py --config core --per-model 300 --per-real 600 --max-gb 12
 python scripts/00_download_openfake.py --config reddit --per-model 600 --per-real 600 --max-gb 4
@@ -188,14 +201,14 @@ python scripts/eval_service.py --fieldtest-dir data/raw/testset \
 
 | 항목 | 현재 backend | 이 폴더 |
 |---|---|---|
-| 모델 입력 | 짧은 변 288 로 축소 → 가운데 256 → 224 BICUBIC, ImageNet 정규화 (`stage3_model.py` `prepare_input`) | exp004~exp013 (`00_prepare_debias.py`) 규칙 |
-| 모델 출력 | 실사 확률 0~1 | `06_export_onnx.py` 가 실사 확률 1개를 출력 |
+| 모델 입력 | 짧은 변 288 로 축소 → 가운데 256 → 224 BICUBIC, ImageNet 정규화 (`stage3_model.py` `prepare_input`) | exp004~exp023 같은 규칙 (`00_prepare_debias.py`) |
+| 모델 출력 | 실사 확률 `p_real` + 의심 영역 지도 `patch_map` | `06b_export_fusion.py`(서비스 모델)와 `06_export_onnx.py` 모두 두 출력을 냄 (06 의 `patch_map` 은 지원하는 백본만) |
 | 파일 이름 | `backend/models/detector.onnx` | 같은 이름으로 내보냄 |
-| 메타 분류기 | `backend/models/meta_xgb.joblib` (`10_meta_experiment.py --save --onnx <detector.onnx>`, .env META_CLASSIFIER_FILE), 입력 순서 `stage4_ensemble.FEATURE_ORDER` | `07`·`08` 이 backend 코드를 그대로 import 해서 같은 순서로 학습·저장. XGBoost 는 pickle 이 아니라 XGBoost 자체 형식(`model_format: xgboost-ubj`)으로 저장 → Colab(Linux)에서 만든 파일도 Windows 서버에서 읽힘 |
+| 메타 분류기 | `backend/models/meta_xgb.joblib` (`10_meta_experiment.py --config configs/exp026_dl023_meta_gate_lr_calib.yaml --save --onnx <detector.onnx>`, .env META_CLASSIFIER_FILE), 입력 순서 `stage4_ensemble.FEATURE_ORDER` | `07`·`10` 이 backend 코드를 그대로 import 해서 같은 순서로 학습·저장. XGBoost 는 pickle 이 아니라 XGBoost 자체 형식(`model_format: xgboost-ubj`)으로 저장 → Colab(Linux)에서 만든 파일도 Windows 서버에서 읽힘 |
 
-- Stage 0 의 `model_tensor`(전체를 224 로 축소)는 학습 방식과 달라서 Stage 3 가 쓰지 않음
+- Stage 0 의 `model_tensor`(전체를 224 로 축소)는 원본을 쓸 수 없을 때만 Stage 3 가 대신 씀 (`stage3_model.run_model`)
 - 자르는 크기·순서가 다른 모델을 서비스에 넣으면 **같은 PR 에서** `stage3_model.py` 의 `prepare_input` 을 고치세요.
-- `detector.onnx` 를 바꾸면 메타 분류기도 그 모델로 07·08 을 다시 돌려야 함 (`dl_human_prob` 분포가 달라짐)
+- `detector.onnx` 를 바꾸면 메타 분류기도 그 모델로 07·10 을 다시 돌려야 함 (`dl_human_prob` 분포가 달라짐)
 
 ## Git 에 올리지 않는 것
 

@@ -6,7 +6,7 @@
 ```
 인터넷 → Tailscale Funnel (https://xodus217.taile57f46.ts.net)
            → 프론트 (127.0.0.1:3000, Next.js 운영 빌드)
-                → /api, /docs, /static 은 백엔드로 전달 (127.0.0.1:8000, FastAPI)
+                → /api, /static, /docs, /openapi.json, /health 는 백엔드로 전달 (127.0.0.1:8000, FastAPI)
 ```
 프론트·백엔드 모두 `127.0.0.1` 로만 열려 있어서, 외부에서는 Funnel 을 통해서만 들어올 수 있습니다.
 
@@ -36,6 +36,12 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 
 Tailscale 이 설치·로그인돼 있어야 합니다. (`winget install --id Tailscale.Tailscale`)
 
+### 실제 판별로 켜기 (모델 파일)
+
+`.env.example` 그대로면 시험용(Mock) 서버라 어떤 사진이든 38점이 나옵니다.
+1. 모델 파일 `detector.onnx` 를 `C:\Dev\p-project-server\backend\models\` 에 넣습니다.
+2. `backend\.env` 에서 `USE_MOCK_PIPELINE=false` 로 바꿉니다.
+
 ---
 
 ## 2. 매일 쓰는 것
@@ -55,6 +61,7 @@ Tailscale 이 설치·로그인돼 있어야 합니다. (`winget install --id Ta
 ### 확인
 - 휴대폰(와이파이 끄고 LTE)으로 공용 주소 접속 → 웹사이트가 보이면 정상
 - 맨 위 로고 옆 **초록 점**(마우스를 올리면 "서버 연결됨 · 실제 판별") + 접근 키 입력 후 분석되면 정상
+- 초록 점은 실제 판별 모드라는 뜻일 뿐, 모델 파일이 없어도 초록색입니다. 모델은 `SERVER-backend` 창의 "모델 로드 완료 (점수 방식: dl)" 줄이나 `https://공용주소/health` 의 `"dl": true` 로 확인합니다.
 
 ---
 
@@ -74,10 +81,17 @@ Tailscale 이 설치·로그인돼 있어야 합니다. (`winget install --id Ta
 
 공용 서버에서 분석한 기록은 `backend\app.db`, 이미지는 `backend\app\static\results\` 에 쌓입니다.
 - 결과 화면 피드백에서 **"학습 데이터 활용 동의"** 를 체크한 기록만 `train_consent = 1` 로 저장됩니다.
-- URL 분석은 원본 주소(`source_url`)가 함께 저장되어, 공인된 출처의 이미지만 골라낼 수 있습니다.
+- URL 분석은 그 페이지에서 뽑은 사진 주소(`source_url`)가 함께 저장되어, 공인된 출처의 이미지만 골라낼 수 있습니다.
 - 이 파일들은 Git 에 올라가지 않습니다. **지우지 마세요.**
 
-> TODO: 학습 데이터 내보내기 + Hugging Face Dataset(비공개) 자동 백업 — 다음 PR 에서 추가 예정
+### 학습 데이터 폴더 (`TRAIN_EXPORT_DIR`)
+
+동의한 업로드 사진을 학습용으로 따로 모으려면 `backend\.env` 에 `TRAIN_EXPORT_DIR=저장할 폴더 경로` 를 적고 서버를 껐다 켭니다.
+- 피드백에서 동의한 **파일 업로드 사진**만 `폴더\YYYY-MM-DD\` 에 원본, `<검사번호>_result.json`, `<검사번호>_feedback_<번호>.json` 으로 복사됩니다.
+- 링크(URL)로 분석한 사진은 복사하지 않습니다.
+- 날짜 폴더는 자동으로 만듭니다. 경로가 틀리면 `SERVER-backend` 창에 "학습 데이터 내보내기 실패" 가 찍힙니다.
+- 비워 두면 복사하지 않습니다. 동의 여부와 설문 답은 그래도 DB 에 저장됩니다.
+- 같은 이름 파일이 있으면 덮어쓰지 않습니다.
 
 ---
 
@@ -91,3 +105,7 @@ Tailscale 이 설치·로그인돼 있어야 합니다. (`winget install --id Ta
 | 공용 주소가 안 열림 | `SERVER-funnel` 창이 닫혔거나 PC 가 절전 → `start-server` 다시 실행, 절전 끄기 |
 | 웹사이트는 열리는데 분석이 안 됨 | `SERVER-backend` 창 오류 확인 / 접근 키 확인 (오류 아래 입력칸) |
 | `git pull` 실패 | 공용 서버 폴더에서 파일을 고친 경우 → `git status` 로 확인 후 `git restore .` |
+| 분석하면 "AI 모델이 로드되지 않았습니다" | `backend\models\detector.onnx` 가 없음. `SERVER-backend` 창 위쪽에 "모델 로드 실패" 줄이 있음 → 1절 "실제 판별로 켜기" 확인 후 `stop-server` → `start-server` |
+| `SERVER-backend` 창이 켜지자마자 오류로 멈춤 | 모델 파일이 덜 받아졌거나 깨졌을 수 있음 → 다시 받기 |
+| 피드백 후 "사진은 이번에 학습 데이터로 보관하지 못했습니다" | `TRAIN_EXPORT_DIR` 가 비었거나 경로가 틀림 |
+| "요청이 너무 많습니다. N초 후에 다시 시도하세요" (429) / "지금 분석 요청이 많습니다" (503) | 429 = 같은 IP 에서 1분에 20번 넘게 요청 (`RATE_LIMIT_PER_MIN`). 503 = 동시 분석 4개 + 대기 16개가 꽉 참. 잠시 뒤 다시 |
