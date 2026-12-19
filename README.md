@@ -1,16 +1,66 @@
-# ai_image_verification: AI 이미지 진위 판별
+# ai_image_verification: AI 이미지 진위 판별 ("이거 진짜예요?")
 
 업로드한 이미지나 뉴스·커뮤니티 URL 의 이미지가 실제 촬영인지 AI 생성인지 0~100점과 근거로 보여주는 팩트체크 서비스입니다.
 점수가 높을수록 실제 촬영, 낮을수록 AI 생성입니다.
 
+가천대학교 AI P-실무프로젝트 호신팀 (2026.11.22 ~ 12.20)
+
+## 한눈에 보기
+
+| 항목 | 내용 |
+|---|---|
+| 데모 영상 | [구글 드라이브](https://drive.google.com/file/d/1zsD-ynR1FSYsCPuwSPTdtXErmpyvhLPc/view?usp=sharing) |
+| 공용 서버 | https://xodus217.taile57f46.ts.net (팀원 PC 에서 운영, 켜져 있을 때만 열림) |
+| 직접 켜 보기 | 아래 [교수님 PC 에서 직접 켜기](#교수님-pc-에서-직접-켜기) |
+| 판별 방식 | 딥러닝 실사 확률 × 100 + 메타데이터 가감점(카메라 정보 +5, AI 생성 도구 흔적 −15). FFT·ELA 는 근거로만 표시 |
+| 딥러닝 모델 | CLIP ViT-L/14 (고정) 중간층 특징 + MLP 판별기, ONNX 로 CPU 추론 (exp023) |
+| 학습 데이터 | 115,868장 (공개 데이터셋 + 추가 수집 + 팀 자체 제작) |
+| 등급 | 80점 이상 실사 유력 / 55~79 주의 / 30~54 AI 의심 / 30 미만 AI 매우 유력 |
+| 주요 기능 | 파일·URL 검사, 의심 영역 지도, AI가 본 곳, 재압축 확인, 검사 기록, 오판 제보(피드백), 첫 화면 예시("이 사진은 안전할까요?") |
+| 자동 테스트 | GitHub Actions 백엔드 pytest 696개, 프론트 lint·build |
+
+### 팀
+
+| 이름 | GitHub | 담당 |
+|---|---|---|
+| 김호선 (팀장) | hosun0720 | 탐지 파이프라인·점수 계산, 메타 분류기, 저장소 규칙, 발표·보고서 |
+| 김태연 | xodus217 | 웹·백엔드, 공용 서버 운영, ELA·EXIF |
+| 한신별 | hsb020524 | 딥러닝 모델 학습·실험 (ml/) |
+| 김도현 | kdhgc | FFT, 데이터 수집, 피드백 기능 |
+
 ## 시작하기
 
-### 내 PC 에서 실행하기 (교수님)
-**[docs/local-guide.md](docs/local-guide.md)** 를 순서대로 따라 하면 공용 서버 없이 내 PC 에서 실제 판별까지 해 볼 수 있습니다.
-판별 모델 파일(`detector.onnx`, 약 1.2GB)은 GitHub 에 없어서 팀에서 따로 전달합니다.
+### 교수님 PC 에서 직접 켜기
+공용 서버가 꺼져 있어도 Windows PC 한 대에서 실제 판별까지 해 볼 수 있습니다. 자세한 설명과 문제 해결은 **[docs/local-guide.md](docs/local-guide.md)** 에 있습니다.
+
+1. **프로그램 설치** (이미 있으면 건너뜀). cmd 에서 한 줄씩 실행한 뒤 cmd 창을 닫고 새로 엽니다.
+   ```cmd
+   winget install --id Git.Git
+   winget install Python.Python.3.12
+   winget install OpenJS.NodeJS.LTS
+   ```
+2. **코드 받기**
+   ```cmd
+   cd %USERPROFILE%
+   git clone https://github.com/gachon-hosin-2026/ai_image_verification.git
+   cd ai_image_verification
+   ```
+3. **모델 파일 받기**: [detector.onnx (구글 드라이브, 약 1.2GB)](https://drive.google.com/file/d/1oCJy5dJjVQbWbILNblo4prZcjJSakXGS/view?usp=sharing) 를 내려받아 `backend\models\` 폴더에 넣습니다. 파일 이름은 바꾸지 않습니다.
+4. **실제 판별 모드로 바꾸기**
+   ```cmd
+   copy backend\.env.example backend\.env
+   notepad backend\.env
+   ```
+   `USE_MOCK_PIPELINE=true` 를 `false` 로 바꾸고 저장합니다. (빼먹으면 어떤 사진이든 38점이 나옵니다)
+5. **켜기**: `scripts\start-dev.bat` 을 더블클릭합니다. 가상환경 생성과 패키지 설치를 자동으로 하므로 처음에는 몇 분 걸리고, 끝나면 브라우저에 http://localhost:3001 이 열립니다.
+   - 로고 옆 점이 초록색이고 `DEV-backend` 창에 "모델 로드 완료 (점수 방식: dl)" 가 보이면 준비된 것입니다.
+   - 내 PC 에서 켠 서버는 접근 키가 필요 없습니다. 올린 사진과 결과는 이 PC 에만 저장됩니다.
+6. **끄기**: `DEV-backend`, `DEV-frontend` 창을 닫습니다.
+
+필요한 사양: Windows 10/11, 메모리 8GB 이상 권장(모델이 약 1.4GB 사용), 디스크 여유 4GB, 그래픽카드 불필요.
 
 ### 공용 서버에서 써보기
-공용 서버 주소로 접속해 사진을 올리면 됩니다. 처음 한 번은 접근 키 입력칸이 나오니, 팀에서 따로 받은 키를 저장하면 같은 사진을 자동으로 다시 검사합니다.
+공용 서버 주소로 접속해 사진을 올리면 됩니다 (태연 PC 가 켜져 있을 때만). 처음 한 번은 접근 키 입력칸이 나오니, 팀에서 따로 받은 키를 저장하면 같은 사진을 자동으로 다시 검사합니다.
 
 https://xodus217.taile57f46.ts.net (공용 서버가 켜져 있을 때만 열림)
 
@@ -71,7 +121,7 @@ ai_image_verification/
 ├── ml/                 # 모델 학습·평가 (ml/README.md)
 ├── infra/              # 서빙 성능 측정·부하 테스트   ← 인프라 담당
 ├── scripts/            # 더블클릭 실행 스크립트 (개발·공용 서버)
-├── docs/               # 내 PC 실행 · 공용 서버 운영 · 시험 사진 수집 안내 + Stage 2 포렌식 측정 결과
+├── docs/               # 내 PC 실행 · 공용 서버 운영 · 시험 사진 수집 안내 + Stage 2 포렌식 측정 결과 · 분석 시간 분석
 └── .github/            # 이슈·PR 템플릿, 자동 검사
 ```
 
